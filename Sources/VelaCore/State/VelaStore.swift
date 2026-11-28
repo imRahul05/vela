@@ -142,6 +142,11 @@ public final class VelaStore {
 
     private var autoDismissTask: Task<Void, Never>?
     private var thunderBurstTask: Task<Void, Never>?
+    private var sessionIngestSeq: [String: UInt64] = [:]
+    private var activeSubagentsByRoot: [String: Set<String>] = [:]
+    private var pendingDoneTasks: [String: Task<Void, Never>] = [:]
+    /// Debounce window for Antigravity `.done` hooks so rapid `Stop -> PreInvocation` multi-step bounces never fire premature alerts.
+    public var antigravityDoneDebounceNanoseconds: UInt64 = 2_500_000_000
 
     public init(
         registry: AdapterRegistry = AdapterRegistry(),
@@ -1071,7 +1076,7 @@ public final class VelaStore {
         if let alert = activeAlert, alert.status == .needsAttention || alert.status == .error {
             return alert.status
         }
-        if sessions.values.contains(where: { $0.status == .needsAttention }) {
+        if sessions.values.contains(where: { $0.status == .needsAttention && Date().timeIntervalSince($0.timestamp) < 900 }) {
             return .needsAttention
         }
         if activeWorkingCount > 0 {
@@ -1099,6 +1104,38 @@ public final class VelaStore {
 
     // MARK: - Event Handling
     public func ingest(event incoming: AgentEvent) async {
+        // Assign a monotonic per-session sequence before any await to prevent stale out-of-order overwrites
+        let nextSeq = (sessionIngestSeq[incoming.sessionId] ?? 0) + 1
+        sessionIngestSeq[incoming.sessionId] = nextSeq
+
+        // Handle subagent lifecycle cleanly without inflating user chat counts or firing premature "Finished" alerts
+        if incoming.isSubagent && incoming.suppressAlert {
+            if let rootKey = incoming.parentSessionId {
+                if incoming.status == .working {
+                    activeSubagentsByRoot[rootKey, default: []].insert(incoming.sessionId)
+                    pendingDoneTasks[rootKey]?.cancel()
+                    pendingDoneTasks.removeValue(forKey: rootKey)
+                } else {
+                    activeSubagentsByRoot[rootKey]?.remove(incoming.sessionId)
+                    if activeSubagentsByRoot[rootKey]?.isEmpty == true {
+                        activeSubagentsByRoot.removeValue(forKey: rootKey)
+                    }
+                }
+            }
+            return
+        }
+
+        // Cancel any pending debounced `.done` when fresh work or input arrives for this session
+        if incoming.status == .working || incoming.status == .needsAttention || incoming.status == .error {
+            pendingDoneTasks[incoming.sessionId]?.cancel()
+            pendingDoneTasks.removeValue(forKey: incoming.sessionId)
+            if incoming.status == .working,
+               activeAlert?.sessionId == incoming.sessionId,
+               activeAlert?.status == .done {
+                dismissActiveAlert()
+            }
+        }
+
         // Refresh adapters list in case a new adapter was auto-registered
         adapterDescriptors = await registry.allDescriptors()
 
@@ -1112,6 +1149,9 @@ public final class VelaStore {
             )
         }
 
+        // Drop stale event if a newer event for this session arrived while we were awaiting
+        guard sessionIngestSeq[incoming.sessionId] == nextSeq else { return }
+
         // Preserve original startedAt timestamp while a session remains running
         if let existing = sessions[finalEvent.sessionId],
            existing.status == .working,
@@ -1120,6 +1160,36 @@ public final class VelaStore {
             finalEvent = finalEvent.withStartedAt(originalStart)
         }
 
+        // Antigravity multi-agent / multi-step guard:
+        // 1. If child subagents are still running under this root chat, keep it `.working`.
+        // 2. Otherwise debounce `.done` briefly so rapid `Stop -> PreInvocation` bounces never fire premature alerts.
+        if finalEvent.adapterId == "antigravity" && finalEvent.status == .done && !finalEvent.suppressAlert {
+            if let activeChildren = activeSubagentsByRoot[finalEvent.sessionId], !activeChildren.isEmpty {
+                return
+            }
+            if antigravityDoneDebounceNanoseconds > 0 {
+                let debounceNs = antigravityDoneDebounceNanoseconds
+                pendingDoneTasks[finalEvent.sessionId]?.cancel()
+                pendingDoneTasks[finalEvent.sessionId] = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: debounceNs)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        guard let self, self.sessionIngestSeq[finalEvent.sessionId] == nextSeq else { return }
+                        if let children = self.activeSubagentsByRoot[finalEvent.sessionId], !children.isEmpty {
+                            return
+                        }
+                        self.pendingDoneTasks.removeValue(forKey: finalEvent.sessionId)
+                        Task { await self.commitIngestedEvent(finalEvent) }
+                    }
+                }
+                return
+            }
+        }
+
+        await commitIngestedEvent(finalEvent)
+    }
+
+    private func commitIngestedEvent(_ finalEvent: AgentEvent) async {
         // Update per-chat session state (tracks multiple concurrent chats cleanly)
         if finalEvent.status == .idle {
             sessions.removeValue(forKey: finalEvent.sessionId)
@@ -1127,7 +1197,7 @@ public final class VelaStore {
             sessions[finalEvent.sessionId] = finalEvent
         }
 
-        // Only add non-working (or first working) events to history feed to avoid spam
+        // Only add non-working events to history feed to avoid spam
         if finalEvent.status != .working {
             events.insert(finalEvent, at: 0)
             if events.count > 30 {
@@ -1137,7 +1207,7 @@ public final class VelaStore {
 
         // Working updates silently animate the bot doodle in the notch;
         // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
-        if !isDoNotDisturb && !isNotchHidden && finalEvent.status != .working && finalEvent.status != .idle {
+        if !isDoNotDisturb && !isNotchHidden && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle {
             activeAlert = finalEvent
             if displayMode != .expandedHub {
                 displayMode = .compactAlert
@@ -1147,6 +1217,7 @@ public final class VelaStore {
         }
 
         let shouldForwardToPhone = isPhonePluginInstalled
+            && !finalEvent.suppressAlert
             && finalEvent.status != .working
             && finalEvent.status != .idle
             && (!onlyForwardPhoneWhenAway || isAway)
@@ -1454,6 +1525,9 @@ public final class VelaStore {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.displayMode == .compactAlert else { return }
+                if self.activeAlert?.approvalId == nil {
+                    self.activeAlert = nil
+                }
                 self.displayMode = .collapsed
             }
         }

@@ -83,6 +83,9 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
     public let tokenUsage: TokenUsage?
     public let summarizedByAI: Bool
     public let approvalId: UUID?
+    public let parentSessionId: String?
+    public let isSubagent: Bool
+    public let suppressAlert: Bool
 
     public init(
         id: UUID = UUID(),
@@ -101,7 +104,10 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         startedAt: Date? = nil,
         tokenUsage: TokenUsage? = nil,
         summarizedByAI: Bool = false,
-        approvalId: UUID? = nil
+        approvalId: UUID? = nil,
+        parentSessionId: String? = nil,
+        isSubagent: Bool = false,
+        suppressAlert: Bool = false
     ) {
         self.id = id
         self.sessionId = sessionId?.isEmpty == false ? sessionId! : adapterId
@@ -120,6 +126,9 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         self.tokenUsage = tokenUsage
         self.summarizedByAI = summarizedByAI
         self.approvalId = approvalId
+        self.parentSessionId = parentSessionId
+        self.isSubagent = isSubagent
+        self.suppressAlert = suppressAlert
     }
 
     public func withAISummary(title: String, message: String, priority: AlertPriority) -> AgentEvent {
@@ -140,7 +149,10 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             startedAt: startedAt,
             tokenUsage: tokenUsage,
             summarizedByAI: true,
-            approvalId: approvalId
+            approvalId: approvalId,
+            parentSessionId: parentSessionId,
+            isSubagent: isSubagent,
+            suppressAlert: suppressAlert
         )
     }
 
@@ -162,7 +174,10 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             startedAt: startedAt,
             tokenUsage: tokenUsage,
             summarizedByAI: summarizedByAI,
-            approvalId: approvalId
+            approvalId: approvalId,
+            parentSessionId: parentSessionId,
+            isSubagent: isSubagent,
+            suppressAlert: suppressAlert
         )
     }
 
@@ -184,7 +199,10 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             startedAt: startedAt,
             tokenUsage: tokenUsage,
             summarizedByAI: summarizedByAI,
-            approvalId: approvalId
+            approvalId: approvalId,
+            parentSessionId: parentSessionId,
+            isSubagent: isSubagent,
+            suppressAlert: suppressAlert
         )
     }
 }

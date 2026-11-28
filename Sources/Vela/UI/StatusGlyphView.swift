@@ -77,35 +77,93 @@ public struct StatusGlyphView: View {
     }
 }
 
-/// Represents one live agent bot in the collapsed notch wing (supports parallel multi-agent display).
+/// Represents one live agent group in the collapsed notch wing (1 icon per agent + optional ×N count pill).
 public struct LiveBotBadge: Identifiable, Equatable, Sendable {
     public let id: String
+    public let adapterId: String
     public let status: AgentStatus
     public let accentHex: String
+    public let count: Int
+    public let phaseDelay: Double
 
-    public init(id: String, status: AgentStatus, accentHex: String) {
+    public init(
+        id: String,
+        adapterId: String = "",
+        status: AgentStatus,
+        accentHex: String,
+        count: Int = 1,
+        phaseDelay: Double = 0
+    ) {
         self.id = id
+        self.adapterId = adapterId.isEmpty ? id : adapterId
         self.status = status
         self.accentHex = accentHex
+        self.count = max(1, count)
+        self.phaseDelay = phaseDelay
     }
 }
 
-/// Renders 1–3 distinct colored mini bot faces side-by-side when multiple agents run in parallel.
+/// Renders 1–3 grouped agent bot faces side-by-side (`[AG ×3] [CC]`) with optional `+K` overflow pill.
 public struct MultiAgentNotchBotsView: View {
     public let bots: [LiveBotBadge]
+    public var overflowCount: Int = 0
+    public var onTapBot: ((LiveBotBadge) -> Void)? = nil
 
-    public init(bots: [LiveBotBadge]) {
+    public init(bots: [LiveBotBadge], overflowCount: Int = 0, onTapBot: ((LiveBotBadge) -> Void)? = nil) {
         self.bots = bots
+        self.overflowCount = overflowCount
+        self.onTapBot = onTapBot
     }
 
     public var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             ForEach(bots.prefix(3)) { bot in
-                NotchBotDoodleView(
-                    status: bot.status,
-                    accentHex: bot.accentHex,
-                    compact: bots.count > 1
-                )
+                HStack(spacing: 3) {
+                    ZStack {
+                        if bot.count > 1 {
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(Color(hex: bot.accentHex).opacity(0.14))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                        .strokeBorder(Color(hex: bot.accentHex).opacity(0.45), lineWidth: 0.75)
+                                )
+                                .frame(width: bots.count > 1 ? 18 : 22, height: bots.count > 1 ? 12 : 14)
+                                .offset(x: 2, y: -1.5)
+                        }
+
+                        NotchBotDoodleView(
+                            status: bot.status,
+                            accentHex: bot.accentHex,
+                            compact: bots.count > 1,
+                            phaseDelay: bot.phaseDelay
+                        )
+                    }
+
+                    if bot.count > 1 {
+                        Text("×\(String(bot.count))")
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(bot.status == .needsAttention ? Color(hex: "#FBBF24") : Color(hex: bot.accentHex))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(
+                                (bot.status == .needsAttention ? Color(hex: "#FBBF24") : Color(hex: bot.accentHex)).opacity(0.16),
+                                in: Capsule()
+                            )
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onTapBot?(bot)
+                }
+            }
+
+            if overflowCount > 0 {
+                Text("+\(String(overflowCount))")
+                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1.5)
+                    .background(Color.white.opacity(0.14), in: Capsule())
             }
         }
     }
@@ -117,14 +175,16 @@ public struct NotchBotDoodleView: View {
     public let status: AgentStatus
     public var accentHex: String? = nil
     public var compact: Bool = false
+    public var phaseDelay: Double = 0
 
     @State private var lookShift: CGFloat = -1.5
     @State private var bob: CGFloat = 0
 
-    public init(status: AgentStatus, accentHex: String? = nil, compact: Bool = false) {
+    public init(status: AgentStatus, accentHex: String? = nil, compact: Bool = false, phaseDelay: Double = 0) {
         self.status = status
         self.accentHex = accentHex
         self.compact = compact
+        self.phaseDelay = phaseDelay
     }
 
     private var eyeColor: Color {
@@ -196,10 +256,10 @@ public struct NotchBotDoodleView: View {
 
     private func syncAnimation() {
         if status == .working {
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true).delay(phaseDelay)) {
                 lookShift = 1.8
             }
-            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true).delay(phaseDelay)) {
                 bob = -1.1
             }
         } else {

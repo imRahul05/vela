@@ -217,6 +217,10 @@ public struct AntigravityAdapter: AgentAdapter {
 
     private struct AntigravityHookPayload: Codable {
         let conversationId: String?
+        let parentConversationId: String?
+        let rootConversationId: String?
+        let agentName: String?
+        let callerContext: String?
         let workspacePaths: [String]?
         let transcriptPath: String?
         let lastUserInput: String?
@@ -224,6 +228,8 @@ public struct AntigravityAdapter: AgentAdapter {
         let cwd: String?
         let terminationReason: String?
         let error: String?
+        let fullyIdle: Bool?
+        let continuationActive: Bool?
         // Standard Vela fallback fields
         let status: String?
         let title: String?
@@ -252,6 +258,19 @@ public struct AntigravityAdapter: AgentAdapter {
             .map { URL(fileURLWithPath: $0).lastPathComponent }
             .flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
 
+        // Detect subagent trajectory so child completions never falsely announce that the parent chat finished
+        let hasParent = hook.parentConversationId?.nonEmpty != nil
+        let hasDistinctRoot = hook.rootConversationId?.nonEmpty != nil && hook.rootConversationId != hook.conversationId
+        let isSubagentCaller = hook.callerContext?.lowercased().contains("subagent") == true
+        let isSubagent = hasParent || hasDistinctRoot || isSubagentCaller
+
+        let rootId = hook.rootConversationId?.nonEmpty ?? hook.parentConversationId?.nonEmpty
+        let parentSessionKey = isSubagent ? rootId.map { "antigravity:\($0)" } : nil
+
+        let reasonUpper = hook.terminationReason?.uppercased() ?? ""
+        let isTransientPauseReason = ["EARLY_CONTINUE", "CHAINED", "HALTED_STEP"].contains(reasonUpper)
+        let isLimitReason = ["MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"].contains(reasonUpper)
+
         let status: AgentStatus
         if let explicit = hook.status {
             status = parseStatus(explicit)
@@ -262,10 +281,13 @@ public struct AntigravityAdapter: AgentAdapter {
             case "Stop":
                 if let err = hook.error, !err.isEmpty {
                     status = .error
-                } else if hook.terminationReason?.uppercased() == "ERROR" {
+                } else if reasonUpper == "ERROR" || isLimitReason {
                     status = .error
-                } else if hook.terminationReason?.uppercased() == "USER_CANCELED" {
+                } else if reasonUpper == "USER_CANCELED" {
                     status = .idle
+                } else if isTransientPauseReason || hook.fullyIdle == false || hook.continuationActive == true {
+                    // Parent paused while subagents or background tasks are still running
+                    status = .working
                 } else {
                     status = .done
                 }
@@ -283,11 +305,23 @@ public struct AntigravityAdapter: AgentAdapter {
         let defaultHeadline: String
         switch status {
         case .working:
-            defaultHeadline = workspaceName.map { "Working in \($0)" } ?? "\(productName) working"
+            if hook.fullyIdle == false || hook.continuationActive == true {
+                defaultHeadline = workspaceName.map { "Running background work in \($0)" } ?? "\(productName) waiting on tasks"
+            } else {
+                defaultHeadline = workspaceName.map { "Working in \($0)" } ?? "\(productName) working"
+            }
         case .done:
-            defaultHeadline = workspaceName.map { "Finished in \($0)" } ?? "\(productName) finished"
+            if isSubagent {
+                defaultHeadline = "\(hook.agentName?.nonEmpty ?? "Subagent") finished"
+            } else {
+                defaultHeadline = workspaceName.map { "Finished in \($0)" } ?? "\(productName) finished"
+            }
         case .error:
-            defaultHeadline = workspaceName.map { "Error in \($0)" } ?? "\(productName) hit an error"
+            if isLimitReason {
+                defaultHeadline = workspaceName.map { "Hit step limit in \($0)" } ?? "\(productName) hit step limit"
+            } else {
+                defaultHeadline = workspaceName.map { "Error in \($0)" } ?? "\(productName) hit an error"
+            }
         case .needsAttention:
             defaultHeadline = "\(productName) needs input"
         case .idle:
@@ -301,6 +335,7 @@ public struct AntigravityAdapter: AgentAdapter {
             ?? "\(productName) updated."
 
         let sessionKey = hook.conversationId.map { "antigravity:\($0)" } ?? descriptor.id
+        let suppressAlert = isSubagent && status != .error
 
         return AgentEvent(
             sessionId: sessionKey,
@@ -312,7 +347,10 @@ public struct AntigravityAdapter: AgentAdapter {
             rawOutput: nil,
             appBundleIds: descriptor.appBundleIds,
             actionURL: firstURL(in: hook.url, fallbackText: bodyText),
-            priority: parsePriority(nil, status: status)
+            priority: parsePriority(nil, status: status),
+            parentSessionId: parentSessionKey,
+            isSubagent: isSubagent,
+            suppressAlert: suppressAlert
         )
     }
 }
