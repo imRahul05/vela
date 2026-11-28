@@ -1,0 +1,27 @@
+Vela — Source-Available License (All Rights Reserved)
+
+Copyright (c) 2026 Rahul Kumar (https://github.com/imRahul05)
+All rights reserved.
+
+1. Permitted Use
+   - You may download, install, and run official compiled releases of Vela
+     (such as Vela.dmg published on GitHub Releases) for personal or internal
+     work use at no cost.
+   - You may read and inspect this source code for learning, security auditing,
+     and verifying Vela's local-first privacy guarantees.
+   - You may submit bug reports, feature requests, and pull requests to the
+     official repository (https://github.com/imRahul05/vela).
+
+2. Restrictions
+   Without prior written permission from the copyright holder, you may NOT:
+   - Copy, reproduce, or redistribute the source code or compiled binaries.
+   - Modify, fork for redistribution, rebrand, or create derivative works of Vela.
+   - Sell, sublicense, host, or commercially distribute Vela or any substantial
+     portion of its codebase.
+
+3. Disclaimer
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY ARISING FROM THE USE OF THIS SOFTWARE.
