@@ -28,7 +28,7 @@ struct NotchRootView: View {
     }
 
     private var hasActiveStatus: Bool {
-        store.overallStatus != .idle
+        store.overallStatus != .idle || store.isRecordingMeeting
     }
 
     /// Live bots (working OR needsAttention) shown side-by-side in the collapsed left wing.
@@ -66,7 +66,7 @@ struct NotchRootView: View {
     /// and ensures all installed plugin tabs fit on a single crisp line with zero text wrapping.
     private var expandedWidth: CGFloat {
         let tabCount = store.visibleTabs.count
-        let minForTabs: CGFloat = tabCount >= 6 ? 548 : (tabCount == 5 ? 508 : 484)
+        let minForTabs: CGFloat = tabCount >= 7 ? 584 : (tabCount == 6 ? 548 : (tabCount == 5 ? 508 : 484))
         return hasHardwareNotch ? max(minForTabs, notchWidth + 286) : max(minForTabs - 20, 448)
     }
 
@@ -85,6 +85,8 @@ struct NotchRootView: View {
             return 192
         case .clipboard:
             return store.filteredClipboardItems.isEmpty ? 206 : 302
+        case .meetings:
+            return (store.isRecordingMeeting || !store.meetingSegments.isEmpty) ? 286 : 222
         case .ports:
             return store.listeningPorts.isEmpty ? 204 : 292
         case .notes:
@@ -256,6 +258,9 @@ struct NotchRootView: View {
     }
 
     private var collapsedRightLabel: String {
+        if store.isRecordingMeeting {
+            return "REC"
+        }
         let liveCount = store.activeLiveSessions.count
         if liveCount > 1 {
             return store.overallStatus == .needsAttention ? "\(liveCount) · Input" : "\(liveCount) Run"
@@ -590,6 +595,8 @@ struct NotchRootView: View {
                     AskTabView(store: store)
                 case .clipboard:
                     ClipboardTabView(store: store)
+                case .meetings:
+                    MeetingsTabView(store: store)
                 case .ports:
                     PortsTabView(store: store)
                 case .notes:

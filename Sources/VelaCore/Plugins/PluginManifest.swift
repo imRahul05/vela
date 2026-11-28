@@ -90,10 +90,21 @@ public enum BuiltInPluginTemplates {
     public static let portsPluginId = "vela-ports"
     public static let scratchpadPluginId = "vela-scratchpad"
     public static let gitPluginId = "vela-git"
+    public static let meetingsPluginId = "vela-meetings"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [clipboardManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [clipboardManifest, meetingsManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
+
+    public static let meetingsManifest = VelaPluginManifest(
+        id: meetingsPluginId,
+        name: "Meeting Transcriber",
+        version: "1.0.0",
+        description: "Detects Zoom, Google Meet, Teams, FaceTime, & Slack Huddles, transcribes You + Meeting audio 100% on-device, summarizes with Apple Intelligence, and saves straight to Apple Notes.",
+        sfSymbol: "waveform",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let portsManifest = VelaPluginManifest(
         id: portsPluginId,

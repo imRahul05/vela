@@ -202,6 +202,7 @@ public enum HubTab: String, CaseIterable, Identifiable, Sendable {
     case clipboard = "Clip"
     case ports = "Ports"
     case notes = "Notes"
+    case meetings = "Meet"
     case clean = "Clean"
 
     public var id: String { rawValue }
@@ -214,6 +215,7 @@ public enum HubTab: String, CaseIterable, Identifiable, Sendable {
         case .clipboard: return "doc.on.clipboard"
         case .ports: return "network"
         case .notes: return "note.text"
+        case .meetings: return "waveform"
         case .clean: return "wand.and.stars"
         }
     }

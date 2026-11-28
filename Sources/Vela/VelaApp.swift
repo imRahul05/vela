@@ -114,6 +114,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         store?.idleMonitor.stop()
         store?.powerMonitor.stop()
         store?.clipboardService.stop()
+        store?.stopMeetingRecordingImmediately()
         store?.stopPhoneCompanionServer()
     }
 

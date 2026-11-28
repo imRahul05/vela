@@ -35,6 +35,13 @@ public actor AppleIntelligenceService {
         let reply: String?
     }
 
+    private struct AIMeetingSummaryPayload: Codable {
+        let title: String?
+        let summary: String
+        let decisions: [String]?
+        let actionItems: [String]?
+    }
+
     public init() {}
 
     public nonisolated var availability: AvailabilityState {
@@ -51,6 +58,71 @@ public actor AppleIntelligenceService {
     public nonisolated var isAvailable: Bool {
         if case .available = availability { return true }
         return false
+    }
+
+    /// Summarizes a meeting transcript on-device into a clean title, executive summary, key decisions, and action items.
+    public func summarizeMeeting(
+        segments: [MeetingTranscriptSegment],
+        meetingApp: String
+    ) async -> MeetingSummaryResult {
+        let fallbackTitle = "\(meetingApp) Notes"
+        let transcript = segments.map { "\($0.speaker.rawValue): \($0.text)" }.joined(separator: "\n")
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmed.isEmpty else {
+            return MeetingSummaryResult(
+                title: fallbackTitle,
+                summary: "No speech was captured during this session.",
+                decisions: [],
+                actionItems: []
+            )
+        }
+
+        guard isAvailable else {
+            let preview = String(trimmed.prefix(240))
+            return MeetingSummaryResult(
+                title: fallbackTitle,
+                summary: preview + (trimmed.count > 240 ? "…" : ""),
+                decisions: [],
+                actionItems: []
+            )
+        }
+
+        let session = LanguageModelSession(
+            instructions: """
+            You are Vela, an on-device macOS meeting assistant.
+            Summarize the meeting transcript into ONLY valid JSON (no markdown fences):
+            {"title":"<crisp 3-7 word meeting title>","summary":"<2-3 sentence executive summary>","decisions":["<decision>"],"actionItems":["<owner + action item>"]}
+            Keep arrays empty if none were mentioned.
+            """
+        )
+
+        let clipped = String(trimmed.prefix(4800))
+        do {
+            let response = try await session.respond(to: "Meeting app: \(meetingApp)\n\nTranscript:\n\(clipped)")
+            if let data = Self.extractJSONObjectData(from: response.content),
+               let parsed = try? JSONDecoder().decode(AIMeetingSummaryPayload.self, from: data),
+               !parsed.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return MeetingSummaryResult(
+                    title: parsed.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                        ? parsed.title!.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : fallbackTitle,
+                    summary: parsed.summary.trimmingCharacters(in: .whitespacesAndNewlines),
+                    decisions: (parsed.decisions ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                    actionItems: (parsed.actionItems ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                )
+            }
+        } catch {
+            // Fall through to clean local summary
+        }
+
+        let preview = String(trimmed.prefix(240))
+        return MeetingSummaryResult(
+            title: fallbackTitle,
+            summary: preview + (trimmed.count > 240 ? "…" : ""),
+            decisions: [],
+            actionItems: []
+        )
     }
 
     /// Condenses verbose agent output into a concise notch headline + 1-line summary using Apple Intelligence.

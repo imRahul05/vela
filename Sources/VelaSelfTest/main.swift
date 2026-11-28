@@ -436,6 +436,58 @@ struct VelaSelfTest {
         }
         check("Keyboard & swipe tab navigation switches tabs cleanly", tabNavCheck)
 
+        // 26. MeetingTranscriberService detects Google Meet, Zoom (when mic active), and ignores idle apps
+        let meetDetected = MeetingTranscriberService.detectMeetingFromContext(
+            runningBundleIds: ["com.google.chrome"],
+            browserURLs: ["https://meet.google.com/abc-defg-hij"],
+            isMicActive: false
+        )
+        let zoomDetected = MeetingTranscriberService.detectMeetingFromContext(
+            runningBundleIds: ["us.zoom.xos"],
+            browserURLs: [],
+            isMicActive: true
+        )
+        let zoomIdleIgnored = MeetingTranscriberService.detectMeetingFromContext(
+            runningBundleIds: ["us.zoom.xos"],
+            browserURLs: [],
+            isMicActive: false
+        )
+        check("MeetingTranscriberService detects Google Meet & active Zoom, ignores idle apps",
+              meetDetected?.appName == "Google Meet"
+              && zoomDetected?.appName == "Zoom"
+              && zoomIdleIgnored == nil)
+
+        // 27. MeetingTranscriberService formats escaped Apple Notes HTML & Markdown cleanly
+        let sampleSegments = [
+            MeetingTranscriptSegment(speaker: .you, text: "Let's ship v1.2 <soon>."),
+            MeetingTranscriptSegment(speaker: .meeting, text: "Agreed, I will update the docs.")
+        ]
+        let noteHTML = MeetingTranscriberService.formatAppleNotesHTML(
+            title: "Product Sync",
+            meetingApp: "Google Meet",
+            date: Date(),
+            summary: "Aligned on v1.2 launch.",
+            decisions: ["Ship Meeting Transcriber"],
+            actionItems: ["Update docs"],
+            segments: sampleSegments
+        )
+        let noteMD = MeetingTranscriberService.formatMarkdownNote(
+            title: "Product Sync",
+            meetingApp: "Google Meet",
+            date: Date(),
+            summary: "Aligned on v1.2 launch.",
+            decisions: ["Ship Meeting Transcriber"],
+            actionItems: ["Update docs"],
+            segments: sampleSegments
+        )
+        check("MeetingTranscriberService formats escaped Apple Notes HTML & Markdown cleanly",
+              noteHTML.contains("<h1>Product Sync</h1>")
+              && noteHTML.contains("&lt;soon&gt;")
+              && noteHTML.contains("<b>You</b>")
+              && noteHTML.contains("<b>Meeting</b>")
+              && noteMD.contains("## Action Items")
+              && noteMD.contains("- [ ] Update docs"))
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

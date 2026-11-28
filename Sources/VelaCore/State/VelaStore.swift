@@ -107,6 +107,17 @@ public final class VelaStore {
     public private(set) var openPullRequests: [GitPRSummary] = []
     public private(set) var isLoadingPullRequests: Bool = false
 
+    // MARK: - Meeting Transcriber Plugin State (0% CPU until installed)
+    public private(set) var detectedMeeting: DetectedMeeting?
+    public private(set) var isRecordingMeeting: Bool = false
+    public private(set) var meetingStartedAt: Date?
+    public private(set) var meetingSegments: [MeetingTranscriptSegment] = []
+    public private(set) var liveYouTranscript: String = ""
+    public private(set) var liveMeetingTranscript: String = ""
+    public private(set) var isSummarizingMeeting: Bool = false
+    public private(set) var meetingStatusMessage: String?
+    public private(set) var lastSavedMeetingNote: SavedMeetingNote?
+
     // MARK: - Dependencies
     public let registry: AdapterRegistry
     public let integrationManager: IntegrationManager
@@ -123,8 +134,11 @@ public final class VelaStore {
     public let portWatcherService: PortWatcherService
     public let scratchpadService: ScratchpadService
     public let gitStatusService: GitStatusService
+    public let meetingService: MeetingTranscriberService
     private var phoneServer: PhoneCompanionServer?
     private var gitPollTask: Task<Void, Never>?
+    private var meetingPollTask: Task<Void, Never>?
+    private var lastNotifiedMeetingApp: String?
 
     private var autoDismissTask: Task<Void, Never>?
     private var thunderBurstTask: Task<Void, Never>?
@@ -144,7 +158,8 @@ public final class VelaStore {
         lifecycleService: AppLifecycleService = AppLifecycleService(),
         portWatcherService: PortWatcherService = PortWatcherService(),
         scratchpadService: ScratchpadService = ScratchpadService(),
-        gitStatusService: GitStatusService = GitStatusService()
+        gitStatusService: GitStatusService = GitStatusService(),
+        meetingService: MeetingTranscriberService = MeetingTranscriberService()
     ) {
         self.registry = registry
         self.integrationManager = integrationManager
@@ -161,6 +176,7 @@ public final class VelaStore {
         self.portWatcherService = portWatcherService
         self.scratchpadService = scratchpadService
         self.gitStatusService = gitStatusService
+        self.meetingService = meetingService
         self.aiAvailable = aiService.isAvailable
         self.powerState = powerMonitor.currentState
         self.isLaunchAtLoginEnabled = lifecycleService.isLaunchAtLoginEnabled
@@ -218,9 +234,14 @@ public final class VelaStore {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.gitPluginId })
     }
 
+    public var isMeetingsPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.meetingsPluginId })
+    }
+
     public var visibleTabs: [HubTab] {
         var tabs: [HubTab] = [.activity, .browsers, .ask]
         if isClipboardPluginInstalled { tabs.append(.clipboard) }
+        if isMeetingsPluginInstalled { tabs.append(.meetings) }
         if isPortsPluginInstalled { tabs.append(.ports) }
         if isScratchpadPluginInstalled { tabs.append(.notes) }
         if isCleanerPluginInstalled { tabs.append(.clean) }
@@ -336,6 +357,158 @@ public final class VelaStore {
         } else {
             openPullRequests.removeAll()
         }
+
+        meetingPollTask?.cancel()
+        meetingPollTask = nil
+        if isMeetingsPluginInstalled {
+            scanForActiveMeeting()
+            meetingPollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 12_000_000_000)
+                    guard !Task.isCancelled else { break }
+                    await MainActor.run {
+                        self?.scanForActiveMeeting()
+                    }
+                }
+            }
+        } else {
+            stopMeetingRecordingImmediately()
+            detectedMeeting = nil
+            meetingSegments.removeAll()
+            liveYouTranscript = ""
+            liveMeetingTranscript = ""
+            meetingStatusMessage = nil
+        }
+    }
+
+    // MARK: - Meeting Transcriber Actions
+    public func scanForActiveMeeting() {
+        guard isMeetingsPluginInstalled else { return }
+        let browserURLs = activeTabsByBrowser.values.compactMap { $0.url?.absoluteString }
+        let found = meetingService.detectActiveMeeting(browserURLs: browserURLs)
+        detectedMeeting = found
+
+        if let found, !isRecordingMeeting, lastNotifiedMeetingApp != found.appName {
+            lastNotifiedMeetingApp = found.appName
+            let notice = AgentEvent(
+                sessionId: "vela-meetings:\(found.appName)",
+                adapterId: "terminal",
+                sourceName: "Vela Meetings",
+                status: .needsAttention,
+                title: "\(found.appName) detected",
+                message: "Open Meet tab to transcribe on-device & save to Apple Notes."
+            )
+            Task { await ingest(event: notice) }
+        } else if found == nil {
+            lastNotifiedMeetingApp = nil
+        }
+    }
+
+    public func startMeetingRecording() async {
+        guard !isRecordingMeeting else { return }
+        meetingSegments.removeAll()
+        liveYouTranscript = ""
+        liveMeetingTranscript = ""
+        lastSavedMeetingNote = nil
+        meetingStatusMessage = "Starting on-device transcription…"
+
+        let started = await meetingService.startRecording(
+            onTranscript: { [weak self] speaker, text, isFinal in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    switch speaker {
+                    case .you:
+                        self.liveYouTranscript = text
+                    case .meeting:
+                        self.liveMeetingTranscript = text
+                    }
+                    if isFinal {
+                        self.commitTranscriptSegment(speaker: speaker, text: text)
+                    }
+                }
+            },
+            onStatus: { [weak self] status in
+                Task { @MainActor [weak self] in
+                    self?.meetingStatusMessage = status
+                }
+            }
+        )
+
+        isRecordingMeeting = started
+        meetingStartedAt = started ? Date() : nil
+    }
+
+    public func stopMeetingAndSaveToNotes() async {
+        guard isRecordingMeeting else { return }
+        meetingService.stopRecording()
+        isRecordingMeeting = false
+
+        // Flush any in-progress live lines into final segments
+        if !liveYouTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            commitTranscriptSegment(speaker: .you, text: liveYouTranscript)
+        }
+        if !liveMeetingTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            commitTranscriptSegment(speaker: .meeting, text: liveMeetingTranscript)
+        }
+        liveYouTranscript = ""
+        liveMeetingTranscript = ""
+
+        let meetingApp = detectedMeeting?.appName ?? "Meeting"
+        let started = meetingStartedAt ?? Date()
+        meetingStartedAt = nil
+
+        isSummarizingMeeting = true
+        meetingStatusMessage = "Summarizing with Apple Intelligence & saving to Apple Notes…"
+
+        let summary = await aiService.summarizeMeeting(segments: meetingSegments, meetingApp: meetingApp)
+        let saved = await meetingService.saveMeetingNote(
+            summaryResult: summary,
+            meetingApp: meetingApp,
+            date: started,
+            segments: meetingSegments
+        )
+
+        lastSavedMeetingNote = saved
+        isSummarizingMeeting = false
+        if saved.savedToAppleNotes {
+            meetingStatusMessage = "Saved to Apple Notes → Vela Meetings ✓"
+        } else {
+            meetingStatusMessage = "Saved local backup (grant Notes automation in Settings to auto-save to Apple Notes)."
+        }
+    }
+
+    public func stopMeetingRecordingImmediately() {
+        meetingService.stopRecording()
+        isRecordingMeeting = false
+        meetingStartedAt = nil
+    }
+
+    public func copyLastMeetingMarkdown() {
+        guard let md = lastSavedMeetingNote?.markdownBody else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(md, forType: .string)
+        meetingStatusMessage = "Copied Markdown notes to clipboard"
+    }
+
+    public func openAppleNotesApp() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Notes") {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    private func commitTranscriptSegment(speaker: MeetingSpeaker, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if meetingSegments.last?.speaker == speaker && meetingSegments.last?.text == trimmed {
+            return
+        }
+        meetingSegments.append(MeetingTranscriptSegment(speaker: speaker, text: trimmed))
+        if speaker == .you {
+            liveYouTranscript = ""
+        } else {
+            liveMeetingTranscript = ""
+        }
     }
 
     public func isPluginInstalled(_ id: String) -> Bool {
@@ -383,6 +556,9 @@ public final class VelaStore {
                 if selectedTab == .notes { selectedTab = .activity }
             } else if id == BuiltInPluginTemplates.gitPluginId {
                 openPullRequests.removeAll()
+            } else if id == BuiltInPluginTemplates.meetingsPluginId {
+                stopMeetingRecordingImmediately()
+                if selectedTab == .meetings { selectedTab = .activity }
             }
             syncClipboardWatcher()
             syncPhoneCompanionServer()
