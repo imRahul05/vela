@@ -119,6 +119,25 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         setupItem.target = self
         menu.addItem(setupItem)
 
+        // Shortcuts & Gestures Quick Reference Submenu
+        let shortcutsMenu = NSMenu()
+        let shortcutRows: [String] = [
+            "\(shortcutLabel)  —  Open / Close Vela Hub",
+            "← / → or Two-Finger Swipe  —  Switch Tabs",
+            "⌘1 … ⌘7  —  Jump Directly to Tab",
+            "⌘[ / ⌘] or ⌃Tab  —  Prev / Next Tab",
+            "⌘↩ / ⌘⌫  —  Allow / Deny Approval Banner",
+            "Esc  —  Collapse Notch"
+        ]
+        for row in shortcutRows {
+            let item = NSMenuItem(title: row, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            shortcutsMenu.addItem(item)
+        }
+        let shortcutsRoot = NSMenuItem(title: "Shortcuts & Gestures", action: nil, keyEquivalent: "")
+        shortcutsRoot.submenu = shortcutsMenu
+        menu.addItem(shortcutsRoot)
+
         // Optional Plugins Submenu (Install / Remove any plugin on demand)
         let pluginsMenu = NSMenu()
         for template in BuiltInPluginTemplates.allTemplates {

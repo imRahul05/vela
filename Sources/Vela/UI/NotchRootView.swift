@@ -529,6 +529,7 @@ struct NotchRootView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
                             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .help("Shortcuts: ⌃⌥Space Toggle • ←/→ or Two-Finger Swipe Tabs • ⌘1–⌘7 Jump • ⌘↩/⌘⌫ Approve/Deny • Esc Close")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

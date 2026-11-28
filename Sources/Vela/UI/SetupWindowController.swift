@@ -25,7 +25,7 @@ public final class SetupWindowController {
         let hosting = NSHostingView(rootView: contentView)
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 468, height: 650),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -194,10 +194,27 @@ private struct SetupPermissionsView: View {
                 )
             }
 
+            // Section 3: Shortcuts & Gestures Cheat Sheet
+            VStack(alignment: .leading, spacing: 6) {
+                Text("SHORTCUTS & GESTURES")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+
+                VStack(spacing: 5) {
+                    ShortcutHintRow(keys: "⌃⌥Space", action: "Open / close Vela Hub (or un-hide Notch)")
+                    ShortcutHintRow(keys: "← / → · Swipe", action: "Switch tabs (two-finger swipe or arrow keys)")
+                    ShortcutHintRow(keys: "⌘1 … ⌘7", action: "Jump directly to any tab (⌘[ / ⌘] also work)")
+                    ShortcutHintRow(keys: "⌘↩ / ⌘⌫", action: "Allow or Deny a live permission banner")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             Spacer(minLength: 0)
 
             HStack {
-                Text("Shortcut: ⌃⌥Space to open Vela anytime")
+                Text("Press Esc anytime to collapse the Notch")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.45))
                 Spacer()
@@ -209,7 +226,7 @@ private struct SetupPermissionsView: View {
             }
         }
         .padding(22)
-        .frame(width: 460, height: 560)
+        .frame(width: 468, height: 650)
         .onAppear {
             Task { await store.refreshIntegrations() }
         }
@@ -218,6 +235,26 @@ private struct SetupPermissionsView: View {
     private func openSystemSettings(_ urlString: String) {
         if let url = URL(string: urlString) {
             NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct ShortcutHintRow: View {
+    let keys: String
+    let action: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(keys)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(hex: "#7DD3FC"))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            Text(action)
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.75))
+            Spacer(minLength: 0)
         }
     }
 }
