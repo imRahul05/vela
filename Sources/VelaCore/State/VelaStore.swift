@@ -9,6 +9,7 @@ public final class VelaStore {
     public var displayMode: NotchDisplayMode = .collapsed
     public var selectedTab: HubTab = .activity
     public var isDoNotDisturb: Bool = false
+    public var isNotchHidden: Bool = false
     public var awayModeEnabled: Bool = false {
         didSet { updateIdleMonitoring() }
     }
@@ -93,6 +94,19 @@ public final class VelaStore {
     public private(set) var isThunderBurstActive: Bool = false
     public private(set) var chargingSurgeCount: Int = 0
 
+    // MARK: - Lifecycle, Updates & Optional Power Plugins (Ports, Scratchpad, Git PRs)
+    public private(set) var isLaunchAtLoginEnabled: Bool = false
+    public private(set) var updateInfo: VelaUpdateInfo?
+    public private(set) var updateStatusMessage: String?
+    public private(set) var isCheckingUpdates: Bool = false
+    public private(set) var listeningPorts: [ListeningPort] = []
+    public private(set) var isScanningPorts: Bool = false
+    public private(set) var scratchpadNotes: [ScratchpadNote] = []
+    public var scratchpadDraft: String = ""
+    public private(set) var scratchpadFeedback: String?
+    public private(set) var openPullRequests: [GitPRSummary] = []
+    public private(set) var isLoadingPullRequests: Bool = false
+
     // MARK: - Dependencies
     public let registry: AdapterRegistry
     public let integrationManager: IntegrationManager
@@ -105,7 +119,12 @@ public final class VelaStore {
     public let powerMonitor: PowerMonitor
     public let relayDispatcher: RelayDispatcher
     public let approvalBroker: PendingApprovalBroker
+    public let lifecycleService: AppLifecycleService
+    public let portWatcherService: PortWatcherService
+    public let scratchpadService: ScratchpadService
+    public let gitStatusService: GitStatusService
     private var phoneServer: PhoneCompanionServer?
+    private var gitPollTask: Task<Void, Never>?
 
     private var autoDismissTask: Task<Void, Never>?
     private var thunderBurstTask: Task<Void, Never>?
@@ -121,7 +140,11 @@ public final class VelaStore {
         idleMonitor: IdleMonitor = IdleMonitor(),
         powerMonitor: PowerMonitor = PowerMonitor(),
         relayDispatcher: RelayDispatcher = RelayDispatcher(),
-        approvalBroker: PendingApprovalBroker = PendingApprovalBroker()
+        approvalBroker: PendingApprovalBroker = PendingApprovalBroker(),
+        lifecycleService: AppLifecycleService = AppLifecycleService(),
+        portWatcherService: PortWatcherService = PortWatcherService(),
+        scratchpadService: ScratchpadService = ScratchpadService(),
+        gitStatusService: GitStatusService = GitStatusService()
     ) {
         self.registry = registry
         self.integrationManager = integrationManager
@@ -134,8 +157,13 @@ public final class VelaStore {
         self.powerMonitor = powerMonitor
         self.relayDispatcher = relayDispatcher
         self.approvalBroker = approvalBroker
+        self.lifecycleService = lifecycleService
+        self.portWatcherService = portWatcherService
+        self.scratchpadService = scratchpadService
+        self.gitStatusService = gitStatusService
         self.aiAvailable = aiService.isAvailable
         self.powerState = powerMonitor.currentState
+        self.isLaunchAtLoginEnabled = lifecycleService.isLaunchAtLoginEnabled
 
         powerMonitor.start { [weak self] newState in
             guard let self else { return }
@@ -160,6 +188,8 @@ public final class VelaStore {
             self.syncClipboardWatcher()
             self.syncPhoneCompanionServer()
             await self.applyPhoneRelayConfiguration()
+            await self.syncOptionalPowerPlugins()
+            await self.checkForUpdates(silent: true)
         }
     }
 
@@ -176,11 +206,136 @@ public final class VelaStore {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.phonePluginId })
     }
 
+    public var isPortsPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.portsPluginId })
+    }
+
+    public var isScratchpadPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.scratchpadPluginId })
+    }
+
+    public var isGitPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.gitPluginId })
+    }
+
     public var visibleTabs: [HubTab] {
         var tabs: [HubTab] = [.activity, .browsers, .ask]
         if isClipboardPluginInstalled { tabs.append(.clipboard) }
+        if isPortsPluginInstalled { tabs.append(.ports) }
+        if isScratchpadPluginInstalled { tabs.append(.notes) }
         if isCleanerPluginInstalled { tabs.append(.clean) }
         return tabs
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        isLaunchAtLoginEnabled = lifecycleService.setLaunchAtLogin(enabled)
+    }
+
+    @discardableResult
+    public func checkForUpdates(silent: Bool = false) async -> VelaUpdateInfo? {
+        guard !isCheckingUpdates else { return updateInfo }
+        isCheckingUpdates = true
+        if !silent {
+            updateStatusMessage = "Checking GitHub Releases…"
+        }
+        let info = await lifecycleService.checkForUpdates()
+        if let info {
+            updateInfo = info
+            if info.isUpdateAvailable {
+                updateStatusMessage = "Update available: Vela v\(info.latestVersion)"
+            } else if !silent {
+                updateStatusMessage = "You're up to date (v\(info.currentVersion))"
+            }
+        } else if !silent {
+            updateStatusMessage = "Couldn't reach GitHub Releases"
+        }
+        isCheckingUpdates = false
+        return info
+    }
+
+    // MARK: - Local Dev Ports Plugin
+    public func refreshListeningPorts() async {
+        guard isPortsPluginInstalled, !isScanningPorts else { return }
+        isScanningPorts = true
+        listeningPorts = await portWatcherService.scanListeningPorts()
+        isScanningPorts = false
+    }
+
+    public func killListeningPort(_ item: ListeningPort) async {
+        _ = portWatcherService.killProcess(pid: item.pid)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        await refreshListeningPorts()
+    }
+
+    // MARK: - Voice Scratchpad Plugin
+    public func saveScratchpadDraft() async {
+        let trimmed = scratchpadDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let note = ScratchpadNote(text: trimmed)
+        scratchpadNotes = await scratchpadService.saveNotes([note] + scratchpadNotes)
+        scratchpadDraft = ""
+        showScratchpadFeedback("Saved note")
+    }
+
+    public func copyScratchpadNote(_ note: ScratchpadNote) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(note.text, forType: .string)
+        showScratchpadFeedback("Copied prompt")
+    }
+
+    public func togglePinScratchpadNote(_ note: ScratchpadNote) async {
+        guard let idx = scratchpadNotes.firstIndex(where: { $0.id == note.id }) else { return }
+        scratchpadNotes[idx].isPinned.toggle()
+        scratchpadNotes = await scratchpadService.saveNotes(scratchpadNotes)
+    }
+
+    public func deleteScratchpadNote(_ note: ScratchpadNote) async {
+        scratchpadNotes.removeAll { $0.id == note.id }
+        scratchpadNotes = await scratchpadService.saveNotes(scratchpadNotes)
+    }
+
+    private func showScratchpadFeedback(_ message: String) {
+        scratchpadFeedback = message
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run { self?.scratchpadFeedback = nil }
+        }
+    }
+
+    // MARK: - Git & PR Status Plugin
+    public func refreshOpenPullRequests() async {
+        guard isGitPluginInstalled, !isLoadingPullRequests else { return }
+        isLoadingPullRequests = true
+        openPullRequests = await gitStatusService.fetchOpenPRs()
+        isLoadingPullRequests = false
+    }
+
+    private func syncOptionalPowerPlugins() async {
+        if isScratchpadPluginInstalled {
+            scratchpadNotes = await scratchpadService.loadNotes()
+        } else {
+            scratchpadNotes.removeAll()
+        }
+        if isPortsPluginInstalled {
+            await refreshListeningPorts()
+        } else {
+            listeningPorts.removeAll()
+        }
+        gitPollTask?.cancel()
+        gitPollTask = nil
+        if isGitPluginInstalled {
+            await refreshOpenPullRequests()
+            gitPollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 90_000_000_000)
+                    guard !Task.isCancelled else { break }
+                    await self?.refreshOpenPullRequests()
+                }
+            }
+        } else {
+            openPullRequests.removeAll()
+        }
     }
 
     public func isPluginInstalled(_ id: String) -> Bool {
@@ -196,6 +351,7 @@ public final class VelaStore {
             syncClipboardWatcher()
             syncPhoneCompanionServer()
             await applyPhoneRelayConfiguration()
+            await syncOptionalPowerPlugins()
         }
     }
 
@@ -219,9 +375,18 @@ public final class VelaStore {
             } else if id == BuiltInPluginTemplates.phonePluginId {
                 stopPhoneCompanionServer()
                 await relayDispatcher.clear()
+            } else if id == BuiltInPluginTemplates.portsPluginId {
+                listeningPorts.removeAll()
+                if selectedTab == .ports { selectedTab = .activity }
+            } else if id == BuiltInPluginTemplates.scratchpadPluginId {
+                scratchpadNotes.removeAll()
+                if selectedTab == .notes { selectedTab = .activity }
+            } else if id == BuiltInPluginTemplates.gitPluginId {
+                openPullRequests.removeAll()
             }
             syncClipboardWatcher()
             syncPhoneCompanionServer()
+            await syncOptionalPowerPlugins()
         }
     }
 
@@ -375,32 +540,50 @@ public final class VelaStore {
         refreshPhoneAddresses()
         if isPhonePluginInstalled {
             if phoneServer == nil {
-                let server = PhoneCompanionServer(port: 7879, pairingToken: phonePairingToken) { [weak self] in
-                    await MainActor.run {
-                        guard let self else {
-                            return PhoneCompanionSnapshot(overallStatus: "idle", workingCount: 0, isAway: false, batteryLevel: nil, isCharging: false, sessions: [], clipboard: [])
-                        }
-                        let clips = self.clipboardItems.prefix(12).compactMap { item -> PhoneCompanionSnapshot.MobileClipboardEntry? in
-                            let text = item.text ?? item.ocrText
-                            guard let text, !text.isEmpty else { return nil }
-                            return PhoneCompanionSnapshot.MobileClipboardEntry(
-                                id: item.id.uuidString,
-                                source: item.sourceAppName ?? item.kind.rawValue,
-                                text: text,
-                                isPinned: item.isPinned
+                let server = PhoneCompanionServer(
+                    port: 7879,
+                    pairingToken: phonePairingToken,
+                    snapshotProvider: { [weak self] in
+                        await MainActor.run {
+                            guard let self else {
+                                return PhoneCompanionSnapshot(overallStatus: "idle", workingCount: 0, isAway: false, batteryLevel: nil, isCharging: false, sessions: [], clipboard: [])
+                            }
+                            let clips = self.clipboardItems.prefix(12).compactMap { item -> PhoneCompanionSnapshot.MobileClipboardEntry? in
+                                let text = item.text ?? item.ocrText
+                                guard let text, !text.isEmpty else { return nil }
+                                return PhoneCompanionSnapshot.MobileClipboardEntry(
+                                    id: item.id.uuidString,
+                                    source: item.sourceAppName ?? item.kind.rawValue,
+                                    text: text,
+                                    isPinned: item.isPinned
+                                )
+                            }
+                            return PhoneCompanionSnapshot(
+                                overallStatus: self.overallStatus.rawValue,
+                                workingCount: self.activeWorkingCount,
+                                isAway: self.isAway,
+                                batteryLevel: self.powerState.batteryLevel,
+                                isCharging: self.powerState.isCharging,
+                                sessions: Array(self.orderedSessions.prefix(10)),
+                                clipboard: clips
                             )
                         }
-                        return PhoneCompanionSnapshot(
-                            overallStatus: self.overallStatus.rawValue,
-                            workingCount: self.activeWorkingCount,
-                            isAway: self.isAway,
-                            batteryLevel: self.powerState.batteryLevel,
-                            isCharging: self.powerState.isCharging,
-                            sessions: Array(self.orderedSessions.prefix(10)),
-                            clipboard: clips
-                        )
+                    },
+                    onApprovalDecision: { [weak self] approvalId, decision in
+                        await MainActor.run {
+                            guard let self else { return false }
+                            if let match = self.activeAlert, match.approvalId == approvalId {
+                                self.resolveApproval(for: match, decision: decision)
+                                return true
+                            }
+                            if let match = self.sessions.values.first(where: { $0.approvalId == approvalId }) {
+                                self.resolveApproval(for: match, decision: decision)
+                                return true
+                            }
+                            return false
+                        }
                     }
-                }
+                )
                 do {
                     try server.start()
                     self.phoneServer = server
@@ -731,6 +914,14 @@ public final class VelaStore {
             )
         }
 
+        // Preserve original startedAt timestamp while a session remains running
+        if let existing = sessions[finalEvent.sessionId],
+           existing.status == .working,
+           let originalStart = existing.startedAt,
+           (finalEvent.status == .working || finalEvent.status == .needsAttention) {
+            finalEvent = finalEvent.withStartedAt(originalStart)
+        }
+
         // Update per-chat session state (tracks multiple concurrent chats cleanly)
         if finalEvent.status == .idle {
             sessions.removeValue(forKey: finalEvent.sessionId)
@@ -748,7 +939,7 @@ public final class VelaStore {
 
         // Working updates silently animate the bot doodle in the notch;
         // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
-        if !isDoNotDisturb && finalEvent.status != .working && finalEvent.status != .idle {
+        if !isDoNotDisturb && !isNotchHidden && finalEvent.status != .working && finalEvent.status != .idle {
             activeAlert = finalEvent
             if displayMode != .expandedHub {
                 displayMode = .compactAlert
@@ -839,8 +1030,37 @@ public final class VelaStore {
         dismissActiveAlert()
     }
 
+    public func hideNotch() {
+        autoDismissTask?.cancel()
+        displayMode = .collapsed
+        isNotchHidden = true
+    }
+
+    public func showNotch(expandHub: Bool = false) {
+        isNotchHidden = false
+        if expandHub {
+            expand()
+        }
+    }
+
+    public func toggleNotchVisibility() {
+        if isNotchHidden {
+            showNotch(expandHub: false)
+        } else {
+            hideNotch()
+        }
+    }
+
     public func toggleHub() {
         autoDismissTask?.cancel()
+        if isNotchHidden {
+            isNotchHidden = false
+            displayMode = .expandedHub
+            if selectedTab == .browsers && activeTabPeekEnabled {
+                refreshActiveTabsOnDemand()
+            }
+            return
+        }
         if displayMode == .expandedHub {
             displayMode = .collapsed
         } else {
@@ -862,7 +1082,39 @@ public final class VelaStore {
         displayMode = .expandedHub
         if selectedTab == .browsers && activeTabPeekEnabled {
             refreshActiveTabsOnDemand()
+        } else if selectedTab == .ports {
+            Task { await refreshListeningPorts() }
         }
+    }
+
+    public func selectTab(_ tab: HubTab) {
+        guard visibleTabs.contains(tab) else { return }
+        selectedTab = tab
+        if tab == .browsers && activeTabPeekEnabled {
+            refreshActiveTabsOnDemand()
+        } else if tab == .ports {
+            Task { await refreshListeningPorts() }
+        }
+    }
+
+    public func selectTab(at index: Int) {
+        let tabs = visibleTabs
+        guard tabs.indices.contains(index) else { return }
+        selectTab(tabs[index])
+    }
+
+    public func selectNextTab() {
+        let tabs = visibleTabs
+        guard let idx = tabs.firstIndex(of: selectedTab), tabs.count > 1 else { return }
+        let nextIdx = (idx + 1) % tabs.count
+        selectTab(tabs[nextIdx])
+    }
+
+    public func selectPreviousTab() {
+        let tabs = visibleTabs
+        guard let idx = tabs.firstIndex(of: selectedTab), tabs.count > 1 else { return }
+        let prevIdx = (idx - 1 + tabs.count) % tabs.count
+        selectTab(tabs[prevIdx])
     }
 
     // MARK: - Actions
@@ -966,6 +1218,24 @@ public final class VelaStore {
             latestEvent: events.first,
             isAway: isAway
         )
+    }
+
+    /// Populates in-memory preview state for visual snapshot rendering (never touches disk).
+    public func seedPreviewState(
+        activeAlert: AgentEvent?,
+        sessions list: [AgentEvent],
+        pullRequests: [GitPRSummary] = [],
+        plugins: [VelaPluginManifest] = []
+    ) {
+        self.activeAlert = activeAlert
+        self.sessions = Dictionary(uniqueKeysWithValues: list.map { ($0.sessionId, $0) })
+        self.events = list
+        if !pullRequests.isEmpty { self.openPullRequests = pullRequests }
+        if !plugins.isEmpty { self.installedPlugins = plugins }
+    }
+
+    public func seedPreviewPorts(_ ports: [ListeningPort]) {
+        self.listeningPorts = ports
     }
 
     // MARK: - Private

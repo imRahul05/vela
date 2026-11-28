@@ -20,6 +20,12 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$VELA_BIN" "$APP_BUNDLE/Contents/MacOS/Vela"
 cp "$CLI_BIN" "$APP_BUNDLE/Contents/MacOS/vela-notify"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+if [ -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
+  cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+fi
+if [ -f "$ROOT_DIR/Resources/VelaIcon.png" ]; then
+  cp "$ROOT_DIR/Resources/VelaIcon.png" "$APP_BUNDLE/Contents/Resources/VelaIcon.png"
+fi
 cp -R "$ROOT_DIR/Resources/hooks" "$APP_BUNDLE/Contents/Resources/hooks"
 if [ -d "$ROOT_DIR/Resources/Fonts" ]; then
   cp -R "$ROOT_DIR/Resources/Fonts" "$APP_BUNDLE/Contents/Resources/Fonts"

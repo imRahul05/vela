@@ -87,10 +87,43 @@ public enum BuiltInPluginTemplates {
     public static let cleanerPluginId = "vela-cleaner"
     public static let clipboardPluginId = "vela-clipboard"
     public static let phonePluginId = "vela-phone"
+    public static let portsPluginId = "vela-ports"
+    public static let scratchpadPluginId = "vela-scratchpad"
+    public static let gitPluginId = "vela-git"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [clipboardManifest, cleanerManifest, phoneManifest]
+        [clipboardManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
+
+    public static let portsManifest = VelaPluginManifest(
+        id: portsPluginId,
+        name: "Local Dev Ports",
+        version: "1.0.0",
+        description: "Auto-detects active localhost dev servers (Next.js, Vite, Python, Go, etc.) with 1-click Open in Browser or Kill Port.",
+        sfSymbol: "network",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let scratchpadManifest = VelaPluginManifest(
+        id: scratchpadPluginId,
+        name: "Voice Scratchpad",
+        version: "1.0.0",
+        description: "Fast dictation & prompt scratchpad inside the Notch — jot or dictate prompts, pin them, and copy to any agent in one click.",
+        sfSymbol: "note.text",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let gitManifest = VelaPluginManifest(
+        id: gitPluginId,
+        name: "Git & PR Status",
+        version: "1.0.0",
+        description: "Watches your open GitHub pull requests via `gh` CLI and surfaces a compact status pill inside the Activity tab (0% CPU when disabled).",
+        sfSymbol: "arrow.triangle.pull",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let phoneManifest = VelaPluginManifest(
         id: phonePluginId,

@@ -34,6 +34,37 @@ public enum AlertPriority: String, Codable, Sendable {
     case urgent
 }
 
+public struct TokenUsage: Codable, Sendable, Equatable {
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    public let totalTokens: Int?
+    public let costUSD: Double?
+
+    public init(inputTokens: Int? = nil, outputTokens: Int? = nil, totalTokens: Int? = nil, costUSD: Double? = nil) {
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.totalTokens = totalTokens ?? ((inputTokens != nil || outputTokens != nil) ? (inputTokens ?? 0) + (outputTokens ?? 0) : nil)
+        self.costUSD = costUSD
+    }
+
+    public var formattedBadge: String? {
+        var parts: [String] = []
+        if let total = totalTokens, total > 0 {
+            if total >= 1_000_000 {
+                parts.append(String(format: "%.1fM tok", Double(total) / 1_000_000.0))
+            } else if total >= 1_000 {
+                parts.append(String(format: "%.1fk tok", Double(total) / 1_000.0))
+            } else {
+                parts.append("\(total) tok")
+            }
+        }
+        if let cost = costUSD, cost > 0 {
+            parts.append(String(format: "$%.2f", cost))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
 public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public let sessionId: String
@@ -43,10 +74,13 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
     public let title: String
     public let message: String
     public let rawOutput: String?
+    public let commandPreview: String?
     public let appBundleIds: [String]
     public let actionURL: URL?
     public let priority: AlertPriority
     public let timestamp: Date
+    public let startedAt: Date?
+    public let tokenUsage: TokenUsage?
     public let summarizedByAI: Bool
     public let approvalId: UUID?
 
@@ -59,10 +93,13 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         title: String,
         message: String,
         rawOutput: String? = nil,
+        commandPreview: String? = nil,
         appBundleIds: [String] = [],
         actionURL: URL? = nil,
         priority: AlertPriority = .normal,
         timestamp: Date = Date(),
+        startedAt: Date? = nil,
+        tokenUsage: TokenUsage? = nil,
         summarizedByAI: Bool = false,
         approvalId: UUID? = nil
     ) {
@@ -74,10 +111,13 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         self.title = title
         self.message = message
         self.rawOutput = rawOutput
+        self.commandPreview = commandPreview
         self.appBundleIds = appBundleIds
         self.actionURL = actionURL
         self.priority = priority
         self.timestamp = timestamp
+        self.startedAt = startedAt ?? (status == .working ? timestamp : nil)
+        self.tokenUsage = tokenUsage
         self.summarizedByAI = summarizedByAI
         self.approvalId = approvalId
     }
@@ -92,10 +132,13 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             title: title,
             message: message,
             rawOutput: rawOutput,
+            commandPreview: commandPreview,
             appBundleIds: appBundleIds,
             actionURL: actionURL,
             priority: priority,
             timestamp: timestamp,
+            startedAt: startedAt,
+            tokenUsage: tokenUsage,
             summarizedByAI: true,
             approvalId: approvalId
         )
@@ -111,10 +154,35 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             title: title,
             message: message,
             rawOutput: rawOutput,
+            commandPreview: commandPreview,
             appBundleIds: appBundleIds,
             actionURL: actionURL,
             priority: .urgent,
             timestamp: timestamp,
+            startedAt: startedAt,
+            tokenUsage: tokenUsage,
+            summarizedByAI: summarizedByAI,
+            approvalId: approvalId
+        )
+    }
+
+    public func withStartedAt(_ startedAt: Date?) -> AgentEvent {
+        AgentEvent(
+            id: id,
+            sessionId: sessionId,
+            adapterId: adapterId,
+            sourceName: sourceName,
+            status: status,
+            title: title,
+            message: message,
+            rawOutput: rawOutput,
+            commandPreview: commandPreview,
+            appBundleIds: appBundleIds,
+            actionURL: actionURL,
+            priority: priority,
+            timestamp: timestamp,
+            startedAt: startedAt,
+            tokenUsage: tokenUsage,
             summarizedByAI: summarizedByAI,
             approvalId: approvalId
         )
@@ -132,6 +200,8 @@ public enum HubTab: String, CaseIterable, Identifiable, Sendable {
     case browsers = "Browsers"
     case ask = "Ask"
     case clipboard = "Clip"
+    case ports = "Ports"
+    case notes = "Notes"
     case clean = "Clean"
 
     public var id: String { rawValue }
@@ -142,6 +212,8 @@ public enum HubTab: String, CaseIterable, Identifiable, Sendable {
         case .browsers: return "globe"
         case .ask: return "sparkles"
         case .clipboard: return "doc.on.clipboard"
+        case .ports: return "network"
+        case .notes: return "note.text"
         case .clean: return "wand.and.stars"
         }
     }

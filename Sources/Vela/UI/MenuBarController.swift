@@ -48,6 +48,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         toggleItem.target = self
         menu.addItem(toggleItem)
 
+        let hideNotchItem = NSMenuItem(
+            title: store.isNotchHidden ? "Show Notch" : "Hide Notch (Keep Running)",
+            action: #selector(toggleNotchVisibility),
+            keyEquivalent: ""
+        )
+        hideNotchItem.target = self
+        menu.addItem(hideNotchItem)
+
         menu.addItem(.separator())
 
         // Multi-Monitor Display Switcher
@@ -111,6 +119,25 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         setupItem.target = self
         menu.addItem(setupItem)
 
+        // Shortcuts & Gestures Quick Reference Submenu
+        let shortcutsMenu = NSMenu()
+        let shortcutRows: [String] = [
+            "\(shortcutLabel)  —  Open / Close Vela Hub",
+            "← / → or Two-Finger Swipe  —  Switch Tabs",
+            "⌘1 … ⌘7  —  Jump Directly to Tab",
+            "⌘[ / ⌘] or ⌃Tab  —  Prev / Next Tab",
+            "⌘↩ / ⌘⌫  —  Allow / Deny Approval Banner",
+            "Esc  —  Collapse Notch"
+        ]
+        for row in shortcutRows {
+            let item = NSMenuItem(title: row, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            shortcutsMenu.addItem(item)
+        }
+        let shortcutsRoot = NSMenuItem(title: "Shortcuts & Gestures", action: nil, keyEquivalent: "")
+        shortcutsRoot.submenu = shortcutsMenu
+        menu.addItem(shortcutsRoot)
+
         // Optional Plugins Submenu (Install / Remove any plugin on demand)
         let pluginsMenu = NSMenu()
         for template in BuiltInPluginTemplates.allTemplates {
@@ -165,6 +192,21 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         awayItem.state = store.awayModeEnabled ? .on : .off
         menu.addItem(awayItem)
 
+        let loginItem = NSMenuItem(title: "Start Vela at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = store.isLaunchAtLoginEnabled ? .on : .off
+        menu.addItem(loginItem)
+
+        let updateTitle: String
+        if let info = store.updateInfo, info.isUpdateAvailable {
+            updateTitle = "Download Vela v\(info.latestVersion)…"
+        } else {
+            updateTitle = store.isCheckingUpdates ? "Checking for Updates…" : "Check for Updates…"
+        }
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkOrDownloadUpdate), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit Vela", action: #selector(quitApp), keyEquivalent: "q")
@@ -174,6 +216,10 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleHub() {
         store.toggleHub()
+    }
+
+    @objc private func toggleNotchVisibility() {
+        store.toggleNotchVisibility()
     }
 
     @objc private func selectDisplay(_ sender: NSMenuItem) {
@@ -228,6 +274,12 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                 await store.installPlugin(template)
                 if pluginId == BuiltInPluginTemplates.clipboardPluginId {
                     store.expand(tab: .clipboard)
+                } else if pluginId == BuiltInPluginTemplates.portsPluginId {
+                    store.expand(tab: .ports)
+                } else if pluginId == BuiltInPluginTemplates.scratchpadPluginId {
+                    store.expand(tab: .notes)
+                } else if pluginId == BuiltInPluginTemplates.gitPluginId {
+                    store.expand(tab: .activity)
                 } else if pluginId == BuiltInPluginTemplates.cleanerPluginId {
                     store.expand(tab: .clean)
                 } else if pluginId == BuiltInPluginTemplates.phonePluginId {
@@ -281,6 +333,46 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleAwayMode() {
         store.awayModeEnabled.toggle()
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        store.setLaunchAtLogin(!store.isLaunchAtLoginEnabled)
+    }
+
+    @objc private func checkOrDownloadUpdate() {
+        Task { @MainActor in
+            let info = await store.checkForUpdates(silent: false)
+            let alert = NSAlert()
+            if let info, info.isUpdateAvailable {
+                alert.messageText = "Vela v\(info.latestVersion) is Available"
+                alert.informativeText = "You're currently running Vela v\(info.currentVersion). Download the latest DMG or view the release notes on GitHub."
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: "Download DMG")
+                alert.addButton(withTitle: "Release Notes")
+                alert.addButton(withTitle: "Later")
+                NSApp.activate(ignoringOtherApps: true)
+                let response = alert.runModal()
+                if response == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(info.downloadURL)
+                } else if response == .alertSecondButtonReturn {
+                    NSWorkspace.shared.open(info.releaseURL)
+                }
+            } else if let info {
+                alert.messageText = "You're Up to Date"
+                alert.informativeText = "Vela v\(info.currentVersion) is the latest version (latest GitHub release: v\(info.latestVersion))."
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            } else {
+                alert.messageText = "Couldn't Check for Updates"
+                alert.informativeText = "Unable to reach GitHub Releases right now. Check your internet connection and try again."
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
     }
 
     @objc private func quitApp() {

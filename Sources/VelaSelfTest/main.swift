@@ -344,6 +344,98 @@ struct VelaSelfTest {
         check("PendingApprovalBroker resolves .allow, .deny, and timeout .fallback cleanly",
               allowResult == .allow && denyResult == .deny && timeoutResult == .fallback)
 
+        // 19. ClaudeCodeAdapter extracts commandPreview (tool_input.command) & TokenUsage badge
+        let claudeRichHook = """
+        {
+          "hook_event_name": "PermissionRequest",
+          "tool_name": "Bash",
+          "tool_input": { "command": "git push origin feat/v1-1-power-suite" },
+          "usage": { "input_tokens": 9200, "output_tokens": 3200 },
+          "total_cost_usd": 0.04,
+          "cwd": "/Users/dev/vela"
+        }
+        """.data(using: .utf8)!
+        let richEvent = try? await registry.normalizeEvent(rawData: claudeRichHook)
+        check("ClaudeCodeAdapter extracts commandPreview and TokenUsage badge",
+              richEvent?.commandPreview == "git push origin feat/v1-1-power-suite"
+              && richEvent?.tokenUsage?.totalTokens == 12_400
+              && richEvent?.tokenUsage?.formattedBadge == "12.4k tok · $0.04")
+
+        // 20. AppLifecycleService semantic version comparison
+        check("AppLifecycleService semantic version comparison",
+              AppLifecycleService.isVersion("v1.1.0", newerThan: "1.0.1")
+              && AppLifecycleService.isVersion("1.0.2", newerThan: "1.0.1")
+              && !AppLifecycleService.isVersion("1.0.1", newerThan: "1.0.1")
+              && !AppLifecycleService.isVersion("1.0.0", newerThan: "1.0.1"))
+
+        // 21. PortWatcherService lsof parser filters system/Vela ports and sorts dev ports
+        let sampleLsof = """
+        COMMAND     PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
+        ControlCenter 410 dev   12u  IPv4 0x111      0t0  TCP *:5000 (LISTEN)
+        Vela        888 dev   14u  IPv4 0x222      0t0  TCP 127.0.0.1:7878 (LISTEN)
+        node       1234 dev   22u  IPv6 0x333      0t0  TCP *:3000 (LISTEN)
+        python3    2345 dev   23u  IPv4 0x444      0t0  TCP 127.0.0.1:8000 (LISTEN)
+        node       1234 dev   24u  IPv4 0x555      0t0  TCP 127.0.0.1:3000 (LISTEN)
+        """
+        let parsedPorts = PortWatcherService.parseLsofOutput(sampleLsof)
+        check("PortWatcherService parses dev ports, deduplicates, and filters system/Vela ports",
+              parsedPorts.count == 2
+              && parsedPorts[0].port == 3000 && parsedPorts[0].friendlyLabel == "Node / Next.js"
+              && parsedPorts[1].port == 8000 && parsedPorts[1].friendlyLabel == "Python")
+
+        // 22. ScratchpadService persists notes and sorts pinned first
+        let fakeNotesURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/scratchpad.json")
+        defer { try? FileManager.default.removeItem(at: fakeNotesURL.deletingLastPathComponent()) }
+        let scratchSvc = ScratchpadService(fileURL: fakeNotesURL)
+        _ = await scratchSvc.saveNotes([
+            ScratchpadNote(text: "Regular note", isPinned: false),
+            ScratchpadNote(text: "Pinned prompt", isPinned: true)
+        ])
+        let loadedNotes = await scratchSvc.loadNotes()
+        check("ScratchpadService persists notes to disk and sorts pinned notes first",
+              loadedNotes.count == 2 && loadedNotes[0].text == "Pinned prompt" && loadedNotes[0].isPinned)
+
+        // 23. GitStatusService parses gh search prs JSON cleanly
+        let samplePRJSON = """
+        [
+          {
+            "number": 21,
+            "title": "feat: add Vela product page",
+            "url": "https://github.com/imRahul05/rhl-ai/pull/21",
+            "isDraft": false,
+            "repository": { "nameWithOwner": "imRahul05/rhl-ai" }
+          }
+        ]
+        """.data(using: .utf8)!
+        let parsedPRs = GitStatusService.parseSearchPRsJSON(samplePRJSON)
+        check("GitStatusService parses gh PR JSON cleanly",
+              parsedPRs.count == 1
+              && parsedPRs[0].number == 21
+              && parsedPRs[0].repoName == "imRahul05/rhl-ai"
+              && !parsedPRs[0].isDraft)
+
+        // 24. Hide Notch keeps Vela running cleanly and restores on toggleHub()
+        let hideCheck = await MainActor.run { () -> Bool in
+            multiStore.hideNotch()
+            let wasHidden = multiStore.isNotchHidden && multiStore.displayMode == .collapsed
+            multiStore.toggleHub()
+            let restored = !multiStore.isNotchHidden && multiStore.displayMode == .expandedHub
+            return wasHidden && restored
+        }
+        check("Hide Notch hides panel cleanly and restores on hotkey/toggleHub()", hideCheck)
+
+        // 25. Keyboard/swipe tab navigation wraps cleanly across visible tabs
+        let tabNavCheck = await MainActor.run { () -> Bool in
+            multiStore.selectTab(at: 0)
+            let start = multiStore.selectedTab
+            multiStore.selectNextTab()
+            let second = multiStore.selectedTab
+            multiStore.selectPreviousTab()
+            let back = multiStore.selectedTab
+            return start == .activity && second == .browsers && back == .activity
+        }
+        check("Keyboard & swipe tab navigation switches tabs cleanly", tabNavCheck)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

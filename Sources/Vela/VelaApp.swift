@@ -26,7 +26,16 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         registerBundledFonts()
+        installAppIcon()
         installStandardEditMenu()
+
+        if let idx = CommandLine.arguments.firstIndex(of: "--render-previews"),
+           CommandLine.arguments.indices.contains(idx + 1) {
+            let outURL = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+            SnapshotRenderer.renderAll(to: outURL)
+            NSApp.terminate(nil)
+            return
+        }
 
         let store = VelaStore()
         let displayManager = DisplayManager()
@@ -106,6 +115,16 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         store?.powerMonitor.stop()
         store?.clipboardService.stop()
         store?.stopPhoneCompanionServer()
+    }
+
+    private func installAppIcon() {
+        if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: icnsURL) {
+            NSApp.applicationIconImage = image
+        } else if let pngURL = Bundle.main.url(forResource: "VelaIcon", withExtension: "png"),
+                  let image = NSImage(contentsOf: pngURL) {
+            NSApp.applicationIconImage = image
+        }
     }
 
     private func registerBundledFonts() {

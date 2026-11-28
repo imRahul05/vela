@@ -97,17 +97,25 @@ public struct PhoneCompanionSnapshot: Codable, Sendable {
 /// Runs ONLY when the optional Phone Companion plugin is installed, protected by a random pairing token.
 public final class PhoneCompanionServer: @unchecked Sendable {
     public typealias SnapshotProvider = @Sendable () async -> PhoneCompanionSnapshot
+    public typealias ApprovalDecisionHandler = @Sendable (UUID, ApprovalDecision) async -> Bool
 
     private let port: UInt16
     private var pairingToken: String
     private let snapshotProvider: SnapshotProvider
+    private let onApprovalDecision: ApprovalDecisionHandler?
     private let queue = DispatchQueue(label: "com.local.vela.phone-server", qos: .utility)
     private var listener: NWListener?
 
-    public init(port: UInt16 = 7879, pairingToken: String, snapshotProvider: @escaping SnapshotProvider) {
+    public init(
+        port: UInt16 = 7879,
+        pairingToken: String,
+        snapshotProvider: @escaping SnapshotProvider,
+        onApprovalDecision: ApprovalDecisionHandler? = nil
+    ) {
         self.port = port
         self.pairingToken = pairingToken
         self.snapshotProvider = snapshotProvider
+        self.onApprovalDecision = onApprovalDecision
     }
 
     public func updateToken(_ token: String) {
@@ -152,7 +160,8 @@ public final class PhoneCompanionServer: @unchecked Sendable {
                 if getnameinfo(addr.ifa_addr, socklen_t(addr.ifa_addr.pointee.sa_len),
                                &hostname, socklen_t(hostname.count),
                                nil, 0, NI_NUMERICHOST) == 0 {
-                    let ip = String(cString: hostname)
+                    let ipBytes = hostname.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                    let ip = String(decoding: ipBytes, as: UTF8.self)
                     if name == "en0" || name == "en1" {
                         lanIP = lanIP ?? ip
                     } else if name.hasPrefix("utun") && ip.hasPrefix("100.") {
@@ -222,6 +231,19 @@ public final class PhoneCompanionServer: @unchecked Sendable {
             let body = (try? encoder.encode(snapshot)) ?? Data("{}".utf8)
             return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
 
+        case "/api/approval":
+            guard let parsed = ParsedHTTPRequest.parse(from: rawData),
+                  let json = try? JSONSerialization.jsonObject(with: parsed.body) as? [String: Any],
+                  let idStr = json["approvalId"] as? String,
+                  let approvalId = UUID(uuidString: idStr),
+                  let decisionStr = (json["decision"] as? String)?.lowercased() else {
+                return Self.httpResponse(status: "400 Bad Request", contentType: "application/json", body: Data("{\"ok\":false}".utf8))
+            }
+            let decision: ApprovalDecision = (decisionStr == "allow") ? .allow : (decisionStr == "deny" ? .deny : .fallback)
+            let handled = await onApprovalDecision?(approvalId, decision) ?? false
+            let body = Data("{\"ok\":\(handled ? "true" : "false")}".utf8)
+            return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
+
         default:
             return Self.httpResponse(status: "404 Not Found", contentType: "text/plain", body: Data("Not Found".utf8))
         }
@@ -270,6 +292,11 @@ public final class PhoneCompanionServer: @unchecked Sendable {
             .badge.needs_attention { background: rgba(251,191,36,0.18); color: #fbbf24; }
             .clip { cursor: pointer; }
             .clip:active { background: rgba(56,189,248,0.15); }
+            .cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 7px 9px; margin-top: 8px; color: #e2e8f0; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+            .actions { display: flex; gap: 8px; margin-top: 10px; }
+            .btn { flex: 1; border: none; border-radius: 10px; padding: 9px 12px; font-weight: 600; font-size: 13px; cursor: pointer; }
+            .btn-allow { background: #34d399; color: #022c22; }
+            .btn-deny { background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
             .empty { font-size: 13px; color: #64748b; text-align: center; padding: 18px; }
             #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #10b981; color: #022c22; font-weight: 600; font-size: 12px; padding: 8px 14px; border-radius: 999px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
           </style>
@@ -294,6 +321,18 @@ public final class PhoneCompanionServer: @unchecked Sendable {
             async function copyText(t) {
               try { await navigator.clipboard.writeText(t); showToast('Copied to phone!'); } catch(e) {}
             }
+            async function sendApproval(approvalId, decision) {
+              try {
+                const res = await fetch('/api/approval?token=' + encodeURIComponent(TOKEN), {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ approvalId, decision })
+                });
+                const out = await res.json();
+                showToast(out.ok ? (decision === 'allow' ? 'Allowed on Mac!' : 'Denied on Mac') : 'Already resolved');
+                refresh();
+              } catch(e) { showToast('Failed to reach Mac'); }
+            }
             function esc(s) { return String(s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
             async function refresh() {
               try {
@@ -313,6 +352,8 @@ public final class PhoneCompanionServer: @unchecked Sendable {
                       <div class="row"><span class="src">${esc(s.sourceName)}</span><span class="badge ${esc(s.status)}">${esc(s.status)}</span></div>
                       <div class="title">${esc(s.title)}</div>
                       <div class="msg">${esc(s.message)}</div>
+                      ${s.commandPreview ? `<div class="cmd">${esc(s.commandPreview)}</div>` : ''}
+                      ${s.approvalId ? `<div class="actions"><button class="btn btn-deny" onclick="sendApproval('${esc(s.approvalId)}','deny')">Deny</button><button class="btn btn-allow" onclick="sendApproval('${esc(s.approvalId)}','allow')">✓ Allow</button></div>` : ''}
                     </div>`).join('');
                 }
 

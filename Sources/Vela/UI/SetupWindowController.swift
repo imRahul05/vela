@@ -25,7 +25,7 @@ public final class SetupWindowController {
         let hosting = NSHostingView(rootView: contentView)
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 468, height: 650),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -53,7 +53,14 @@ private struct SetupPermissionsView: View {
         VStack(alignment: .leading, spacing: 16) {
             // Header
             HStack(spacing: 10) {
-                NotchBotDoodleView(status: .working, accentHex: "#6EA8FF")
+                if let icon = NSApp.applicationIconImage {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 40, height: 40)
+                } else {
+                    NotchBotDoodleView(status: .working, accentHex: "#6EA8FF")
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Welcome to Vela")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
@@ -142,12 +149,35 @@ private struct SetupPermissionsView: View {
                 PermissionGuideRow(
                     icon: "power",
                     iconColor: Color(hex: "#34D399"),
-                    title: "Open Vela at Login",
-                    detail: "Add Vela to Login Items so your notch companion starts automatically.",
-                    badgeText: "Login Items →",
-                    badgeGreen: false,
+                    title: "Start Vela at Login",
+                    detail: store.isLaunchAtLoginEnabled
+                        ? "Enabled via macOS Login Items — Vela starts automatically."
+                        : "Automatically launch Vela in your notch whenever you log in.",
+                    badgeText: store.isLaunchAtLoginEnabled ? "Enabled ✓" : "Enable",
+                    badgeGreen: store.isLaunchAtLoginEnabled,
                     action: {
-                        openSystemSettings("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+                        store.setLaunchAtLogin(!store.isLaunchAtLoginEnabled)
+                    }
+                )
+
+                PermissionGuideRow(
+                    icon: "arrow.down.circle",
+                    iconColor: Color(hex: "#A78BFA"),
+                    title: "Software Updates (v\(store.lifecycleService.currentAppVersion))",
+                    detail: store.updateStatusMessage
+                        ?? ((store.updateInfo?.isUpdateAvailable == true)
+                            ? "Vela v\(store.updateInfo!.latestVersion) is available on GitHub Releases."
+                            : "Checks GitHub Releases silently — zero telemetry."),
+                    badgeText: (store.updateInfo?.isUpdateAvailable == true)
+                        ? "Download →"
+                        : (store.isCheckingUpdates ? "Checking…" : "Check Now"),
+                    badgeGreen: store.updateInfo?.isUpdateAvailable == true,
+                    action: {
+                        if let info = store.updateInfo, info.isUpdateAvailable {
+                            NSWorkspace.shared.open(info.downloadURL)
+                        } else {
+                            Task { await store.checkForUpdates(silent: false) }
+                        }
                     }
                 )
 
@@ -164,10 +194,27 @@ private struct SetupPermissionsView: View {
                 )
             }
 
+            // Section 3: Shortcuts & Gestures Cheat Sheet
+            VStack(alignment: .leading, spacing: 6) {
+                Text("SHORTCUTS & GESTURES")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+
+                VStack(spacing: 5) {
+                    ShortcutHintRow(keys: "⌃⌥Space", action: "Open / close Vela Hub (or un-hide Notch)")
+                    ShortcutHintRow(keys: "← / → · Swipe", action: "Switch tabs (two-finger swipe or arrow keys)")
+                    ShortcutHintRow(keys: "⌘1 … ⌘7", action: "Jump directly to any tab (⌘[ / ⌘] also work)")
+                    ShortcutHintRow(keys: "⌘↩ / ⌘⌫", action: "Allow or Deny a live permission banner")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             Spacer(minLength: 0)
 
             HStack {
-                Text("Shortcut: ⌃⌥Space to open Vela anytime")
+                Text("Press Esc anytime to collapse the Notch")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.45))
                 Spacer()
@@ -179,7 +226,7 @@ private struct SetupPermissionsView: View {
             }
         }
         .padding(22)
-        .frame(width: 460, height: 500)
+        .frame(width: 468, height: 650)
         .onAppear {
             Task { await store.refreshIntegrations() }
         }
@@ -188,6 +235,26 @@ private struct SetupPermissionsView: View {
     private func openSystemSettings(_ urlString: String) {
         if let url = URL(string: urlString) {
             NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct ShortcutHintRow: View {
+    let keys: String
+    let action: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(keys)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(hex: "#7DD3FC"))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            Text(action)
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.75))
+            Spacer(minLength: 0)
         }
     }
 }
