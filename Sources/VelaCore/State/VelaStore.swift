@@ -104,6 +104,7 @@ public final class VelaStore {
     public let idleMonitor: IdleMonitor
     public let powerMonitor: PowerMonitor
     public let relayDispatcher: RelayDispatcher
+    public let approvalBroker: PendingApprovalBroker
     private var phoneServer: PhoneCompanionServer?
 
     private var autoDismissTask: Task<Void, Never>?
@@ -119,7 +120,8 @@ public final class VelaStore {
         aiService: AppleIntelligenceService = AppleIntelligenceService(),
         idleMonitor: IdleMonitor = IdleMonitor(),
         powerMonitor: PowerMonitor = PowerMonitor(),
-        relayDispatcher: RelayDispatcher = RelayDispatcher()
+        relayDispatcher: RelayDispatcher = RelayDispatcher(),
+        approvalBroker: PendingApprovalBroker = PendingApprovalBroker()
     ) {
         self.registry = registry
         self.integrationManager = integrationManager
@@ -131,6 +133,7 @@ public final class VelaStore {
         self.idleMonitor = idleMonitor
         self.powerMonitor = powerMonitor
         self.relayDispatcher = relayDispatcher
+        self.approvalBroker = approvalBroker
         self.aiAvailable = aiService.isAvailable
         self.powerState = powerMonitor.currentState
 
@@ -652,6 +655,21 @@ public final class VelaStore {
             .sorted { $0.timestamp > $1.timestamp }
     }
 
+    /// All currently live sessions (either actively working OR waiting for user input/approval).
+    public var activeLiveSessions: [AgentEvent] {
+        sessions.values
+            .filter {
+                ($0.status == .working || $0.status == .needsAttention)
+                    && Date().timeIntervalSince($0.timestamp) < 900
+            }
+            .sorted { lhs, rhs in
+                if (lhs.status == .needsAttention) != (rhs.status == .needsAttention) {
+                    return lhs.status == .needsAttention
+                }
+                return lhs.timestamp > rhs.timestamp
+            }
+    }
+
     public var activeWorkingCount: Int {
         activeWorkingSessions.count
     }
@@ -748,7 +766,66 @@ public final class VelaStore {
         }
     }
 
+    public func resolveApproval(for event: AgentEvent, decision: ApprovalDecision) {
+        guard let approvalId = event.approvalId else { return }
+        Task { [approvalBroker] in
+            await approvalBroker.resolve(id: approvalId, decision: decision)
+        }
+
+        let resolvedStatus: AgentStatus
+        let resolvedTitle: String
+        let resolvedMessage: String
+        switch decision {
+        case .allow:
+            resolvedStatus = .working
+            resolvedTitle = "Approved · \(event.title)"
+            resolvedMessage = "Continuing in \(event.sourceName)"
+        case .deny:
+            resolvedStatus = .done
+            resolvedTitle = "Denied · \(event.title)"
+            resolvedMessage = "Denied from Vela Notch"
+        case .fallback:
+            resolvedStatus = event.status
+            resolvedTitle = event.title
+            resolvedMessage = event.message
+        }
+
+        let updatedEvent = AgentEvent(
+            id: event.id,
+            sessionId: event.sessionId,
+            adapterId: event.adapterId,
+            sourceName: event.sourceName,
+            status: resolvedStatus,
+            title: resolvedTitle,
+            message: resolvedMessage,
+            rawOutput: event.rawOutput,
+            appBundleIds: event.appBundleIds,
+            actionURL: event.actionURL,
+            priority: event.priority,
+            timestamp: Date(),
+            summarizedByAI: event.summarizedByAI,
+            approvalId: nil
+        )
+
+        sessions[event.sessionId] = updatedEvent
+        if let idx = events.firstIndex(where: { $0.id == event.id || $0.approvalId == approvalId }) {
+            events[idx] = updatedEvent
+        }
+
+        if activeAlert?.id == event.id || activeAlert?.approvalId == approvalId {
+            autoDismissTask?.cancel()
+            activeAlert = nil
+            if displayMode == .compactAlert {
+                displayMode = .collapsed
+            }
+        }
+    }
+
     public func dismissActiveAlert() {
+        if let pending = activeAlert, pending.approvalId != nil {
+            resolveApproval(for: pending, decision: .fallback)
+            return
+        }
         autoDismissTask?.cancel()
         activeAlert = nil
         if displayMode == .compactAlert {
@@ -790,6 +867,9 @@ public final class VelaStore {
 
     // MARK: - Actions
     public func focusSource(of event: AgentEvent) {
+        if event.approvalId != nil {
+            resolveApproval(for: event, decision: .fallback)
+        }
         if let url = event.actionURL, let browser = selectedBrowser {
             browserService.open(url: url, in: browser)
             collapse()
@@ -891,8 +971,16 @@ public final class VelaStore {
     // MARK: - Private
     private func scheduleAutoDismiss(for event: AgentEvent) {
         autoDismissTask?.cancel()
-        // Keep `needsAttention` alerts visible longer so the user doesn't miss permission prompts
-        let duration: UInt64 = (event.status == .needsAttention || event.status == .error) ? 14_000_000_000 : 6_000_000_000
+        // Interactive approval prompts stay visible until answered (or broker timeout);
+        // other `needsAttention` alerts stay visible 14s.
+        let duration: UInt64
+        if event.approvalId != nil {
+            duration = 52_000_000_000
+        } else if event.status == .needsAttention || event.status == .error {
+            duration = 14_000_000_000
+        } else {
+            duration = 6_000_000_000
+        }
         autoDismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: duration)
             guard !Task.isCancelled else { return }

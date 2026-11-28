@@ -77,31 +77,60 @@ public struct StatusGlyphView: View {
     }
 }
 
+/// Represents one live agent bot in the collapsed notch wing (supports parallel multi-agent display).
+public struct LiveBotBadge: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let status: AgentStatus
+    public let accentHex: String
+
+    public init(id: String, status: AgentStatus, accentHex: String) {
+        self.id = id
+        self.status = status
+        self.accentHex = accentHex
+    }
+}
+
+/// Renders 1–3 distinct colored mini bot faces side-by-side when multiple agents run in parallel.
+public struct MultiAgentNotchBotsView: View {
+    public let bots: [LiveBotBadge]
+
+    public init(bots: [LiveBotBadge]) {
+        self.bots = bots
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            ForEach(bots.prefix(3)) { bot in
+                NotchBotDoodleView(
+                    status: bot.status,
+                    accentHex: bot.accentHex,
+                    compact: bots.count > 1
+                )
+            }
+        }
+    }
+}
+
 /// Cute, minimalist glowing bot doodle that lives in the notch wing while any agent is working or alerting.
-/// When 2+ agents run in parallel, shows the animated bot alongside pulsing color pips for each active agent.
 /// Zero CPU when idle (only animates during active `working` / `needsAttention` states).
 public struct NotchBotDoodleView: View {
     public let status: AgentStatus
     public var accentHex: String? = nil
-    public var parallelAccentHexes: [String] = []
+    public var compact: Bool = false
 
     @State private var lookShift: CGFloat = -1.5
     @State private var bob: CGFloat = 0
 
-    public init(status: AgentStatus, accentHex: String? = nil, parallelAccentHexes: [String] = []) {
+    public init(status: AgentStatus, accentHex: String? = nil, compact: Bool = false) {
         self.status = status
         self.accentHex = accentHex
-        self.parallelAccentHexes = parallelAccentHexes
-    }
-
-    private var showsParallelPips: Bool {
-        status == .working && parallelAccentHexes.count > 1
+        self.compact = compact
     }
 
     private var eyeColor: Color {
         switch status {
         case .working:
-            return (parallelAccentHexes.first ?? accentHex).map(Color.init(hex:)) ?? Color(hex: "#6EA8FF")
+            return accentHex.map(Color.init(hex:)) ?? Color(hex: "#6EA8FF")
         case .needsAttention:
             return Color(hex: "#FBBF24")
         case .done:
@@ -113,39 +142,31 @@ public struct NotchBotDoodleView: View {
         }
     }
 
-    public var body: some View {
-        HStack(spacing: 4.5) {
-            ZStack {
-                // Sleek mini bot head capsule
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .fill(eyeColor.opacity(status == .idle ? 0.12 : 0.22))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                            .strokeBorder(eyeColor.opacity(status == .idle ? 0.35 : 0.78), lineWidth: 0.9)
-                    )
-                    .frame(width: 22, height: 14)
-
-                // Expressive eyes
-                HStack(spacing: 4) {
-                    eyeView
-                    eyeView
-                }
-                .offset(x: status == .working ? lookShift : 0)
-            }
-            .offset(y: status == .working ? bob : 0)
-
-            if showsParallelPips {
-                HStack(spacing: 3) {
-                    ForEach(Array(parallelAccentHexes.prefix(3).enumerated()), id: \.offset) { index, hex in
-                        ParallelAgentPipView(
-                            color: Color(hex: hex),
-                            delay: Double(index) * 0.22
-                        )
-                    }
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.75)))
-            }
+    private var borderColor: Color {
+        // Keep the agent's signature accent visible even when waiting for input
+        if status == .needsAttention, let hex = accentHex {
+            return Color(hex: hex)
         }
+        return eyeColor
+    }
+
+    public var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: compact ? 4.5 : 5.5, style: .continuous)
+                .fill(borderColor.opacity(status == .idle ? 0.12 : 0.22))
+                .overlay(
+                    RoundedRectangle(cornerRadius: compact ? 4.5 : 5.5, style: .continuous)
+                        .strokeBorder(borderColor.opacity(status == .idle ? 0.35 : 0.85), lineWidth: 0.9)
+                )
+                .frame(width: compact ? 18 : 22, height: compact ? 12 : 14)
+
+            HStack(spacing: compact ? 3 : 4) {
+                eyeView
+                eyeView
+            }
+            .offset(x: status == .working ? lookShift : 0)
+        }
+        .offset(y: status == .working ? bob : 0)
         .onAppear { syncAnimation() }
         .onChange(of: status) { _, _ in syncAnimation() }
     }

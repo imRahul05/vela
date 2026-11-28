@@ -80,6 +80,46 @@ public struct HTTPResponsePayload: Sendable {
     }
 }
 
+public enum ApprovalDecision: String, Codable, Sendable {
+    case allow
+    case deny
+    case fallback
+}
+
+/// Coordinates async 1-click Allow/Deny decisions between the Notch UI and a waiting CLI hook (`POST /approval`).
+public actor PendingApprovalBroker {
+    private var waiters: [UUID: CheckedContinuation<ApprovalDecision, Never>] = [:]
+
+    public init() {}
+
+    public func waitForDecision(id: UUID, timeoutSeconds: Double = 55) async -> ApprovalDecision {
+        await withTaskGroup(of: ApprovalDecision.self) { group in
+            group.addTask {
+                await withCheckedContinuation { continuation in
+                    Task { await self.store(id: id, continuation: continuation) }
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                await self.resolve(id: id, decision: .fallback)
+                return .fallback
+            }
+            let first = await group.next() ?? .fallback
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private func store(id: UUID, continuation: CheckedContinuation<ApprovalDecision, Never>) {
+        waiters[id] = continuation
+    }
+
+    public func resolve(id: UUID, decision: ApprovalDecision) {
+        guard let continuation = waiters.removeValue(forKey: id) else { return }
+        continuation.resume(returning: decision)
+    }
+}
+
 /// Zero-dependency, event-driven localhost HTTP server using Apple's Network.framework.
 /// Consumes ~0% CPU when idle and binds strictly to 127.0.0.1.
 public final class LocalEventServer: @unchecked Sendable {
@@ -102,6 +142,7 @@ public final class LocalEventServer: @unchecked Sendable {
 
     private let port: UInt16
     private let registry: AdapterRegistry
+    private let approvalBroker: PendingApprovalBroker
     private let onEvent: EventHandler
     private let statusProvider: StatusProvider
     private let queue = DispatchQueue(label: "com.local.vela.event-server", qos: .utility)
@@ -110,11 +151,13 @@ public final class LocalEventServer: @unchecked Sendable {
     public init(
         port: UInt16 = 7878,
         registry: AdapterRegistry,
+        approvalBroker: PendingApprovalBroker = PendingApprovalBroker(),
         onEvent: @escaping EventHandler,
         statusProvider: @escaping StatusProvider
     ) {
         self.port = port
         self.registry = registry
+        self.approvalBroker = approvalBroker
         self.onEvent = onEvent
         self.statusProvider = statusProvider
     }
@@ -221,8 +264,54 @@ public final class LocalEventServer: @unchecked Sendable {
                 ])
             }
 
+        case ("POST", "/approval"):
+            do {
+                let headerAdapter = request.headers["x-vela-adapter"]
+                let rawEvent = try await registry.normalizeEvent(rawData: request.body, headerAdapterId: headerAdapter)
+                let approvalId = UUID()
+                let event = rawEvent.withApprovalId(approvalId)
+                await onEvent(event)
+
+                let decision = await approvalBroker.waitForDecision(id: approvalId, timeoutSeconds: 55)
+                return Self.approvalResponse(for: decision, adapterId: event.adapterId)
+            } catch {
+                return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: [String: String]())
+            }
+
         default:
             return HTTPResponsePayload(statusCode: 404, statusText: "Not Found", jsonObject: ["error": "Not found"])
         }
+    }
+
+    private static func approvalResponse(for decision: ApprovalDecision, adapterId: String) -> HTTPResponsePayload {
+        if decision == .fallback {
+            return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: [String: String]())
+        }
+        if adapterId == "claude-code" {
+            struct ClaudeDecisionBody: Encodable {
+                let behavior: String
+                let message: String?
+            }
+            struct ClaudeHookSpecific: Encodable {
+                let hookEventName: String
+                let decision: ClaudeDecisionBody
+            }
+            struct ClaudePermissionResponse: Encodable {
+                let hookSpecificOutput: ClaudeHookSpecific
+            }
+            let payload = ClaudePermissionResponse(
+                hookSpecificOutput: ClaudeHookSpecific(
+                    hookEventName: "PermissionRequest",
+                    decision: ClaudeDecisionBody(
+                        behavior: decision == .allow ? "allow" : "deny",
+                        message: decision == .deny ? "Denied from Vela notch." : nil
+                    )
+                )
+            )
+            return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: payload)
+        }
+        return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: [
+            "decision": decision == .allow ? "allow" : "deny"
+        ])
     }
 }

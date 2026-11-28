@@ -277,25 +277,98 @@ public struct AntigravityAdapter: AgentAdapter {
     }
 }
 
+/// Native OpenAI Codex CLI adapter supporting both standard Vela JSON and Codex's `notify` hook JSON
+/// (`type: "agent-turn-complete"`, `thread-id`, `last-assistant-message`, `cwd`).
+public struct CodexAdapter: AgentAdapter {
+    public let descriptor: AdapterDescriptor
+
+    public init() {
+        self.descriptor = AdapterDescriptor(
+            id: "codex",
+            displayName: "Codex",
+            sfSymbol: "chevron.left.forwardslash.chevron.right",
+            accentHex: "#58D68D",
+            appBundleIds: [
+                "com.openai.codex",
+                "com.mitchellh.ghostty",
+                "com.googlecode.iterm2",
+                "com.apple.Terminal",
+                "dev.warp.Warp-Stable"
+            ],
+            setupSnippet: "Auto-connected via ~/.codex/config.toml (notify)",
+            isBuiltIn: true
+        )
+    }
+
+    private struct CodexNotifyPayload: Codable {
+        let type: String?
+        let threadId: String?
+        let lastAssistantMessage: String?
+        let cwd: String?
+        let status: String?
+        let title: String?
+        let message: String?
+        let url: String?
+
+        enum CodingKeys: String, CodingKey {
+            case type
+            case threadId = "thread-id"
+            case lastAssistantMessage = "last-assistant-message"
+            case cwd, status, title, message, url
+        }
+    }
+
+    public func normalize(rawData: Data) throws -> AgentEvent {
+        let hook = try JSONDecoder().decode(CodexNotifyPayload.self, from: rawData)
+        let projectName = hook.cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+            .flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
+
+        let status: AgentStatus
+        if let explicit = hook.status {
+            status = parseStatus(explicit)
+        } else if hook.type?.lowercased().contains("approval") == true {
+            status = .needsAttention
+        } else {
+            status = .done
+        }
+
+        let defaultHeadline: String
+        switch status {
+        case .working:
+            defaultHeadline = projectName.map { "Codex working in \($0)" } ?? "Codex working"
+        case .needsAttention:
+            defaultHeadline = projectName.map { "Codex needs input in \($0)" } ?? "Codex needs approval"
+        case .error:
+            defaultHeadline = projectName.map { "Codex error in \($0)" } ?? "Codex error"
+        default:
+            defaultHeadline = projectName.map { "Codex finished in \($0)" } ?? "Codex finished"
+        }
+
+        let title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
+        let body = hook.message?.nonEmpty ?? hook.lastAssistantMessage?.nonEmpty ?? "Turn completed."
+        let sessionKey = hook.threadId.map { "codex:\($0)" } ?? descriptor.id
+
+        return AgentEvent(
+            sessionId: sessionKey,
+            adapterId: descriptor.id,
+            sourceName: descriptor.displayName,
+            status: status,
+            title: title,
+            message: body,
+            rawOutput: hook.lastAssistantMessage,
+            appBundleIds: descriptor.appBundleIds,
+            actionURL: firstURL(in: hook.url, fallbackText: body),
+            priority: parsePriority(nil, status: status)
+        )
+    }
+}
+
 public enum BuiltInAdapters {
     public static func all() -> [any AgentAdapter] {
         [
             ClaudeCodeAdapter(),
             AntigravityAdapter(),
-            StandardJSONAdapter(descriptor: AdapterDescriptor(
-                id: "codex",
-                displayName: "Codex",
-                sfSymbol: "chevron.left.forwardslash.chevron.right",
-                accentHex: "#58D68D",
-                appBundleIds: [
-                    "com.openai.codex",
-                    "com.mitchellh.ghostty",
-                    "com.googlecode.iterm2",
-                    "com.apple.Terminal"
-                ],
-                setupSnippet: "vela-notify --adapter codex --status done --title \"Codex finished\"",
-                isBuiltIn: true
-            )),
+            CodexAdapter(),
             StandardJSONAdapter(descriptor: AdapterDescriptor(
                 id: "cursor",
                 displayName: "Cursor",

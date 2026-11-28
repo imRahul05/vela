@@ -70,13 +70,16 @@ public actor AdapterRegistry {
                 return source.lowercased()
             }
         }
-        // Detect raw Claude Code or Antigravity hook payloads even without X-Vela-Adapter header
+        // Detect raw Claude Code, Antigravity, or Codex CLI hook payloads even without X-Vela-Adapter header
         if let json = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any] {
             if json["hook_event_name"] != nil {
                 return "claude-code"
             }
             if json["hookEventName"] != nil || json["conversationId"] != nil {
                 return "antigravity"
+            }
+            if json["thread-id"] != nil || json["last-assistant-message"] != nil {
+                return "codex"
             }
         }
         return "terminal"

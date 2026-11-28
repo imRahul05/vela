@@ -48,6 +48,7 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
     public let priority: AlertPriority
     public let timestamp: Date
     public let summarizedByAI: Bool
+    public let approvalId: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -62,7 +63,8 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         actionURL: URL? = nil,
         priority: AlertPriority = .normal,
         timestamp: Date = Date(),
-        summarizedByAI: Bool = false
+        summarizedByAI: Bool = false,
+        approvalId: UUID? = nil
     ) {
         self.id = id
         self.sessionId = sessionId?.isEmpty == false ? sessionId! : adapterId
@@ -77,6 +79,7 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         self.priority = priority
         self.timestamp = timestamp
         self.summarizedByAI = summarizedByAI
+        self.approvalId = approvalId
     }
 
     public func withAISummary(title: String, message: String, priority: AlertPriority) -> AgentEvent {
@@ -93,7 +96,27 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             actionURL: actionURL,
             priority: priority,
             timestamp: timestamp,
-            summarizedByAI: true
+            summarizedByAI: true,
+            approvalId: approvalId
+        )
+    }
+
+    public func withApprovalId(_ approvalId: UUID) -> AgentEvent {
+        AgentEvent(
+            id: id,
+            sessionId: sessionId,
+            adapterId: adapterId,
+            sourceName: sourceName,
+            status: .needsAttention,
+            title: title,
+            message: message,
+            rawOutput: rawOutput,
+            appBundleIds: appBundleIds,
+            actionURL: actionURL,
+            priority: .urgent,
+            timestamp: timestamp,
+            summarizedByAI: summarizedByAI,
+            approvalId: approvalId
         )
     }
 }

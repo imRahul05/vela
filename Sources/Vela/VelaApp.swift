@@ -67,6 +67,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         self.server = LocalEventServer(
             port: 7878,
             registry: store.registry,
+            approvalBroker: store.approvalBroker,
             onEvent: { [weak store] event in
                 await store?.ingest(event: event)
             },

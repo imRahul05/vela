@@ -294,6 +294,56 @@ struct VelaSelfTest {
         check("VelaStore tracks 3 concurrent working sessions (Claude Code + Antigravity + Codex) with distinct sessionIds & accent colors",
               multiCheck)
 
+        // 17. CodexAdapter native notify JSON parsing + CodexIntegration non-destructive config.toml connect/disconnect
+        let codexNotify = """
+        {
+          "type": "agent-turn-complete",
+          "thread-id": "thread-42",
+          "cwd": "/Users/dev/vela-app",
+          "last-assistant-message": "All unit tests pass and build succeeded."
+        }
+        """.data(using: .utf8)!
+        let codexParsed = try? await registry.normalizeEvent(rawData: codexNotify, headerAdapterId: "codex")
+        let fakeCodexHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: fakeCodexHome.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fakeCodexHome) }
+        let existingToml = "model = \"o3\"\n\n[approval]\nmode = \"suggest\"\n"
+        try? existingToml.write(to: fakeCodexHome.appendingPathComponent(".codex/config.toml"), atomically: true, encoding: .utf8)
+        let codexIntegration = CodexIntegration(homeDirectory: fakeCodexHome)
+        try? codexIntegration.connect()
+        let codexConnected = codexIntegration.isConnected()
+        let afterToml = (try? String(contentsOf: fakeCodexHome.appendingPathComponent(".codex/config.toml"), encoding: .utf8)) ?? ""
+        let preservedModel = afterToml.contains("model = \"o3\"") && afterToml.contains("vela-codex-notify")
+        try? codexIntegration.disconnect()
+        let codexDisconnected = !codexIntegration.isConnected()
+        let afterDisconnectToml = (try? String(contentsOf: fakeCodexHome.appendingPathComponent(".codex/config.toml"), encoding: .utf8)) ?? ""
+        check("CodexAdapter parses native notify JSON & CodexIntegration connects/preserves config.toml/disconnects cleanly",
+              codexParsed?.adapterId == "codex"
+              && codexParsed?.status == .done
+              && codexParsed?.sessionId == "codex:thread-42"
+              && codexConnected
+              && preservedModel
+              && codexDisconnected
+              && afterDisconnectToml.contains("model = \"o3\""))
+
+        // 18. PendingApprovalBroker resolves allow/deny concurrently and falls back safely on timeout
+        let broker = PendingApprovalBroker()
+        let allowId = UUID()
+        let allowWaiter = Task { await broker.waitForDecision(id: allowId, timeoutSeconds: 5) }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        await broker.resolve(id: allowId, decision: .allow)
+        let allowResult = await allowWaiter.value
+
+        let denyId = UUID()
+        let denyWaiter = Task { await broker.waitForDecision(id: denyId, timeoutSeconds: 5) }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        await broker.resolve(id: denyId, decision: .deny)
+        let denyResult = await denyWaiter.value
+
+        let timeoutResult = await broker.waitForDecision(id: UUID(), timeoutSeconds: 0.08)
+        check("PendingApprovalBroker resolves .allow, .deny, and timeout .fallback cleanly",
+              allowResult == .allow && denyResult == .deny && timeoutResult == .fallback)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

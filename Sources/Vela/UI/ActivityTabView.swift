@@ -24,7 +24,9 @@ struct ActivityTabView: View {
                                 event: event,
                                 descriptor: store.descriptor(for: event.adapterId),
                                 onFocus: { store.focusSource(of: event) },
-                                onOpenURL: { url in store.openEventURL(url) }
+                                onOpenURL: { url in store.openEventURL(url) },
+                                onApprove: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .allow) } : nil,
+                                onDeny: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .deny) } : nil
                             )
                         }
                     }
@@ -91,6 +93,8 @@ private struct EventRowCard: View {
     let descriptor: AdapterDescriptor?
     let onFocus: () -> Void
     let onOpenURL: (URL) -> Void
+    let onApprove: (() -> Void)?
+    let onDeny: (() -> Void)?
 
     @State private var isHovered = false
 
@@ -132,7 +136,33 @@ private struct EventRowCard: View {
                     .lineLimit(1)
             }
 
-            if let url = event.actionURL {
+            if let onApprove, let onDeny {
+                HStack(spacing: 5) {
+                    Button {
+                        onDeny()
+                    } label: {
+                        Text("Deny")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#FCA5A5"))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        onApprove()
+                    } label: {
+                        Text("Allow")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color(hex: "#34D399"), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else if let url = event.actionURL {
                 Button {
                     onOpenURL(url)
                 } label: {

@@ -30,26 +30,35 @@ struct NotchRootView: View {
         store.overallStatus != .idle
     }
 
-    /// Up to 3 active working agents' accent colors (deduplicated by adapter, preserving recency;
-    /// if multiple parallel sessions belong to the same adapter, repeats its color up to 3 pips).
-    private var activeWorkingAccentHexes: [String] {
+    /// Live bots (working OR needsAttention) shown side-by-side in the collapsed left wing.
+    private var collapsedLiveBots: [LiveBotBadge] {
+        let live = store.activeLiveSessions
+        if live.isEmpty {
+            let fallbackHex = store.activeAlert.flatMap { store.descriptor(for: $0.adapterId)?.accentHex } ?? "#6EA8FF"
+            return [LiveBotBadge(id: "single", status: store.overallStatus, accentHex: fallbackHex)]
+        }
+
+        var badges: [LiveBotBadge] = []
         var seenAdapters: Set<String> = []
-        var uniqueHexes: [String] = []
-        for session in store.activeWorkingSessions {
+        for session in live {
             let key = session.adapterId.lowercased()
             if seenAdapters.insert(key).inserted {
                 let hex = store.descriptor(for: session.adapterId)?.accentHex ?? "#6EA8FF"
-                uniqueHexes.append(hex)
+                badges.append(LiveBotBadge(id: session.sessionId, status: session.status, accentHex: hex))
+                if badges.count == 3 { break }
             }
         }
-        if uniqueHexes.count == 1, store.activeWorkingCount > 1, let single = uniqueHexes.first {
-            return Array(repeating: single, count: min(store.activeWorkingCount, 3))
+        if badges.count == 1 && live.count > 1 {
+            for session in live.dropFirst().prefix(2) {
+                let hex = store.descriptor(for: session.adapterId)?.accentHex ?? "#6EA8FF"
+                badges.append(LiveBotBadge(id: session.sessionId, status: session.status, accentHex: hex))
+            }
         }
-        return Array(uniqueHexes.prefix(3))
+        return badges
     }
 
-    private var isMultiAgentWorking: Bool {
-        store.overallStatus == .working && activeWorkingAccentHexes.count > 1
+    private var isMultiAgentLive: Bool {
+        collapsedLiveBots.count > 1
     }
 
     /// Expanded width guarantees generous left & right wings on either side of the physical camera notch.
@@ -74,19 +83,25 @@ struct NotchRootView: View {
     }
 
     private var compactAlertWidth: CGFloat {
-        max(396, notchWidth + 190)
+        if store.activeAlert?.approvalId != nil {
+            return max(424, notchWidth + 216)
+        }
+        return max(396, notchWidth + 190)
     }
 
     private var compactAlertHeight: CGFloat {
-        notchHeight + 76
+        if store.activeAlert?.approvalId != nil {
+            return notchHeight + 92
+        }
+        return notchHeight + 76
     }
 
     private var targetWidth: CGFloat {
         switch store.displayMode {
         case .collapsed:
-            if isMultiAgentWorking {
-                let extraWing: CGFloat = activeWorkingAccentHexes.count >= 3 ? 132 : 114
-                return max(notchWidth + extraWing, 306)
+            if isMultiAgentLive {
+                let extraWing: CGFloat = collapsedLiveBots.count >= 3 ? 164 : 124
+                return max(notchWidth + extraWing, 316)
             }
             if hasActiveStatus || isHoveringCollapsed {
                 return max(notchWidth + 76, 268)
@@ -203,15 +218,9 @@ struct NotchRootView: View {
     private var collapsedOverlay: some View {
         HStack(spacing: 0) {
             if hasActiveStatus || isHoveringCollapsed {
-                NotchBotDoodleView(
-                    status: store.overallStatus,
-                    accentHex: (store.activeWorkingSessions.first ?? store.activeAlert).flatMap {
-                        store.descriptor(for: $0.adapterId)?.accentHex
-                    },
-                    parallelAccentHexes: isMultiAgentWorking ? activeWorkingAccentHexes : []
-                )
-                .padding(.leading, 10)
-                .transition(.opacity.combined(with: .scale(scale: 0.75)))
+                MultiAgentNotchBotsView(bots: collapsedLiveBots)
+                    .padding(.leading, 10)
+                    .transition(.opacity.combined(with: .scale(scale: 0.75)))
             }
 
             Spacer(minLength: 0)
@@ -234,9 +243,12 @@ struct NotchRootView: View {
     }
 
     private var collapsedRightLabel: String {
+        let liveCount = store.activeLiveSessions.count
+        if liveCount > 1 {
+            return store.overallStatus == .needsAttention ? "\(liveCount) · Input" : "\(liveCount) Run"
+        }
         switch store.overallStatus {
-        case .working:
-            return store.activeWorkingCount > 1 ? "\(store.activeWorkingCount) Run" : "Run"
+        case .working: return "Run"
         case .needsAttention: return "Input"
         case .done: return "Done"
         case .error: return "Err"
@@ -283,27 +295,82 @@ struct NotchRootView: View {
                             .lineLimit(2)
                     }
 
-                    VStack(spacing: 5) {
-                        Button {
-                            store.focusSource(of: alert)
-                        } label: {
-                            Text(alert.actionURL != nil ? "Open" : "Focus")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color.white, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
+                    if alert.approvalId != nil {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Button {
+                                    store.resolveApproval(for: alert, decision: .deny)
+                                } label: {
+                                    Text("Deny")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "#FCA5A5"))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.4), lineWidth: 0.75))
+                                }
+                                .buttonStyle(.plain)
 
-                        Button {
-                            store.dismissActiveAlert()
-                        } label: {
-                            Text("Dismiss")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.48))
+                                Button {
+                                    store.resolveApproval(for: alert, decision: .allow)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                        Text("Allow")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                    }
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(Color(hex: "#34D399"), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    store.focusSource(of: alert)
+                                } label: {
+                                    Text("Terminal")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    store.dismissActiveAlert()
+                                } label: {
+                                    Text("Dismiss")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.45))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
+                    } else {
+                        VStack(spacing: 5) {
+                            Button {
+                                store.focusSource(of: alert)
+                            } label: {
+                                Text(alert.actionURL != nil ? "Open" : "Focus")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                store.dismissActiveAlert()
+                            } label: {
+                                Text("Dismiss")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.48))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)

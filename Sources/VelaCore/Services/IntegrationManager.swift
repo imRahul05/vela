@@ -47,7 +47,8 @@ public struct ClaudeCodeIntegration: AgentIntegration {
     private let claudeDirURL: URL
 
     private static let marker = "X-Vela-Adapter: claude-code"
-    private static let command = "curl -s --max-time 1 -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
+    private static let eventCommand = "curl -s --max-time 1 -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
+    private static let approvalCommand = "curl -s --max-time 58 -X POST http://127.0.0.1:7878/approval -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- 2>/dev/null || echo '{}'"
     private static let hookEvents = ["UserPromptSubmit", "Stop", "Notification", "PermissionRequest"]
 
     public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -71,7 +72,7 @@ public struct ClaudeCodeIntegration: AgentIntegration {
               let text = String(data: data, encoding: .utf8) else {
             return false
         }
-        return text.contains(Self.marker)
+        return text.contains(Self.marker) && text.contains("/approval")
     }
 
     public func connect() throws {
@@ -85,25 +86,26 @@ public struct ClaudeCodeIntegration: AgentIntegration {
         }
 
         var hooks = (root["hooks"] as? [String: Any]) ?? [:]
-        let velaHandler: [String: Any] = [
-            "matcher": "",
-            "hooks": [
-                [
-                    "type": "command",
-                    "command": Self.command
-                ]
-            ]
-        ]
 
         for eventName in Self.hookEvents {
+            let cmd = (eventName == "PermissionRequest") ? Self.approvalCommand : Self.eventCommand
+            let velaHandler: [String: Any] = [
+                "matcher": "",
+                "hooks": [
+                    [
+                        "type": "command",
+                        "command": cmd
+                    ]
+                ]
+            ]
+
             var groups = (hooks[eventName] as? [[String: Any]]) ?? []
-            let alreadyPresent = groups.contains { group in
+            // Replace any older Vela handler in place so PermissionRequest upgrades cleanly to /approval
+            groups.removeAll { group in
                 guard let innerHooks = group["hooks"] as? [[String: Any]] else { return false }
                 return innerHooks.contains { ($0["command"] as? String)?.contains(Self.marker) == true }
             }
-            if !alreadyPresent {
-                groups.append(velaHandler)
-            }
+            groups.append(velaHandler)
             hooks[eventName] = groups
         }
 
@@ -203,6 +205,86 @@ public struct AntigravityIntegration: AgentIntegration {
     }
 }
 
+/// Non-destructive, idempotent integration for OpenAI Codex CLI (`~/.codex/config.toml` `notify` hook).
+public struct CodexIntegration: AgentIntegration {
+    public let id = "codex"
+    public let displayName = "Codex"
+    public let accentHex = "#58D68D"
+    public let configFileURL: URL
+    private let codexDirURL: URL
+    private let helperScriptURL: URL
+
+    private static let marker = "vela-codex-notify"
+
+    public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.codexDirURL = homeDirectory.appendingPathComponent(".codex", isDirectory: true)
+        self.configFileURL = codexDirURL.appendingPathComponent("config.toml")
+        self.helperScriptURL = codexDirURL.appendingPathComponent("vela-codex-notify.sh")
+    }
+
+    public func isInstalled() -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: codexDirURL.path) { return true }
+        let binaryPaths = [
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+            fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex").path
+        ]
+        return binaryPaths.contains { fm.fileExists(atPath: $0) }
+    }
+
+    public func isConnected() -> Bool {
+        guard let text = try? String(contentsOf: configFileURL, encoding: .utf8) else {
+            return false
+        }
+        return text.contains(Self.marker)
+    }
+
+    public func connect() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: codexDirURL, withIntermediateDirectories: true)
+
+        // Codex invokes `notify` passing the JSON payload as $1
+        let script = """
+        #!/usr/bin/env bash
+        # \(Self.marker)
+        PAYLOAD="${1:-}"
+        if [ -n "$PAYLOAD" ]; then
+          printf '%s' "$PAYLOAD" | curl -s --max-time 1 -X POST http://127.0.0.1:7878/event \
+            -H 'Content-Type: application/json' \
+            -H 'X-Vela-Adapter: codex' \
+            --data-binary @- >/dev/null 2>&1 || true
+        fi
+        """
+        try script.write(to: helperScriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperScriptURL.path)
+
+        var existing = (try? String(contentsOf: configFileURL, encoding: .utf8)) ?? ""
+        if !existing.contains(Self.marker) {
+            let notifyLine = "notify = [\"bash\", \"\(helperScriptURL.path)\"] # \(Self.marker)\n"
+            if !existing.isEmpty && !existing.hasSuffix("\n") {
+                existing.append("\n")
+            }
+            // Prepend top-level notify key so it never falls inside a TOML [section]
+            existing = notifyLine + existing
+            try existing.write(to: configFileURL, atomically: true, encoding: .utf8)
+        }
+    }
+
+    public func disconnect() throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: helperScriptURL.path) {
+            try? fm.removeItem(at: helperScriptURL)
+        }
+        guard let existing = try? String(contentsOf: configFileURL, encoding: .utf8) else { return }
+        let filtered = existing
+            .components(separatedBy: "\n")
+            .filter { !$0.contains(Self.marker) }
+            .joined(separator: "\n")
+        try filtered.write(to: configFileURL, atomically: true, encoding: .utf8)
+    }
+}
+
 /// Manages auto-detection and zero-config hook installation across all supported tools.
 public actor IntegrationManager {
     private let integrations: [any AgentIntegration]
@@ -210,7 +292,8 @@ public actor IntegrationManager {
     public init(integrations: [any AgentIntegration]? = nil) {
         self.integrations = integrations ?? [
             AntigravityIntegration(),
-            ClaudeCodeIntegration()
+            ClaudeCodeIntegration(),
+            CodexIntegration()
         ]
     }
 
