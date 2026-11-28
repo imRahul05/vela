@@ -548,6 +548,78 @@ struct VelaSelfTest {
               && loadedDraft?.segments.first?.text == "Auto-saved mid-meeting line."
               && afterClearDraft == nil)
 
+        // 32. AntigravityAdapter treats fullyIdle=false & subagent Stop cleanly (no premature parent .done!)
+        let agWaitingBg = """
+        {
+          "conversationId": "root-chat-1",
+          "workspacePaths": ["/Users/dev/Vela"],
+          "hookEventName": "Stop",
+          "terminationReason": "NO_TOOL_CALL",
+          "fullyIdle": false
+        }
+        """.data(using: .utf8)!
+        let agSubagentStop = """
+        {
+          "conversationId": "sub-agent-99",
+          "parentConversationId": "root-chat-1",
+          "rootConversationId": "root-chat-1",
+          "agentName": "Codebase Researcher",
+          "hookEventName": "Stop",
+          "terminationReason": "NO_TOOL_CALL",
+          "fullyIdle": true
+        }
+        """.data(using: .utf8)!
+        let bgEvent = try? await registry.normalizeEvent(rawData: agWaitingBg)
+        let subStopEvent = try? await registry.normalizeEvent(rawData: agSubagentStop)
+        check("AntigravityAdapter keeps fullyIdle=false as .working and suppresses subagent .done alerts",
+              bgEvent?.status == .working
+              && subStopEvent?.isSubagent == true
+              && subStopEvent?.parentSessionId == "antigravity:root-chat-1"
+              && subStopEvent?.suppressAlert == true)
+
+        // 33. VelaStore cancels debounced Antigravity .done on rapid Stop -> PreInvocation bounce
+        let bounceStore = await MainActor.run { () -> VelaStore in
+            let s = VelaStore(
+                registry: registry,
+                integrationManager: IntegrationManager(integrations: []),
+                pluginManager: PluginManager(pluginsDirectory: fakePluginsDir)
+            )
+            s.isDoNotDisturb = true
+            s.antigravityDoneDebounceNanoseconds = 150_000_000 // 150ms for fast test
+            return s
+        }
+        await bounceStore.ingest(event: AgentEvent(
+            sessionId: "antigravity:chat-bounce",
+            adapterId: "antigravity",
+            sourceName: "Antigravity",
+            status: .working,
+            title: "Working",
+            message: "Step 1"
+        ))
+        // Premature Stop followed 40ms later by PreInvocation
+        await bounceStore.ingest(event: AgentEvent(
+            sessionId: "antigravity:chat-bounce",
+            adapterId: "antigravity",
+            sourceName: "Antigravity",
+            status: .done,
+            title: "Finished",
+            message: "Premature stop"
+        ))
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        await bounceStore.ingest(event: AgentEvent(
+            sessionId: "antigravity:chat-bounce",
+            adapterId: "antigravity",
+            sourceName: "Antigravity",
+            status: .working,
+            title: "Working",
+            message: "Step 2"
+        ))
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let stayedWorking = await MainActor.run {
+            bounceStore.sessions["antigravity:chat-bounce"]?.status == .working && bounceStore.events.isEmpty
+        }
+        check("VelaStore cancels premature Antigravity .done on rapid Stop -> PreInvocation bounce", stayedWorking)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

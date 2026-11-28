@@ -31,35 +31,56 @@ struct NotchRootView: View {
         store.overallStatus != .idle || store.isRecordingMeeting
     }
 
-    /// Live bots (working OR needsAttention) shown side-by-side in the collapsed left wing.
-    private var collapsedLiveBots: [LiveBotBadge] {
+    /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
+    private var collapsedAgentSummary: (badges: [LiveBotBadge], overflowAgents: Int) {
         let live = store.activeLiveSessions
         if live.isEmpty {
             let fallbackHex = store.activeAlert.flatMap { store.descriptor(for: $0.adapterId)?.accentHex } ?? "#6EA8FF"
-            return [LiveBotBadge(id: "single", status: store.overallStatus, accentHex: fallbackHex)]
+            return ([LiveBotBadge(id: "single", status: store.overallStatus, accentHex: fallbackHex)], 0)
         }
 
-        var badges: [LiveBotBadge] = []
-        var seenAdapters: Set<String> = []
+        // Preserve urgency & recency order from `activeLiveSessions` while grouping by adapterId
+        var order: [String] = []
+        var grouped: [String: [AgentEvent]] = [:]
         for session in live {
             let key = session.adapterId.lowercased()
-            if seenAdapters.insert(key).inserted {
-                let hex = store.descriptor(for: session.adapterId)?.accentHex ?? "#6EA8FF"
-                badges.append(LiveBotBadge(id: session.sessionId, status: session.status, accentHex: hex))
-                if badges.count == 3 { break }
+            if grouped[key] == nil {
+                order.append(key)
+                grouped[key] = []
             }
+            grouped[key]?.append(session)
         }
-        if badges.count == 1 && live.count > 1 {
-            for session in live.dropFirst().prefix(2) {
-                let hex = store.descriptor(for: session.adapterId)?.accentHex ?? "#6EA8FF"
-                badges.append(LiveBotBadge(id: session.sessionId, status: session.status, accentHex: hex))
-            }
+
+        let maxVisibleAgents = 3
+        let visibleKeys = Array(order.prefix(maxVisibleAgents))
+        let overflow = max(0, order.count - maxVisibleAgents)
+
+        let badges: [LiveBotBadge] = visibleKeys.enumerated().compactMap { idx, key in
+            guard let items = grouped[key], let primary = items.first else { return nil }
+            let status: AgentStatus = items.contains(where: { $0.status == .needsAttention }) ? .needsAttention : .working
+            let hex = store.descriptor(for: primary.adapterId)?.accentHex ?? "#6EA8FF"
+            return LiveBotBadge(
+                id: key,
+                adapterId: primary.adapterId,
+                status: status,
+                accentHex: hex,
+                count: items.count,
+                phaseDelay: Double(idx) * 0.18
+            )
         }
-        return badges
+        return (badges, overflow)
+    }
+
+    private var collapsedLiveBots: [LiveBotBadge] {
+        collapsedAgentSummary.badges
+    }
+
+    private var collapsedOverflowAgents: Int {
+        collapsedAgentSummary.overflowAgents
     }
 
     private var isMultiAgentLive: Bool {
-        collapsedLiveBots.count > 1
+        collapsedLiveBots.count > 1 || (collapsedLiveBots.first?.count ?? 1) > 1
     }
 
     /// Expanded width guarantees generous left & right wings on either side of the physical camera notch
@@ -114,12 +135,21 @@ struct NotchRootView: View {
     private var targetWidth: CGFloat {
         switch store.displayMode {
         case .collapsed:
-            if isMultiAgentLive {
-                let extraWing: CGFloat = collapsedLiveBots.count >= 3 ? 164 : 124
-                return max(notchWidth + extraWing, 316)
-            }
             if hasActiveStatus || isHoveringCollapsed {
-                return max(notchWidth + 76, 268)
+                // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
+                let badgeCount = collapsedLiveBots.count
+                let countPills = collapsedLiveBots.filter { $0.count > 1 }.count
+                let extraWing: CGFloat
+                if badgeCount >= 3 || collapsedOverflowAgents > 0 {
+                    extraWing = 196
+                } else if badgeCount == 2 {
+                    extraWing = countPills > 0 ? 168 : 140
+                } else if countPills > 0 {
+                    extraWing = 128
+                } else {
+                    extraWing = 96
+                }
+                return max(notchWidth + extraWing, 292)
             }
             return max(notchWidth, 188)
         case .compactAlert:
@@ -232,36 +262,55 @@ struct NotchRootView: View {
     // MARK: - Collapsed State
     private var collapsedOverlay: some View {
         HStack(spacing: 0) {
-            if hasActiveStatus || isHoveringCollapsed {
-                MultiAgentNotchBotsView(bots: collapsedLiveBots)
+            HStack(spacing: 0) {
+                if hasActiveStatus || isHoveringCollapsed {
+                    MultiAgentNotchBotsView(
+                        bots: collapsedLiveBots,
+                        overflowCount: collapsedOverflowAgents,
+                        onTapBot: { _ in
+                            store.expand(tab: .activity)
+                        }
+                    )
                     .padding(.leading, 10)
                     .transition(.opacity.combined(with: .scale(scale: 0.75)))
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Explicit physical camera notch dead-zone so wings never touch the hardware cutout
+            if hasHardwareNotch {
+                Color.clear
+                    .frame(width: notchWidth + 12)
             }
 
-            Spacer(minLength: 0)
-
-            if hasActiveStatus || isHoveringCollapsed {
-                Text(collapsedRightLabel)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .padding(.trailing, 11)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if hasActiveStatus || isHoveringCollapsed {
+                    Text(collapsedRightLabel)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(store.isRecordingMeeting ? Color(hex: "#FCA5A5") : .white.opacity(0.82))
+                        .lineLimit(1)
+                        .padding(.trailing, 11)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .contentShape(Rectangle())
         .onHover { hovering in
             isHoveringCollapsed = hovering
         }
         .onTapGesture {
-            store.toggleHub()
+            store.expand(tab: .activity)
         }
     }
 
     private var collapsedRightLabel: String {
-        if store.isRecordingMeeting {
-            return "REC"
-        }
         let liveCount = store.activeLiveSessions.count
+        if store.isRecordingMeeting {
+            return liveCount > 0 ? "REC · \(liveCount)" : "REC"
+        }
         if liveCount > 1 {
             return store.overallStatus == .needsAttention ? "\(liveCount) · Input" : "\(liveCount) Run"
         }
