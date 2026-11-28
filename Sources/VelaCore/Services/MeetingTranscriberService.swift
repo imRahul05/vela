@@ -105,7 +105,7 @@ public struct MeetingDraftCheckpoint: Codable, Sendable, Equatable {
 public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     public typealias TranscriptCallback = @Sendable (MeetingSpeaker, String, Bool) -> Void
     public typealias StatusCallback = @Sendable (String) -> Void
-    public typealias AudioLevelCallback = @Sendable (Double) -> Void
+    public typealias AudioLevelCallback = @Sendable (MeetingSpeaker, Double) -> Void
 
     public static let defaultCheckpointURL: URL = {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -266,7 +266,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         onTranscript: @escaping TranscriptCallback,
         onStatus: @escaping StatusCallback,
         onAudioLevel: AudioLevelCallback? = nil
-    ) async -> Bool {
+    ) async -> (started: Bool, systemAudioActive: Bool) {
         stopRecording()
         self.onTranscript = onTranscript
         self.onStatus = onStatus
@@ -284,7 +284,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         }
         guard speechStatus == .authorized else {
             onStatus("Enable Speech Recognition for Vela in System Settings → Privacy & Security.")
-            return false
+            return (false, false)
         }
 
         // 2. Request Microphone permission
@@ -295,7 +295,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         }
         guard micGranted else {
             onStatus("Enable Microphone access for Vela in System Settings → Privacy & Security.")
-            return false
+            return (false, false)
         }
 
         // Prefer current locale if available, otherwise fall back to en-US
@@ -310,7 +310,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
         guard let recognizer = chosenRecognizer else {
             onStatus("Apple Speech Recognizer is temporarily unavailable.")
-            return false
+            return (false, false)
         }
         self.recognizer = recognizer
         self.isActivelyRecording = true
@@ -320,7 +320,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         guard micStarted else {
             self.isActivelyRecording = false
             onStatus("Could not start microphone audio capture.")
-            return false
+            return (false, false)
         }
 
         // 4. Start System Audio stream (Meeting) via ScreenCaptureKit (graceful fallback to Mic-only if permission not granted)
@@ -330,9 +330,9 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         if systemStarted {
             onStatus("Listening: You (Mic) + Meeting (System Audio)…")
         } else {
-            onStatus("Listening: Mic active (grant Screen & System Audio Recording in Settings to also capture remote voices).")
+            onStatus("Mic only — grant Screen & System Audio Recording to capture remote voices.")
         }
-        return true
+        return (true, systemStarted)
     }
 
     /// Gracefully ends audio capture and waits briefly so Apple Speech flushes the final spoken words before teardown.
@@ -378,7 +378,8 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
         streamOutput = nil
         recognizer = nil
-        onAudioLevel?(0)
+        onAudioLevel?(.you, 0)
+        onAudioLevel?(.meeting, 0)
     }
 
     public func stopRecording() {
@@ -409,7 +410,8 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         scStream = nil
         streamOutput = nil
         recognizer = nil
-        onAudioLevel?(0)
+        onAudioLevel?(.you, 0)
+        onAudioLevel?(.meeting, 0)
     }
 
     /// Seamlessly rotates SFSpeechRecognitionTask every 50 seconds so 1-hour+ meetings never hit Apple's ~60s task limit.
@@ -529,7 +531,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             if now - self.lastLevelEmitTime >= 0.08 {
                 self.lastLevelEmitTime = now
                 let level = Self.computeRMSLevel(from: buffer)
-                self.onAudioLevel?(level)
+                self.onAudioLevel?(.you, level)
             }
         }
 
@@ -545,7 +547,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         return true
     }
 
-    private static func computeRMSLevel(from buffer: AVAudioPCMBuffer) -> Double {
+    fileprivate static func computeRMSLevel(from buffer: AVAudioPCMBuffer) -> Double {
         guard let channelData = buffer.floatChannelData?[0] else { return 0 }
         let frameCount = Int(buffer.frameLength)
         guard frameCount > 0 else { return 0 }
@@ -571,14 +573,16 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             config.capturesAudio = true
             config.excludesCurrentProcessAudio = true
             config.sampleRate = 48_000
-            config.channelCount = 1
+            config.channelCount = 2
             // Minimal video frame size (audio-only capture still requires valid non-zero dimensions on macOS)
             config.width = 2
             config.height = 2
             config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
 
             let request = makeSpeechRequest(recognizer: recognizer)
-            let output = SystemAudioStreamOutput(request: request)
+            let output = SystemAudioStreamOutput(request: request) { [weak self] level in
+                self?.onAudioLevel?(.meeting, level)
+            }
 
             let stream = SCStream(filter: filter, configuration: config, delegate: nil)
             try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: audioQueue)
@@ -774,18 +778,61 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 }
 
 private final class SystemAudioStreamOutput: NSObject, SCStreamOutput, @unchecked Sendable {
+    private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
+    private let onLevel: @Sendable (Double) -> Void
+    private var lastLevelEmitTime: TimeInterval = 0
 
-    init(request: SFSpeechAudioBufferRecognitionRequest) {
+    init(request: SFSpeechAudioBufferRecognitionRequest, onLevel: @escaping @Sendable (Double) -> Void) {
         self.request = request
+        self.onLevel = onLevel
     }
 
     func updateRequest(_ newRequest: SFSpeechAudioBufferRecognitionRequest?) {
-        self.request = newRequest
+        lock.withLock {
+            self.request = newRequest
+        }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio, sampleBuffer.isValid else { return }
-        request?.appendAudioSampleBuffer(sampleBuffer)
+        guard type == .audio, sampleBuffer.isValid, CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        let activeRequest = lock.withLock { self.request }
+        guard let activeRequest else { return }
+
+        // Convert ScreenCaptureKit CMSampleBuffer into a clean AVAudioPCMBuffer so SFSpeechRecognizer never silently drops frames
+        if let pcmBuffer = Self.makePCMBuffer(from: sampleBuffer) {
+            activeRequest.append(pcmBuffer)
+            let now = Date().timeIntervalSinceReferenceDate
+            if now - lastLevelEmitTime >= 0.08 {
+                lastLevelEmitTime = now
+                onLevel(MeetingTranscriberService.computeRMSLevel(from: pcmBuffer))
+            }
+        } else {
+            activeRequest.appendAudioSampleBuffer(sampleBuffer)
+        }
+    }
+
+    private static func makePCMBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else {
+            return nil
+        }
+        var asbd = asbdPtr.pointee
+        guard let audioFormat = AVAudioFormat(streamDescription: &asbd) else { return nil }
+
+        let numSamples = CMSampleBufferGetNumSamples(sampleBuffer)
+        guard numSamples > 0,
+              let pcmBuffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: AVAudioFrameCount(numSamples)) else {
+            return nil
+        }
+        pcmBuffer.frameLength = AVAudioFrameCount(numSamples)
+
+        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
+            sampleBuffer,
+            at: 0,
+            frameCount: Int32(numSamples),
+            into: pcmBuffer.mutableAudioBufferList
+        )
+        return status == noErr ? pcmBuffer : nil
     }
 }

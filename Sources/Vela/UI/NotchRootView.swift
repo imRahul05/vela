@@ -267,7 +267,7 @@ struct NotchRootView: View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
                 if store.isRecordingMeeting {
-                    MeetingRecWaveView(audioLevel: store.meetingAudioLevel)
+                    MeetingRecWaveView(audioLevel: max(store.meetingAudioLevel, store.meetingRemoteAudioLevel))
                         .contentShape(Capsule())
                         .onTapGesture {
                             store.expand(tab: .meetings)
