@@ -8,6 +8,8 @@
     <string>Vela</string>
     <key>CFBundleExecutable</key>
     <string>Vela</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.local.vela</string>
     <key>CFBundleInfoDictionaryVersion</key>

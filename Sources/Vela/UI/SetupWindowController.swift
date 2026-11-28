@@ -53,7 +53,14 @@ private struct SetupPermissionsView: View {
         VStack(alignment: .leading, spacing: 16) {
             // Header
             HStack(spacing: 10) {
-                NotchBotDoodleView(status: .working, accentHex: "#6EA8FF")
+                if let icon = NSApp.applicationIconImage {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 40, height: 40)
+                } else {
+                    NotchBotDoodleView(status: .working, accentHex: "#6EA8FF")
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Welcome to Vela")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
