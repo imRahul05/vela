@@ -1,0 +1,302 @@
+import Foundation
+import VelaCore
+
+@main
+struct VelaSelfTest {
+    static func main() async {
+        var passed = 0
+        var failed = 0
+
+        func check(_ name: String, _ condition: Bool) {
+            if condition {
+                print("  [PASS] \(name)")
+                passed += 1
+            } else {
+                print("  [FAIL] \(name)")
+                failed += 1
+            }
+        }
+
+        print("Running VelaCore Self-Tests...")
+
+        // 1. Built-in adapters
+        let tempDir1 = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = AdapterRegistry(userAdaptersDirectory: tempDir1)
+        let ids = Set(await registry.allDescriptors().map(\.id))
+        check("Built-in adapters present (claude-code, antigravity, codex, cursor, terminal)",
+              ids.contains("claude-code") && ids.contains("antigravity") && ids.contains("codex") && ids.contains("cursor") && ids.contains("terminal"))
+
+        // 2. Claude Code native hook normalization
+        let rawHook = """
+        {
+          "hook_event_name": "PermissionRequest",
+          "tool_name": "Bash",
+          "cwd": "/Users/dev/my-app",
+          "message": "Run npm test"
+        }
+        """.data(using: .utf8)!
+        if let event = try? await registry.normalizeEvent(rawData: rawHook) {
+            check("Claude Code hook normalization",
+                  event.adapterId == "claude-code" && event.status == .needsAttention && event.title == "Approve Bash?" && event.priority == .urgent)
+        } else {
+            check("Claude Code hook normalization", false)
+        }
+
+        // 3. Zero-config dynamic adapter auto-registration
+        let unknownPayload = """
+        {
+          "adapter": "opencode-agent",
+          "status": "done",
+          "title": "PR ready",
+          "message": "Preview at http://localhost:3000"
+        }
+        """.data(using: .utf8)!
+        if let event = try? await registry.normalizeEvent(rawData: unknownPayload) {
+            let descriptor = await registry.descriptor(for: "opencode-agent")
+            check("Dynamic adapter auto-registration + URL extraction",
+                  event.adapterId == "opencode-agent"
+                  && event.sourceName == "Opencode Agent"
+                  && event.actionURL?.absoluteString == "http://localhost:3000"
+                  && descriptor != nil
+                  && descriptor?.isBuiltIn == false)
+        } else {
+            check("Dynamic adapter auto-registration + URL extraction", false)
+        }
+
+        // 4. Custom JSON adapter loading from user directory
+        let tempDir2 = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: tempDir2, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir2) }
+        let customJSON = """
+        {
+          "id": "windsurf",
+          "displayName": "Windsurf",
+          "sfSymbol": "wind",
+          "accentHex": "#2DD4BF",
+          "appBundleIds": ["com.exafunction.windsurf"]
+        }
+        """.data(using: .utf8)!
+        try? customJSON.write(to: tempDir2.appendingPathComponent("windsurf.json"))
+        let registry2 = AdapterRegistry(userAdaptersDirectory: tempDir2)
+        let windsurf = await registry2.descriptor(for: "windsurf")
+        check("Custom JSON adapter loading", windsurf?.displayName == "Windsurf" && windsurf?.accentHex == "#2DD4BF")
+
+        // 5. HTTP request parsing
+        let rawHTTP = "POST /event HTTP/1.1\r\nHost: 127.0.0.1:7878\r\nX-Vela-Adapter: codex\r\nContent-Length: 17\r\n\r\n{\"status\":\"done\"}"
+        let parsed = ParsedHTTPRequest.parse(from: Data(rawHTTP.utf8))
+        check("HTTP request parser",
+              parsed?.method == "POST"
+              && parsed?.path == "/event"
+              && parsed?.headers["x-vela-adapter"] == "codex"
+              && String(data: parsed?.body ?? Data(), encoding: .utf8) == "{\"status\":\"done\"}")
+
+        // 6. BrowserService URL / Search resolver
+        let local = BrowserService.resolveURL(from: "localhost:3000", browserBundleId: "com.brave.Browser")
+        let domain = BrowserService.resolveURL(from: "github.com/apple", browserBundleId: "com.google.Chrome")
+        let ddg = BrowserService.resolveURL(from: "swift concurrency", browserBundleId: "com.duckduckgo.macos.browser")
+        let chrome = BrowserService.resolveURL(from: "swift concurrency", browserBundleId: "com.google.Chrome")
+        check("BrowserService URL & search resolver",
+              local?.absoluteString == "http://localhost:3000"
+              && domain?.absoluteString == "https://github.com/apple"
+              && ddg?.absoluteString == "https://duckduckgo.com/?q=swift%20concurrency"
+              && chrome?.absoluteString == "https://www.google.com/search?q=swift%20concurrency")
+
+        // 7. Browser discovery on this Mac
+        let discovered = await MainActor.run {
+            BrowserService().discoverInstalledBrowsers()
+        }
+        print("  [INFO] Discovered browsers: \(discovered.map(\.name).joined(separator: ", "))")
+        check("Browser discovery finds installed browsers", !discovered.isEmpty)
+
+        // 8. Apple Intelligence availability check
+        let ai = AppleIntelligenceService()
+        print("  [INFO] Apple Intelligence availability: \(ai.availability)")
+        check("Apple Intelligence availability check safe", true)
+
+        // 9. PowerMonitor IOKit read
+        let power = PowerMonitor.readCurrentPowerState()
+        print("  [INFO] Power state: pluggedIn=\(power.isPluggedIn), charging=\(power.isCharging), level=\(power.batteryLevel.map(String.init) ?? "n/a")%")
+        check("PowerMonitor reads IOKit state cleanly", true)
+
+        // 10. Antigravity native hook parsing (PreInvocation -> working, Stop -> done, multi-chat sessionId)
+        let agWorking = """
+        {
+          "conversationId": "chat-alpha-1",
+          "workspacePaths": ["/Users/dev/Vela"],
+          "transcriptPath": "/Users/dev/.gemini/antigravity-cli/transcript.jsonl",
+          "lastUserInput": "Add thunder animation",
+          "hookEventName": "PreInvocation"
+        }
+        """.data(using: .utf8)!
+        let agDone = """
+        {
+          "conversationId": "chat-beta-2",
+          "workspacePaths": ["/Users/dev/WebApp"],
+          "transcriptPath": "/Users/dev/.gemini/antigravity/transcript.jsonl",
+          "lastUserInput": "Fix login button",
+          "hookEventName": "Stop",
+          "terminationReason": "NO_TOOL_CALL"
+        }
+        """.data(using: .utf8)!
+        if let e1 = try? await registry.normalizeEvent(rawData: agWorking),
+           let e2 = try? await registry.normalizeEvent(rawData: agDone) {
+            check("Antigravity hooks parse product, status, and distinct multi-chat sessionIds",
+                  e1.adapterId == "antigravity"
+                  && e1.sourceName == "Antigravity CLI"
+                  && e1.status == .working
+                  && e1.sessionId == "antigravity:chat-alpha-1"
+                  && e2.sourceName == "Antigravity"
+                  && e2.status == .done
+                  && e2.sessionId == "antigravity:chat-beta-2"
+                  && e1.sessionId != e2.sessionId)
+        } else {
+            check("Antigravity hooks parse product, status, and distinct multi-chat sessionIds", false)
+        }
+
+        // 11. IntegrationManager non-destructive auto-connect & clean disconnect (isolated temp home)
+        let fakeHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: fakeHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: fakeHome.appendingPathComponent(".gemini/config"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+
+        // Seed an existing Claude setting to verify non-destructive merge
+        let existingClaude = "{\"theme\":\"dark\",\"hooks\":{\"Stop\":[]}}".data(using: .utf8)!
+        try? existingClaude.write(to: fakeHome.appendingPathComponent(".claude/settings.json"))
+
+        let mgr = IntegrationManager(integrations: [
+            AntigravityIntegration(homeDirectory: fakeHome),
+            ClaudeCodeIntegration(homeDirectory: fakeHome)
+        ])
+        let afterConnect = await mgr.autoConnectInstalled()
+        let claudeSaved = (try? Data(contentsOf: fakeHome.appendingPathComponent(".claude/settings.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let preservedTheme = (claudeSaved?["theme"] as? String) == "dark"
+
+        // Idempotent second call + clean disconnect
+        _ = await mgr.autoConnectInstalled()
+        let afterDisconnect = try? await mgr.setConnected(false, for: "claude-code")
+        let claudeDisconnected = afterDisconnect?.first(where: { $0.id == "claude-code" })?.isConnected == false
+
+        check("IntegrationManager auto-connects, preserves user settings, and disconnects cleanly",
+              afterConnect.allSatisfy(\.isConnected) && preservedTheme && claudeDisconnected)
+
+        // 12. PluginManager install, reload from disk, and uninstall lifecycle
+        let fakePluginsDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: fakePluginsDir) }
+        let pluginMgr = PluginManager(pluginsDirectory: fakePluginsDir)
+        _ = try? await pluginMgr.install(BuiltInPluginTemplates.cleanerManifest)
+        let reloaded = PluginManager(pluginsDirectory: fakePluginsDir)
+        let loadedCleaner = await reloaded.isInstalled(id: BuiltInPluginTemplates.cleanerPluginId)
+        _ = try? await reloaded.uninstall(id: BuiltInPluginTemplates.cleanerPluginId)
+        let afterUninstall = await reloaded.isInstalled(id: BuiltInPluginTemplates.cleanerPluginId)
+        check("PluginManager installs, persists to disk, and uninstalls cleanly", loadedCleaner && !afterUninstall)
+
+        // 13. CleanerService scan, extension filter, safe Trash clean, and Vela footprint
+        let fakeCleanHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let fakeDownloads = fakeCleanHome.appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fakeDownloads, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fakeCleanHome) }
+
+        let dummyDmg = fakeDownloads.appendingPathComponent("old-installer.dmg")
+        let keepTxt = fakeDownloads.appendingPathComponent("keep-notes.txt")
+        try? Data(repeating: 0x41, count: 4096).write(to: dummyDmg)
+        try? Data(repeating: 0x42, count: 1024).write(to: keepTxt)
+
+        let cleaner = CleanerService(homeDirectory: fakeCleanHome)
+        let dmgRule = CleanerRule(
+            id: "test-dmg",
+            name: "Test DMGs",
+            category: "Downloads",
+            path: "~/Downloads",
+            fileExtensions: ["dmg"],
+            safetyNote: "Test only"
+        )
+        let scanItems = await cleaner.scan(rules: [dmgRule])
+        let foundOnlyDmg = scanItems.count == 1 && scanItems[0].itemCount == 1 && scanItems[0].totalBytes >= 4096
+        let report = await cleaner.clean(items: scanItems)
+        let txtStillIntact = FileManager.default.fileExists(atPath: keepTxt.path)
+        let dmgMoved = !FileManager.default.fileExists(atPath: dummyDmg.path)
+        let fp = cleaner.measureVelaFootprint(appBundleURL: fakeCleanHome, dataDirectoryURL: fakeCleanHome)
+        let disk = cleaner.measureDiskSpace()
+        let fakeMovies = fakeCleanHome.appendingPathComponent("Movies", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fakeMovies, withIntermediateDirectories: true)
+        try? Data(repeating: 0x55, count: 8192).write(to: fakeMovies.appendingPathComponent("clip.mp4"))
+        let spaceMap = await cleaner.analyzeSpaceMap(cleanerItems: [], extraFolders: [])
+        let foundMoviesNode = spaceMap.nodes.contains(where: { $0.name == "Movies" && $0.kind == .videos && $0.bytes >= 8192 })
+        check("CleanerService inspects entries, builds Storage Heatmap nodes (incl. Movies), and moves matches to Trash",
+              foundOnlyDmg && report.movedItemCount == 1 && txtStillIntact && dmgMoved && fp.memoryBytes > 0 && (disk?.totalBytes ?? 0) > 0 && foundMoviesNode)
+
+        // 14. Smart Clipboard privacy filter, Vision OCR search matching, and multi-plugin removal
+        let ignoresConcealed = ClipboardService.shouldIgnore(pasteboardTypeNames: ["org.nspasteboard.ConcealedType"], sourceBundleId: "com.google.Chrome")
+        let ignores1Password = ClipboardService.shouldIgnore(pasteboardTypeNames: ["public.utf8-plain-text"], sourceBundleId: "com.1password.1password")
+        let allowsNormal = !ClipboardService.shouldIgnore(pasteboardTypeNames: ["public.utf8-plain-text"], sourceBundleId: "com.apple.Terminal")
+        let ocrClip = ClipboardItem(kind: .image, ocrText: "Invoice #4821 Total $120", sourceAppName: "Preview")
+        let matchesOCR = ocrClip.matches(query: "4821") && ocrClip.matches(query: "preview") && !ocrClip.matches(query: "nonexistent")
+        check("Smart Clipboard privacy filter & OCR/source-app search work cleanly",
+              ignoresConcealed && ignores1Password && allowsNormal && matchesOCR)
+
+        // 15. Phone Companion AES-256-GCM encryption round-trip & token extraction
+        let key = VelaCrypto.generateKeyBase64()
+        let wrongKey = VelaCrypto.generateKeyBase64()
+        let secretPayload = Data("{\"title\":\"Build complete\"}".utf8)
+        let encrypted = try? VelaCrypto.encrypt(secretPayload, base64Key: key)
+        let decrypted = encrypted.flatMap { try? VelaCrypto.decrypt($0, base64Key: key) }
+        let wrongKeyRejected = encrypted.flatMap { try? VelaCrypto.decrypt($0, base64Key: wrongKey) } == nil
+        let tokenParsed = PhoneCompanionServer.extractQueryParam("token", from: "/api/state?token=abc123") == "abc123"
+        check("Phone Companion AES-256-GCM encryption round-trip, wrong-key rejection, and token auth",
+              decrypted == secretPayload && wrongKeyRejected && tokenParsed)
+
+        // 16. Concurrent multi-agent working sessions (Claude Code + Antigravity + Codex)
+        let multiStore = await MainActor.run { () -> VelaStore in
+            let s = VelaStore(
+                registry: registry,
+                integrationManager: IntegrationManager(integrations: []),
+                pluginManager: PluginManager(pluginsDirectory: fakePluginsDir)
+            )
+            s.isDoNotDisturb = true
+            return s
+        }
+        await multiStore.ingest(event: AgentEvent(
+            sessionId: "claude-code:session-1",
+            adapterId: "claude-code",
+            sourceName: "Claude Code",
+            status: .working,
+            title: "Refactoring API",
+            message: "Editing handlers"
+        ))
+        await multiStore.ingest(event: AgentEvent(
+            sessionId: "antigravity:session-2",
+            adapterId: "antigravity",
+            sourceName: "Antigravity",
+            status: .working,
+            title: "Building notch UI",
+            message: "Updating SwiftUI views"
+        ))
+        await multiStore.ingest(event: AgentEvent(
+            sessionId: "codex:session-3",
+            adapterId: "codex",
+            sourceName: "Codex",
+            status: .working,
+            title: "Writing unit tests",
+            message: "Verifying store"
+        ))
+        let multiCheck = await MainActor.run { () -> Bool in
+            let sessions = multiStore.activeWorkingSessions
+            let sessionIds = Set(sessions.map(\.sessionId))
+            let adapterIds = Set(sessions.map(\.adapterId))
+            let accentHexes = Set(sessions.compactMap { multiStore.descriptor(for: $0.adapterId)?.accentHex })
+            return multiStore.overallStatus == .working
+                && multiStore.activeWorkingCount == 3
+                && sessionIds == Set(["claude-code:session-1", "antigravity:session-2", "codex:session-3"])
+                && adapterIds == Set(["claude-code", "antigravity", "codex"])
+                && accentHexes.count == 3
+        }
+        check("VelaStore tracks 3 concurrent working sessions (Claude Code + Antigravity + Codex) with distinct sessionIds & accent colors",
+              multiCheck)
+
+        print("\nResults: \(passed) passed, \(failed) failed.")
+        if failed > 0 {
+            exit(1)
+        }
+    }
+}

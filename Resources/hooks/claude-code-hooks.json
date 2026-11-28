@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}

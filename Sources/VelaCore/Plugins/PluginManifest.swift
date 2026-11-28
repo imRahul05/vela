@@ -1,0 +1,186 @@
+import Foundation
+
+/// Declarative rule inside a Cleaner plugin manifest.
+/// Stored as JSON so plugins can be installed/updated directly from GitHub without recompiling Vela.
+public struct CleanerRule: Codable, Identifiable, Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let path: String                // Supports "~/" expansion
+    public let fileExtensions: [String]?   // Optional filter (e.g. ["dmg"])
+    public let safetyNote: String
+    public let impactExplanation: String
+    public let riskLevel: String           // "safe" or "review"
+    public let defaultSelected: Bool
+
+    public init(
+        id: String,
+        name: String,
+        category: String,
+        path: String,
+        fileExtensions: [String]? = nil,
+        safetyNote: String,
+        impactExplanation: String? = nil,
+        riskLevel: String = "safe",
+        defaultSelected: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.category = category
+        self.path = path
+        self.fileExtensions = fileExtensions
+        self.safetyNote = safetyNote
+        self.impactExplanation = impactExplanation ?? safetyNote
+        self.riskLevel = riskLevel
+        self.defaultSelected = defaultSelected
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, category, path, fileExtensions, safetyNote, impactExplanation, riskLevel, defaultSelected
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        category = try c.decode(String.self, forKey: .category)
+        path = try c.decode(String.self, forKey: .path)
+        fileExtensions = try c.decodeIfPresent([String].self, forKey: .fileExtensions)
+        let note = try c.decode(String.self, forKey: .safetyNote)
+        safetyNote = note
+        impactExplanation = try c.decodeIfPresent(String.self, forKey: .impactExplanation) ?? note
+        riskLevel = try c.decodeIfPresent(String.self, forKey: .riskLevel) ?? "safe"
+        defaultSelected = try c.decodeIfPresent(Bool.self, forKey: .defaultSelected) ?? false
+    }
+}
+
+/// GitHub-ready plugin manifest stored at `~/Library/Application Support/Vela/plugins/<id>.json`.
+public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let version: String
+    public let description: String
+    public let sfSymbol: String
+    public let sourceURL: String?
+    public let cleanerRules: [CleanerRule]?
+
+    public init(
+        id: String,
+        name: String,
+        version: String,
+        description: String,
+        sfSymbol: String,
+        sourceURL: String? = nil,
+        cleanerRules: [CleanerRule]? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.version = version
+        self.description = description
+        self.sfSymbol = sfSymbol
+        self.sourceURL = sourceURL
+        self.cleanerRules = cleanerRules
+    }
+}
+
+public enum BuiltInPluginTemplates {
+    public static let cleanerPluginId = "vela-cleaner"
+    public static let clipboardPluginId = "vela-clipboard"
+    public static let phonePluginId = "vela-phone"
+
+    public static var allTemplates: [VelaPluginManifest] {
+        [clipboardManifest, cleanerManifest, phoneManifest]
+    }
+
+    public static let phoneManifest = VelaPluginManifest(
+        id: phonePluginId,
+        name: "Phone Companion",
+        version: "1.0.0",
+        description: "Local Wi-Fi mobile dashboard via QR code plus free, AES-256-GCM encrypted 5G push alerts (ntfy, Telegram, or Vercel).",
+        sfSymbol: "iphone.radiowaves.left.and.right",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let clipboardManifest = VelaPluginManifest(
+        id: clipboardPluginId,
+        name: "Smart Clipboard",
+        version: "1.0.0",
+        description: "Fast, privacy-first clipboard history with source-app tracking, pinning, plain-text copy, and on-device screenshot OCR search.",
+        sfSymbol: "doc.on.clipboard",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let cleanerManifest = VelaPluginManifest(
+        id: cleanerPluginId,
+        name: "Mac & Dev Cleaner",
+        version: "1.1.0",
+        description: "Analyzes Mac storage, app caches, logs, developer artifacts, and old installers with plain-English safety guidance.",
+        sfSymbol: "wand.and.stars",
+        sourceURL: nil,
+        cleanerRules: [
+            CleanerRule(
+                id: "user-caches",
+                name: "App Caches",
+                category: "Everyday Mac",
+                path: "~/Library/Caches",
+                safetyNote: "Temporary files apps recreate automatically.",
+                impactExplanation: "Safe for everyday use: apps store temporary images and web data here to load faster. Clearing them frees space and never deletes your documents, photos, or passwords. Apps may take a second longer on their very next launch.",
+                riskLevel: "safe",
+                defaultSelected: false
+            ),
+            CleanerRule(
+                id: "user-logs",
+                name: "App & System Logs",
+                category: "Everyday Mac",
+                path: "~/Library/Logs",
+                safetyNote: "Old diagnostic and crash text logs.",
+                impactExplanation: "Completely safe: these are plain-text history logs created by apps for troubleshooting. Removing them has zero effect on your apps or personal files.",
+                riskLevel: "safe",
+                defaultSelected: true
+            ),
+            CleanerRule(
+                id: "downloads-dmg",
+                name: "Old App Installers (.dmg)",
+                category: "Everyday Mac",
+                path: "~/Downloads",
+                fileExtensions: ["dmg", "pkg"],
+                safetyNote: "Downloaded installer packages in Downloads.",
+                impactExplanation: "Review before cleaning: once you have dragged an app into Applications, its .dmg/.pkg installer in Downloads is no longer needed. Uncheck any installer you want to keep for offline backup.",
+                riskLevel: "review",
+                defaultSelected: false
+            ),
+            CleanerRule(
+                id: "xcode-derived",
+                name: "Xcode Build Cache",
+                category: "Developer",
+                path: "~/Library/Developer/Xcode/DerivedData",
+                safetyNote: "Temporary Xcode build artifacts.",
+                impactExplanation: "Safe for developers: Xcode regenerates these compiled build files automatically the next time you build a project. Your source code is never touched.",
+                riskLevel: "safe",
+                defaultSelected: true
+            ),
+            CleanerRule(
+                id: "npm-cache",
+                name: "npm Package Cache",
+                category: "Developer",
+                path: "~/.npm/_cacache",
+                safetyNote: "Cached JavaScript packages from npm.",
+                impactExplanation: "Safe for developers: npm keeps old downloaded tarballs here. Clearing it will not break installed projects; future `npm install` commands simply re-download packages as needed.",
+                riskLevel: "safe",
+                defaultSelected: true
+            ),
+            CleanerRule(
+                id: "swiftpm-cache",
+                name: "SwiftPM Cache",
+                category: "Developer",
+                path: "~/Library/Caches/org.swift.swiftpm",
+                safetyNote: "Cached Swift package downloads.",
+                impactExplanation: "Safe for developers: Swift Package Manager re-fetches dependencies cleanly on your next build if needed.",
+                riskLevel: "safe",
+                defaultSelected: true
+            )
+        ]
+    )
+}

@@ -1,0 +1,456 @@
+import SwiftUI
+import VelaCore
+
+struct NotchRootView: View {
+    @Bindable var store: VelaStore
+    let displayManager: DisplayManager
+    let shortcutLabel: String
+    let onOpenDetailedCleaner: () -> Void
+    let onPreferredSizeChange: (CGSize) -> Void
+
+    @State private var isHoveringCollapsed = false
+
+    private var activeDisplay: DisplayOption? {
+        displayManager.activeDisplay
+    }
+
+    private var hasHardwareNotch: Bool {
+        activeDisplay?.hasHardwareNotch ?? true
+    }
+
+    private var notchWidth: CGFloat {
+        activeDisplay?.notchWidth ?? 196
+    }
+
+    private var notchHeight: CGFloat {
+        max(activeDisplay?.notchHeight ?? 32, 32)
+    }
+
+    private var hasActiveStatus: Bool {
+        store.overallStatus != .idle
+    }
+
+    /// Up to 3 active working agents' accent colors (deduplicated by adapter, preserving recency;
+    /// if multiple parallel sessions belong to the same adapter, repeats its color up to 3 pips).
+    private var activeWorkingAccentHexes: [String] {
+        var seenAdapters: Set<String> = []
+        var uniqueHexes: [String] = []
+        for session in store.activeWorkingSessions {
+            let key = session.adapterId.lowercased()
+            if seenAdapters.insert(key).inserted {
+                let hex = store.descriptor(for: session.adapterId)?.accentHex ?? "#6EA8FF"
+                uniqueHexes.append(hex)
+            }
+        }
+        if uniqueHexes.count == 1, store.activeWorkingCount > 1, let single = uniqueHexes.first {
+            return Array(repeating: single, count: min(store.activeWorkingCount, 3))
+        }
+        return Array(uniqueHexes.prefix(3))
+    }
+
+    private var isMultiAgentWorking: Bool {
+        store.overallStatus == .working && activeWorkingAccentHexes.count > 1
+    }
+
+    /// Expanded width guarantees generous left & right wings on either side of the physical camera notch.
+    private var expandedWidth: CGFloat {
+        hasHardwareNotch ? max(484, notchWidth + 286) : 448
+    }
+
+    private var expandedHeight: CGFloat {
+        switch store.selectedTab {
+        case .activity:
+            let count = max(store.orderedSessions.count, store.events.count)
+            return count == 0 ? 204 : min(296, 118 + CGFloat(min(count, 3)) * 58)
+        case .browsers:
+            return store.activeTabPeekEnabled ? 236 : 196
+        case .ask:
+            return 192
+        case .clipboard:
+            return store.filteredClipboardItems.isEmpty ? 206 : 302
+        case .clean:
+            return store.cleanerResults.isEmpty ? 214 : 308
+        }
+    }
+
+    private var compactAlertWidth: CGFloat {
+        max(396, notchWidth + 190)
+    }
+
+    private var compactAlertHeight: CGFloat {
+        notchHeight + 76
+    }
+
+    private var targetWidth: CGFloat {
+        switch store.displayMode {
+        case .collapsed:
+            if isMultiAgentWorking {
+                let extraWing: CGFloat = activeWorkingAccentHexes.count >= 3 ? 132 : 114
+                return max(notchWidth + extraWing, 306)
+            }
+            if hasActiveStatus || isHoveringCollapsed {
+                return max(notchWidth + 76, 268)
+            }
+            return max(notchWidth, 188)
+        case .compactAlert:
+            return compactAlertWidth
+        case .expandedHub:
+            return expandedWidth
+        }
+    }
+
+    private var targetHeight: CGFloat {
+        switch store.displayMode {
+        case .collapsed:
+            return notchHeight
+        case .compactAlert:
+            return compactAlertHeight
+        case .expandedHub:
+            return expandedHeight
+        }
+    }
+
+    private var bottomCornerRadius: CGFloat {
+        switch store.displayMode {
+        case .collapsed: return 14
+        case .compactAlert: return 20
+        case .expandedHub: return 24
+        }
+    }
+
+    private var morphSpring: Animation {
+        .spring(response: 0.36, dampingFraction: 0.86, blendDuration: 0.08)
+    }
+
+    var body: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: bottomCornerRadius,
+            bottomTrailingRadius: bottomCornerRadius,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                // 1. Collapsed micro-wings (visible only in collapsed mode)
+                collapsedOverlay
+                    .frame(width: targetWidth, height: notchHeight)
+                    .opacity(store.displayMode == .collapsed ? 1 : 0)
+                    .allowsHitTesting(store.displayMode == .collapsed)
+
+                // 2. Compact toast alert (fixed inner width prevents text reflow during spring morph)
+                compactAlertContent
+                    .frame(width: compactAlertWidth, alignment: .top)
+                    .opacity(store.displayMode == .compactAlert ? 1 : 0)
+                    .scaleEffect(store.displayMode == .compactAlert ? 1 : 0.96, anchor: .top)
+                    .allowsHitTesting(store.displayMode == .compactAlert)
+
+                // 3. Expanded hub (fixed inner width prevents text jump/reflow during spring morph)
+                expandedHubContent
+                    .frame(width: expandedWidth, alignment: .top)
+                    .opacity(store.displayMode == .expandedHub ? 1 : 0)
+                    .scaleEffect(store.displayMode == .expandedHub ? 1 : 0.97, anchor: .top)
+                    .allowsHitTesting(store.displayMode == .expandedHub)
+            }
+            .frame(width: targetWidth, height: targetHeight, alignment: .top)
+            .background(shape.fill(Color.black))
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    Color.white.opacity(store.displayMode == .collapsed ? (isHoveringCollapsed ? 0.14 : 0.04) : 0.11),
+                    lineWidth: 0.75
+                )
+            )
+            .overlay(
+                ChargingBorderOverlay(
+                    bottomCornerRadius: bottomCornerRadius,
+                    isThunderActive: store.showsThunderBurst,
+                    chargeProgress: store.displayMode == .collapsed ? nil : store.chargingEdgeProgress,
+                    surgeTrigger: store.chargingSurgeCount
+                )
+            )
+            .shadow(
+                color: store.showsThunderBurst
+                    ? Color(hex: "#38BDF8").opacity(store.displayMode == .collapsed ? 0.34 : 0.42)
+                    : Color.black.opacity(store.displayMode == .collapsed ? 0.2 : 0.52),
+                radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 10 : 6) : 20,
+                y: store.displayMode == .collapsed ? 2 : 10
+            )
+            .animation(morphSpring, value: store.displayMode)
+            .animation(morphSpring, value: store.selectedTab)
+            .animation(morphSpring, value: store.events.count)
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isHoveringCollapsed)
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.overallStatus)
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.activeWorkingCount)
+            .animation(.easeInOut(duration: 0.35), value: store.showsThunderBurst)
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            onPreferredSizeChange(CGSize(width: targetWidth, height: targetHeight))
+        }
+        .onChange(of: targetWidth) { _, newW in
+            onPreferredSizeChange(CGSize(width: newW, height: targetHeight))
+        }
+        .onChange(of: targetHeight) { _, newH in
+            onPreferredSizeChange(CGSize(width: targetWidth, height: newH))
+        }
+    }
+
+    // MARK: - Collapsed State
+    private var collapsedOverlay: some View {
+        HStack(spacing: 0) {
+            if hasActiveStatus || isHoveringCollapsed {
+                NotchBotDoodleView(
+                    status: store.overallStatus,
+                    accentHex: (store.activeWorkingSessions.first ?? store.activeAlert).flatMap {
+                        store.descriptor(for: $0.adapterId)?.accentHex
+                    },
+                    parallelAccentHexes: isMultiAgentWorking ? activeWorkingAccentHexes : []
+                )
+                .padding(.leading, 10)
+                .transition(.opacity.combined(with: .scale(scale: 0.75)))
+            }
+
+            Spacer(minLength: 0)
+
+            if hasActiveStatus || isHoveringCollapsed {
+                Text(collapsedRightLabel)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(.trailing, 11)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHoveringCollapsed = hovering
+        }
+        .onTapGesture {
+            store.toggleHub()
+        }
+    }
+
+    private var collapsedRightLabel: String {
+        switch store.overallStatus {
+        case .working:
+            return store.activeWorkingCount > 1 ? "\(store.activeWorkingCount) Run" : "Run"
+        case .needsAttention: return "Input"
+        case .done: return "Done"
+        case .error: return "Err"
+        case .idle: return "Vela"
+        }
+    }
+
+    // MARK: - Compact Alert Toast
+    private var compactAlertContent: some View {
+        VStack(spacing: 0) {
+            // Exact hardware notch clearance
+            Color.clear.frame(height: notchHeight)
+
+            if let alert = store.activeAlert {
+                let descriptor = store.descriptor(for: alert.adapterId)
+                let accent = Color(hex: descriptor?.accentHex ?? "#6EA8FF")
+
+                HStack(spacing: 10) {
+                    StatusGlyphView(status: alert.status, accentHex: descriptor?.accentHex, size: 13)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(alert.sourceName)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(accent)
+
+                            if alert.summarizedByAI {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.white.opacity(0.65))
+                            }
+
+                            Spacer()
+                        }
+
+                        Text(alert.title)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+
+                        Text(alert.message)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(2)
+                    }
+
+                    VStack(spacing: 5) {
+                        Button {
+                            store.focusSource(of: alert)
+                        } label: {
+                            Text(alert.actionURL != nil ? "Open" : "Focus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.white, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            store.dismissActiveAlert()
+                        } label: {
+                            Text("Dismiss")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.48))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    store.expand(tab: .activity)
+                }
+            }
+        }
+    }
+
+    // MARK: - Expanded Hub (True Notch-Wing Header)
+    private var expandedHubContent: some View {
+        VStack(spacing: 10) {
+            // Top bar wraps cleanly AROUND the physical MacBook Pro notch:
+            // [Left Wing: Vela]  |  [Physical Camera Notch]  |  [Right Wing: Display + DND + Shortcut]
+            HStack(spacing: 0) {
+                // Left Wing
+                HStack(spacing: 7) {
+                    StatusGlyphView(status: store.overallStatus, size: 10)
+                    Text("Vela")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.94))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 16)
+
+                // Exact Physical Camera Dead-Zone (keeps everything clear of the hardware notch!)
+                if hasHardwareNotch {
+                    Color.clear
+                        .frame(width: notchWidth + 14)
+                }
+
+                // Right Wing
+                HStack(spacing: 6) {
+                    if displayManager.displays.count > 1 {
+                        Menu {
+                            ForEach(displayManager.displays) { display in
+                                Button {
+                                    displayManager.selectDisplay(display.id)
+                                } label: {
+                                    HStack {
+                                        Text(display.isBuiltIn ? "\(display.name) (Built-in)" : display.name)
+                                        if displayManager.activeDisplay?.id == display.id {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "display.2")
+                                    .font(.system(size: 10))
+                                Text(displayManager.activeDisplay?.isBuiltIn == true ? "Built-in" : "Ext")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.09), in: Capsule())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+
+                    Button {
+                        store.isDoNotDisturb.toggle()
+                    } label: {
+                        Image(systemName: store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(store.isDoNotDisturb ? Color(hex: "#FBBF24") : .white.opacity(0.6))
+                            .frame(width: 21, height: 21)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
+
+                    if displayManager.displays.count <= 1 {
+                        Text(shortcutLabel)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.38))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 14)
+            }
+            .frame(height: notchHeight)
+
+            // Segmented Pill Navigation (Clean tab appears dynamically only when Cleaner plugin is installed)
+            HStack(spacing: 4) {
+                ForEach(store.visibleTabs) { tab in
+                    let isSelected = store.selectedTab == tab
+                    Button {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            store.selectedTab = tab
+                            if tab == .browsers && store.activeTabPeekEnabled {
+                                store.refreshActiveTabsOnDemand()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.sfSymbol)
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(tab.rawValue)
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        }
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.55))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isSelected ? Color.white.opacity(0.14) : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.white.opacity(0.05))
+            )
+            .padding(.horizontal, 14)
+
+            // Active Tab Content
+            Group {
+                switch store.selectedTab {
+                case .activity:
+                    ActivityTabView(store: store)
+                case .browsers:
+                    BrowsersTabView(store: store)
+                case .ask:
+                    AskTabView(store: store)
+                case .clipboard:
+                    ClipboardTabView(store: store)
+                case .clean:
+                    CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+        }
+    }
+}

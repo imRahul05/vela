@@ -1,0 +1,139 @@
+import AppKit
+import CoreText
+import Foundation
+import VelaCore
+
+@main
+@MainActor
+final class VelaAppDelegate: NSObject, NSApplicationDelegate {
+    private var store: VelaStore!
+    private var displayManager: DisplayManager!
+    private var notchController: NotchWindowController!
+    private var setupController: SetupWindowController!
+    private var cleanerController: CleanerWindowController!
+    private var phoneController: PhoneCompanionWindowController!
+    private var menuBarController: MenuBarController!
+    private var hotKey: GlobalHotKey!
+    private var server: LocalEventServer!
+
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory) // Menubar + Notch only, no Dock icon
+        let delegate = VelaAppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        registerBundledFonts()
+        installStandardEditMenu()
+
+        let store = VelaStore()
+        let displayManager = DisplayManager()
+        let hotKey = GlobalHotKey()
+
+        self.store = store
+        self.displayManager = displayManager
+        self.hotKey = hotKey
+
+        hotKey.register(.controlOptionSpace) { [weak store] in
+            store?.toggleHub()
+        }
+
+        let shortcutLabel = hotKey.currentShortcut.displayLabel
+        let setupController = SetupWindowController(store: store)
+        let cleanerController = CleanerWindowController(store: store)
+        let phoneController = PhoneCompanionWindowController(store: store)
+        self.setupController = setupController
+        self.cleanerController = cleanerController
+        self.phoneController = phoneController
+
+        self.notchController = NotchWindowController(
+            store: store,
+            displayManager: displayManager,
+            shortcutLabel: shortcutLabel,
+            onOpenDetailedCleaner: { [weak cleanerController] in
+                cleanerController?.show()
+            }
+        )
+        self.menuBarController = MenuBarController(
+            store: store,
+            displayManager: displayManager,
+            setupController: setupController,
+            phoneController: phoneController,
+            shortcutLabel: shortcutLabel
+        )
+
+        self.server = LocalEventServer(
+            port: 7878,
+            registry: store.registry,
+            onEvent: { [weak store] event in
+                await store?.ingest(event: event)
+            },
+            statusProvider: { [weak store] in
+                await MainActor.run {
+                    store?.statusSnapshot() ?? LocalEventServer.StatusSnapshot(
+                        status: .idle,
+                        eventCount: 0,
+                        latestEvent: nil,
+                        isAway: false
+                    )
+                }
+            }
+        )
+
+        do {
+            try server.start()
+        } catch {
+            NSLog("Vela: failed to start LocalEventServer on 127.0.0.1:7878 — \(error.localizedDescription)")
+        }
+
+        notchController.show()
+
+        let setupKey = "vela.hasShownSetup"
+        if !UserDefaults.standard.bool(forKey: setupKey) {
+            UserDefaults.standard.set(true, forKey: setupKey)
+            setupController.show()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        server?.stop()
+        hotKey?.unregister()
+        displayManager?.stopObserving()
+        store?.idleMonitor.stop()
+        store?.powerMonitor.stop()
+        store?.clipboardService.stop()
+        store?.stopPhoneCompanionServer()
+    }
+
+    private func registerBundledFonts() {
+        guard let fontsURL = Bundle.main.resourceURL?.appendingPathComponent("Fonts", isDirectory: true),
+              let files = try? FileManager.default.contentsOfDirectory(at: fontsURL, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for file in files where file.pathExtension.lowercased() == "ttf" || file.pathExtension.lowercased() == "otf" {
+            CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)
+        }
+    }
+
+    /// Enables standard ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z keyboard shortcuts in SwiftUI TextFields
+    /// for `.accessory` (LSUIElement) apps that have no visible menu bar.
+    private func installStandardEditMenu() {
+        let mainMenu = NSMenu()
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Start Dictation…", action: Selector(("startDictation:")), keyEquivalent: "")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+        NSApp.mainMenu = mainMenu
+    }
+}

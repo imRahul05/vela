@@ -1,0 +1,104 @@
+import Foundation
+import IOKit.ps
+
+public struct PowerState: Sendable, Equatable {
+    public let isPluggedIn: Bool
+    public let isCharging: Bool
+    public let batteryLevel: Int?
+
+    public init(isPluggedIn: Bool, isCharging: Bool, batteryLevel: Int?) {
+        self.isPluggedIn = isPluggedIn
+        self.isCharging = isCharging
+        self.batteryLevel = batteryLevel
+    }
+
+    /// True whenever the Mac is actively drawing AC charge (charging or plugged in below 100%).
+    public var showsChargingEffect: Bool {
+        if isCharging { return true }
+        if isPluggedIn, let level = batteryLevel, level < 100 {
+            return true
+        }
+        return false
+    }
+}
+
+/// Zero-polling, event-driven power monitor powered by IOKit (`IOPSNotificationCreateRunLoopSource`).
+/// Consumes 0% CPU until macOS delivers a power source change notification.
+@MainActor
+public final class PowerMonitor {
+    public private(set) var currentState: PowerState
+
+    private var runLoopSource: CFRunLoopSource?
+    private var onChange: ((PowerState) -> Void)?
+
+    private static var activeInstance: PowerMonitor?
+
+    public init() {
+        self.currentState = Self.readCurrentPowerState()
+    }
+
+    public func start(onChange: @escaping (PowerState) -> Void) {
+        stop()
+        self.onChange = onChange
+        Self.activeInstance = self
+
+        let callback: IOPowerSourceCallbackType = { _ in
+            Task { @MainActor in
+                PowerMonitor.activeInstance?.handlePowerSourceChanged()
+            }
+        }
+
+        if let source = IOPSNotificationCreateRunLoopSource(callback, nil)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            self.runLoopSource = source
+        }
+
+        handlePowerSourceChanged()
+    }
+
+    public func stop() {
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            runLoopSource = nil
+        }
+        if Self.activeInstance === self {
+            Self.activeInstance = nil
+        }
+        onChange = nil
+    }
+
+    private func handlePowerSourceChanged() {
+        let updated = Self.readCurrentPowerState()
+        if updated != currentState {
+            currentState = updated
+            onChange?(updated)
+        }
+    }
+
+    public nonisolated static func readCurrentPowerState() -> PowerState {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else {
+            return PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)
+        }
+
+        for ps in list {
+            guard let desc = IOPSGetPowerSourceDescription(snapshot, ps)?.takeUnretainedValue() as? [String: Any] else {
+                continue
+            }
+            let powerSourceState = desc[kIOPSPowerSourceStateKey as String] as? String
+            let isAC = (powerSourceState == (kIOPSACPowerValue as String))
+            let isCharging = (desc[kIOPSIsChargingKey as String] as? Bool) ?? false
+
+            var level: Int?
+            if let current = desc[kIOPSCurrentCapacityKey as String] as? Int,
+               let maxCap = desc[kIOPSMaxCapacityKey as String] as? Int,
+               maxCap > 0 {
+                level = Int(round((Double(current) / Double(maxCap)) * 100.0))
+            }
+
+            return PowerState(isPluggedIn: isAC, isCharging: isCharging, batteryLevel: level)
+        }
+
+        return PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)
+    }
+}

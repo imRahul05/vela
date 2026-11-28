@@ -1,0 +1,289 @@
+import AppKit
+import Foundation
+import VelaCore
+
+@MainActor
+public final class MenuBarController: NSObject, NSMenuDelegate {
+    private let statusItem: NSStatusItem
+    private let store: VelaStore
+    private let displayManager: DisplayManager
+    private let setupController: SetupWindowController
+    private let phoneController: PhoneCompanionWindowController
+    private let shortcutLabel: String
+
+    public init(
+        store: VelaStore,
+        displayManager: DisplayManager,
+        setupController: SetupWindowController,
+        phoneController: PhoneCompanionWindowController,
+        shortcutLabel: String
+    ) {
+        self.store = store
+        self.displayManager = displayManager
+        self.setupController = setupController
+        self.phoneController = phoneController
+        self.shortcutLabel = shortcutLabel
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        super.init()
+
+        if let button = statusItem.button {
+            let image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Vela")
+            image?.isTemplate = true
+            button.image = image
+        }
+
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+    }
+
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let toggleItem = NSMenuItem(
+            title: "Toggle Vela Hub (\(shortcutLabel))",
+            action: #selector(toggleHub),
+            keyEquivalent: ""
+        )
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+
+        menu.addItem(.separator())
+
+        // Multi-Monitor Display Switcher
+        let displayMenu = NSMenu()
+        for display in displayManager.displays {
+            let title = display.isBuiltIn ? "\(display.name) (Built-in)" : display.name
+            let item = NSMenuItem(title: title, action: #selector(selectDisplay(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSNumber(value: display.id)
+            item.state = (displayManager.activeDisplay?.id == display.id) ? .on : .off
+            displayMenu.addItem(item)
+        }
+        let displayRoot = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
+        displayRoot.submenu = displayMenu
+        menu.addItem(displayRoot)
+
+        // Test Alerts Submenu (Claude Code, Antigravity, Codex, Custom)
+        let testMenu = NSMenu()
+        let samples: [(String, String, AgentStatus, String, String, String?)] = [
+            ("Claude Code — Done", "claude-code", .done, "Auth refactor finished", "Updated middleware and all 24 tests passed.", "http://localhost:3000"),
+            ("Antigravity — Needs Input", "antigravity", .needsAttention, "Approve deployment plan?", "Waiting for your review before running build.", nil),
+            ("Codex — Done", "codex", .done, "Migration complete", "Generated schema diff and verified rollback.", nil),
+            ("Ad-Hoc Custom Agent", "my-agent", .done, "Zero-config adapter works!", "Auto-registered dynamically with zero code changes.", nil)
+        ]
+        for (idx, sample) in samples.enumerated() {
+            let item = NSMenuItem(title: sample.0, action: #selector(sendSampleAlert(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = idx
+            testMenu.addItem(item)
+        }
+        let testRoot = NSMenuItem(title: "Send Test Alert", action: nil, keyEquivalent: "")
+        testRoot.submenu = testMenu
+        menu.addItem(testRoot)
+
+        // Auto-Integrations & Adapters
+        let adaptersMenu = NSMenu()
+        for status in store.integrationStatuses {
+            let label = status.isInstalled ? status.displayName : "\(status.displayName) (Not Installed)"
+            let item = NSMenuItem(title: label, action: #selector(toggleIntegration(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = status.id
+            item.state = status.isConnected ? .on : .off
+            item.isEnabled = status.isInstalled || status.isConnected
+            adaptersMenu.addItem(item)
+        }
+        adaptersMenu.addItem(.separator())
+
+        let openFolder = NSMenuItem(title: "Open Custom Adapters Folder…", action: #selector(openAdaptersFolder), keyEquivalent: "")
+        openFolder.target = self
+        adaptersMenu.addItem(openFolder)
+
+        let reloadAdapters = NSMenuItem(title: "Reload Custom Adapters", action: #selector(reloadCustomAdapters), keyEquivalent: "")
+        reloadAdapters.target = self
+        adaptersMenu.addItem(reloadAdapters)
+
+        let adaptersRoot = NSMenuItem(title: "Integrations & Adapters (\(store.adapterDescriptors.count))", action: nil, keyEquivalent: "")
+        adaptersRoot.submenu = adaptersMenu
+        menu.addItem(adaptersRoot)
+
+        let setupItem = NSMenuItem(title: "Setup & Permissions…", action: #selector(openSetupWindow), keyEquivalent: ",")
+        setupItem.target = self
+        menu.addItem(setupItem)
+
+        // Optional Plugins Submenu (Install / Remove any plugin on demand)
+        let pluginsMenu = NSMenu()
+        for template in BuiltInPluginTemplates.allTemplates {
+            let installed = store.isPluginInstalled(template.id)
+            let title = installed ? "Remove \(template.name)" : "Install \(template.name)"
+            let item = NSMenuItem(title: title, action: #selector(togglePlugin(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = template.id
+            item.state = installed ? .on : .off
+            pluginsMenu.addItem(item)
+        }
+        pluginsMenu.addItem(.separator())
+
+        let openPluginsFolder = NSMenuItem(title: "Open Plugins Folder…", action: #selector(openPluginsFolder), keyEquivalent: "")
+        openPluginsFolder.target = self
+        pluginsMenu.addItem(openPluginsFolder)
+
+        let pluginsRoot = NSMenuItem(title: "Plugins (\(store.installedPlugins.count) installed)", action: nil, keyEquivalent: "")
+        pluginsRoot.submenu = pluginsMenu
+        menu.addItem(pluginsRoot)
+
+        if store.isPhonePluginInstalled {
+            let phoneItem = NSMenuItem(title: "Phone Companion & QR Code…", action: #selector(openPhoneCompanion), keyEquivalent: "")
+            phoneItem.target = self
+            menu.addItem(phoneItem)
+        }
+
+        menu.addItem(.separator())
+
+        // Toggles
+        let chargingBorderItem = NSMenuItem(title: "Charging Border Effect", action: #selector(toggleChargingBorder), keyEquivalent: "")
+        chargingBorderItem.target = self
+        chargingBorderItem.state = store.chargingBorderEnabled ? .on : .off
+        menu.addItem(chargingBorderItem)
+
+        let previewChargeItem = NSMenuItem(title: "Preview Plug-In Thunder (4.5s)", action: #selector(previewCharging), keyEquivalent: "")
+        previewChargeItem.target = self
+        menu.addItem(previewChargeItem)
+
+        let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
+        dndItem.target = self
+        dndItem.state = store.isDoNotDisturb ? .on : .off
+        menu.addItem(dndItem)
+
+        let tabPeekItem = NSMenuItem(title: "Active Tab Peek (Opt-in)", action: #selector(toggleTabPeek), keyEquivalent: "")
+        tabPeekItem.target = self
+        tabPeekItem.state = store.activeTabPeekEnabled ? .on : .off
+        menu.addItem(tabPeekItem)
+
+        let awayItem = NSMenuItem(title: "Away Detection (Phase 2 Relay)", action: #selector(toggleAwayMode), keyEquivalent: "")
+        awayItem.target = self
+        awayItem.state = store.awayModeEnabled ? .on : .off
+        menu.addItem(awayItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "Quit Vela", action: #selector(quitApp), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    @objc private func toggleHub() {
+        store.toggleHub()
+    }
+
+    @objc private func selectDisplay(_ sender: NSMenuItem) {
+        guard let num = sender.representedObject as? NSNumber else { return }
+        displayManager.selectDisplay(CGDirectDisplayID(num.uint32Value))
+    }
+
+    @objc private func sendSampleAlert(_ sender: NSMenuItem) {
+        let payloads: [(String, AgentStatus, String, String, String?)] = [
+            ("claude-code", .done, "Auth refactor finished", "Updated middleware and all 24 tests passed.", "http://localhost:3000"),
+            ("antigravity", .needsAttention, "Approve deployment plan?", "Waiting for your review before running build.", nil),
+            ("codex", .done, "Migration complete", "Generated schema diff and verified rollback.", nil),
+            ("my-agent", .done, "Zero-config adapter works!", "Auto-registered dynamically with zero code changes.", nil)
+        ]
+        guard payloads.indices.contains(sender.tag) else { return }
+        let p = payloads[sender.tag]
+        Task {
+            let json: [String: String] = [
+                "adapter": p.0,
+                "status": p.1.rawValue,
+                "title": p.2,
+                "message": p.3
+            ].merging(p.4.map { ["url": $0] } ?? [:]) { _, new in new }
+            if let data = try? JSONSerialization.data(withJSONObject: json),
+               let event = try? await store.registry.normalizeEvent(rawData: data) {
+                await store.ingest(event: event)
+            }
+        }
+    }
+
+    @objc private func toggleIntegration(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        let shouldConnect = (sender.state != .on)
+        Task {
+            await store.setIntegrationConnected(shouldConnect, id: id)
+        }
+    }
+
+    @objc private func openSetupWindow() {
+        setupController.show()
+    }
+
+    @objc private func togglePlugin(_ sender: NSMenuItem) {
+        guard let pluginId = sender.representedObject as? String,
+              let template = BuiltInPluginTemplates.allTemplates.first(where: { $0.id == pluginId }) else {
+            return
+        }
+        Task {
+            if store.isPluginInstalled(pluginId) {
+                await store.removePlugin(id: pluginId)
+            } else {
+                await store.installPlugin(template)
+                if pluginId == BuiltInPluginTemplates.clipboardPluginId {
+                    store.expand(tab: .clipboard)
+                } else if pluginId == BuiltInPluginTemplates.cleanerPluginId {
+                    store.expand(tab: .clean)
+                } else if pluginId == BuiltInPluginTemplates.phonePluginId {
+                    phoneController.show()
+                }
+            }
+        }
+    }
+
+    @objc private func openPhoneCompanion() {
+        phoneController.show()
+    }
+
+    @objc private func openPluginsFolder() {
+        Task {
+            let dir = await store.pluginManager.directoryURL
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(dir)
+        }
+    }
+
+    @objc private func openAdaptersFolder() {
+        Task {
+            let dir = await store.registry.adaptersFolderURL
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(dir)
+        }
+    }
+
+    @objc private func reloadCustomAdapters() {
+        Task {
+            await store.registry.reloadUserAdapters()
+        }
+    }
+
+    @objc private func toggleChargingBorder() {
+        store.chargingBorderEnabled.toggle()
+    }
+
+    @objc private func previewCharging() {
+        store.triggerThunderBurst(durationSeconds: 4.5)
+    }
+
+    @objc private func toggleDND() {
+        store.isDoNotDisturb.toggle()
+    }
+
+    @objc private func toggleTabPeek() {
+        store.activeTabPeekEnabled.toggle()
+    }
+
+    @objc private func toggleAwayMode() {
+        store.awayModeEnabled.toggle()
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+}

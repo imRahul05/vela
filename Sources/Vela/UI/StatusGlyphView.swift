@@ -1,0 +1,242 @@
+import SwiftUI
+import VelaCore
+
+/// Expressive, minimalist geometric Vela status glyph.
+/// Only animates when status is active (`working` / `needsAttention`) to keep idle CPU at 0%.
+public struct StatusGlyphView: View {
+    public let status: AgentStatus
+    public var accentHex: String? = nil
+    public var size: CGFloat = 14
+
+    @State private var pulse = false
+
+    public init(status: AgentStatus, accentHex: String? = nil, size: CGFloat = 14) {
+        self.status = status
+        self.accentHex = accentHex
+        self.size = size
+    }
+
+    private var tint: Color {
+        switch status {
+        case .idle:
+            return Color.white.opacity(0.45)
+        case .working:
+            return accentHex.map(Color.init(hex:)) ?? Color(hex: "#6EA8FF")
+        case .needsAttention:
+            return Color(hex: "#FBBF24")
+        case .done:
+            return Color(hex: "#34D399")
+        case .error:
+            return Color(hex: "#F87171")
+        }
+    }
+
+    private var shouldAnimate: Bool {
+        status == .working || status == .needsAttention
+    }
+
+    public var body: some View {
+        ZStack {
+            if shouldAnimate {
+                Circle()
+                    .fill(tint.opacity(pulse ? 0.08 : 0.32))
+                    .frame(width: size * 1.65, height: size * 1.65)
+                    .scaleEffect(pulse ? 1.18 : 0.86)
+            }
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [tint, tint.opacity(0.65)],
+                        center: .topLeading,
+                        startRadius: 1,
+                        endRadius: size
+                    )
+                )
+                .frame(width: size * 0.68, height: size * 0.68)
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
+                )
+        }
+        .frame(width: size * 1.7, height: size * 1.7)
+        .onAppear { updateAnimation() }
+        .onChange(of: status) { _, _ in updateAnimation() }
+    }
+
+    private func updateAnimation() {
+        if shouldAnimate {
+            withAnimation(.easeInOut(duration: status == .needsAttention ? 0.9 : 1.4).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.25)) {
+                pulse = false
+            }
+        }
+    }
+}
+
+/// Cute, minimalist glowing bot doodle that lives in the notch wing while any agent is working or alerting.
+/// When 2+ agents run in parallel, shows the animated bot alongside pulsing color pips for each active agent.
+/// Zero CPU when idle (only animates during active `working` / `needsAttention` states).
+public struct NotchBotDoodleView: View {
+    public let status: AgentStatus
+    public var accentHex: String? = nil
+    public var parallelAccentHexes: [String] = []
+
+    @State private var lookShift: CGFloat = -1.5
+    @State private var bob: CGFloat = 0
+
+    public init(status: AgentStatus, accentHex: String? = nil, parallelAccentHexes: [String] = []) {
+        self.status = status
+        self.accentHex = accentHex
+        self.parallelAccentHexes = parallelAccentHexes
+    }
+
+    private var showsParallelPips: Bool {
+        status == .working && parallelAccentHexes.count > 1
+    }
+
+    private var eyeColor: Color {
+        switch status {
+        case .working:
+            return (parallelAccentHexes.first ?? accentHex).map(Color.init(hex:)) ?? Color(hex: "#6EA8FF")
+        case .needsAttention:
+            return Color(hex: "#FBBF24")
+        case .done:
+            return Color(hex: "#34D399")
+        case .error:
+            return Color(hex: "#F87171")
+        case .idle:
+            return Color.white.opacity(0.65)
+        }
+    }
+
+    public var body: some View {
+        HStack(spacing: 4.5) {
+            ZStack {
+                // Sleek mini bot head capsule
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(eyeColor.opacity(status == .idle ? 0.12 : 0.22))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .strokeBorder(eyeColor.opacity(status == .idle ? 0.35 : 0.78), lineWidth: 0.9)
+                    )
+                    .frame(width: 22, height: 14)
+
+                // Expressive eyes
+                HStack(spacing: 4) {
+                    eyeView
+                    eyeView
+                }
+                .offset(x: status == .working ? lookShift : 0)
+            }
+            .offset(y: status == .working ? bob : 0)
+
+            if showsParallelPips {
+                HStack(spacing: 3) {
+                    ForEach(Array(parallelAccentHexes.prefix(3).enumerated()), id: \.offset) { index, hex in
+                        ParallelAgentPipView(
+                            color: Color(hex: hex),
+                            delay: Double(index) * 0.22
+                        )
+                    }
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.75)))
+            }
+        }
+        .onAppear { syncAnimation() }
+        .onChange(of: status) { _, _ in syncAnimation() }
+    }
+
+    @ViewBuilder
+    private var eyeView: some View {
+        switch status {
+        case .done:
+            // Happy crescent / bright dot
+            Capsule()
+                .fill(eyeColor)
+                .frame(width: 4.5, height: 2.2)
+        case .needsAttention:
+            Circle()
+                .fill(eyeColor)
+                .frame(width: 4.2, height: 4.2)
+        case .error:
+            RoundedRectangle(cornerRadius: 1)
+                .fill(eyeColor)
+                .frame(width: 4.2, height: 2.0)
+        default:
+            Capsule()
+                .fill(eyeColor)
+                .frame(width: 3.2, height: status == .working ? 5.2 : 3.2)
+        }
+    }
+
+    private func syncAnimation() {
+        if status == .working {
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                lookShift = 1.8
+            }
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                bob = -1.1
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) {
+                lookShift = 0
+                bob = 0
+            }
+        }
+    }
+}
+
+private struct ParallelAgentPipView: View {
+    let color: Color
+    let delay: Double
+
+    @State private var pulse = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 6, height: 6)
+            .overlay(
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
+            )
+            .shadow(color: color.opacity(pulse ? 0.85 : 0.28), radius: pulse ? 3 : 1)
+            .scaleEffect(pulse ? 1.12 : 0.84)
+            .opacity(pulse ? 1.0 : 0.62)
+            .onAppear {
+                withAnimation(
+                    .easeInOut(duration: 1.0)
+                        .repeatForever(autoreverses: true)
+                        .delay(delay)
+                ) {
+                    pulse = true
+                }
+            }
+    }
+}
+
+public extension Color {
+    init(hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&int)
+        let r, g, b: UInt64
+        switch cleaned.count {
+        case 6:
+            (r, g, b) = ((int >> 16) & 0xFF, (int >> 8) & 0xFF, int & 0xFF)
+        default:
+            (r, g, b) = (110, 168, 255)
+        }
+        self.init(
+            .sRGB,
+            red: Double(r) / 255.0,
+            green: Double(g) / 255.0,
+            blue: Double(b) / 255.0,
+            opacity: 1.0
+        )
+    }
+}

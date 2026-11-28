@@ -1,0 +1,330 @@
+import Foundation
+
+/// Universal adapter for any JSON descriptor (used by Antigravity, Codex, Cursor, Terminal, user JSON adapters, and auto-registered adapters).
+public struct StandardJSONAdapter: AgentAdapter {
+    public let descriptor: AdapterDescriptor
+
+    public init(descriptor: AdapterDescriptor) {
+        self.descriptor = descriptor
+    }
+
+    public func normalize(rawData: Data) throws -> AgentEvent {
+        let payload = try JSONDecoder().decode(GenericEventPayload.self, from: rawData)
+        let status = parseStatus(payload.status)
+        let title = payload.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            ?? defaultTitle(for: status)
+        let message = payload.message?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            ?? payload.rawOutput?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            ?? "\(descriptor.displayName) reported \(status.displayLabel.lowercased())."
+
+        var bundleIds = descriptor.appBundleIds
+        if let override = payload.appBundleId, !override.isEmpty, !bundleIds.contains(override) {
+            bundleIds.insert(override, at: 0)
+        }
+
+        let url = firstURL(in: payload.url, fallbackText: payload.message ?? payload.rawOutput)
+
+        return AgentEvent(
+            sessionId: payload.sessionId ?? descriptor.id,
+            adapterId: descriptor.id,
+            sourceName: descriptor.displayName,
+            status: status,
+            title: title,
+            message: message,
+            rawOutput: payload.rawOutput,
+            appBundleIds: bundleIds,
+            actionURL: url,
+            priority: parsePriority(payload.priority, status: status)
+        )
+    }
+
+    private func defaultTitle(for status: AgentStatus) -> String {
+        switch status {
+        case .working: return "\(descriptor.displayName) is working"
+        case .needsAttention: return "\(descriptor.displayName) needs your input"
+        case .done: return "\(descriptor.displayName) finished"
+        case .error: return "\(descriptor.displayName) hit an error"
+        case .idle: return "\(descriptor.displayName) is idle"
+        }
+    }
+}
+
+/// Native Claude Code hook adapter that accepts both standard Vela JSON and raw Claude Code hook payloads
+/// (`hook_event_name`, `message`, `cwd`, `tool_name`, `last_assistant_message`).
+public struct ClaudeCodeAdapter: AgentAdapter {
+    public let descriptor: AdapterDescriptor
+
+    public init() {
+        self.descriptor = AdapterDescriptor(
+            id: "claude-code",
+            displayName: "Claude Code",
+            sfSymbol: "asterisk",
+            accentHex: "#E07B54",
+            appBundleIds: [
+                "com.mitchellh.ghostty",
+                "com.googlecode.iterm2",
+                "com.apple.Terminal",
+                "dev.warp.Warp-Stable",
+                "com.microsoft.VSCode",
+                "com.todesktop.230313mzl4w4u92"
+            ],
+            setupSnippet: """
+            Add to ~/.claude/settings.json under "hooks":
+            "Stop": [{"matcher":"","hooks":[{"type":"command","command":"curl -s -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"}]}]
+            """,
+            isBuiltIn: true
+        )
+    }
+
+    private struct ClaudeHookPayload: Codable {
+        let session_id: String?
+        let hook_event_name: String?
+        let notification_type: String?
+        let message: String?
+        let title: String?
+        let cwd: String?
+        let tool_name: String?
+        let last_assistant_message: String?
+        let status: String?
+        let url: String?
+    }
+
+    public func normalize(rawData: Data) throws -> AgentEvent {
+        let hook = try JSONDecoder().decode(ClaudeHookPayload.self, from: rawData)
+        let projectName = hook.cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+
+        let status: AgentStatus
+        if let explicitStatus = hook.status {
+            status = parseStatus(explicitStatus)
+        } else {
+            switch hook.hook_event_name?.lowercased() {
+            case "permissionrequest":
+                status = .needsAttention
+            case "notification":
+                if hook.notification_type?.lowercased().contains("permission") == true
+                    || hook.notification_type?.lowercased().contains("idle") == true {
+                    status = .needsAttention
+                } else {
+                    status = .done
+                }
+            case "pretooluse", "userpromptsubmit":
+                status = .working
+            case "stop", "subagentstop":
+                status = .done
+            default:
+                status = .done
+            }
+        }
+
+        let defaultHeadline: String
+        switch status {
+        case .needsAttention:
+            if let tool = hook.tool_name {
+                defaultHeadline = "Approve \(tool)?"
+            } else {
+                defaultHeadline = projectName.map { "Input needed in \($0)" } ?? "Claude Code needs input"
+            }
+        case .working:
+            defaultHeadline = projectName.map { "Working in \($0)" } ?? "Claude Code working"
+        case .error:
+            defaultHeadline = projectName.map { "Error in \($0)" } ?? "Claude Code error"
+        case .done:
+            defaultHeadline = projectName.map { "Done in \($0)" } ?? "Claude Code finished"
+        case .idle:
+            defaultHeadline = "Claude Code idle"
+        }
+
+        let title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
+        let rawBody = hook.message?.nonEmpty ?? hook.last_assistant_message?.nonEmpty
+        let message = rawBody ?? (projectName.map { "Finished task in \($0)." } ?? "Task completed.")
+        let url = firstURL(in: hook.url, fallbackText: rawBody)
+
+        return AgentEvent(
+            sessionId: hook.session_id.map { "claude:\($0)" } ?? descriptor.id,
+            adapterId: descriptor.id,
+            sourceName: descriptor.displayName,
+            status: status,
+            title: title,
+            message: message,
+            rawOutput: hook.last_assistant_message,
+            appBundleIds: descriptor.appBundleIds,
+            actionURL: url,
+            priority: parsePriority(nil, status: status)
+        )
+    }
+}
+
+/// Native Antigravity hook adapter supporting Antigravity App, Antigravity CLI, and Antigravity IDE
+/// via `~/.gemini/config/hooks.json` (`PreInvocation`, `Stop`, `SessionStart`) as well as standard Vela JSON.
+public struct AntigravityAdapter: AgentAdapter {
+    public let descriptor: AdapterDescriptor
+
+    public init() {
+        self.descriptor = AdapterDescriptor(
+            id: "antigravity",
+            displayName: "Antigravity",
+            sfSymbol: "sparkles",
+            accentHex: "#6EA8FF",
+            appBundleIds: [
+                "com.google.antigravity",
+                "com.google.Antigravity",
+                "dev.antigravity.app"
+            ],
+            setupSnippet: "Installed globally at ~/.gemini/config/hooks.json",
+            isBuiltIn: true
+        )
+    }
+
+    private struct AntigravityHookPayload: Codable {
+        let conversationId: String?
+        let workspacePaths: [String]?
+        let transcriptPath: String?
+        let lastUserInput: String?
+        let hookEventName: String?
+        let cwd: String?
+        let terminationReason: String?
+        let error: String?
+        // Standard Vela fallback fields
+        let status: String?
+        let title: String?
+        let message: String?
+        let url: String?
+    }
+
+    public func normalize(rawData: Data) throws -> AgentEvent {
+        let hook = try JSONDecoder().decode(AntigravityHookPayload.self, from: rawData)
+
+        // Identify exact Antigravity product from transcriptPath
+        let productName: String
+        if let path = hook.transcriptPath?.lowercased() {
+            if path.contains("antigravity-cli") {
+                productName = "Antigravity CLI"
+            } else if path.contains("antigravity-ide") {
+                productName = "Antigravity IDE"
+            } else {
+                productName = "Antigravity"
+            }
+        } else {
+            productName = descriptor.displayName
+        }
+
+        let workspaceName: String? = (hook.workspacePaths?.first ?? hook.cwd)
+            .map { URL(fileURLWithPath: $0).lastPathComponent }
+            .flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
+
+        let status: AgentStatus
+        if let explicit = hook.status {
+            status = parseStatus(explicit)
+        } else {
+            switch hook.hookEventName {
+            case "PreInvocation", "PreToolUse":
+                status = .working
+            case "Stop":
+                if let err = hook.error, !err.isEmpty {
+                    status = .error
+                } else if hook.terminationReason?.uppercased() == "ERROR" {
+                    status = .error
+                } else if hook.terminationReason?.uppercased() == "USER_CANCELED" {
+                    status = .idle
+                } else {
+                    status = .done
+                }
+            default:
+                status = .done
+            }
+        }
+
+        let promptSnippet = hook.lastUserInput?
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(72)
+            .description
+
+        let defaultHeadline: String
+        switch status {
+        case .working:
+            defaultHeadline = workspaceName.map { "Working in \($0)" } ?? "\(productName) working"
+        case .done:
+            defaultHeadline = workspaceName.map { "Finished in \($0)" } ?? "\(productName) finished"
+        case .error:
+            defaultHeadline = workspaceName.map { "Error in \($0)" } ?? "\(productName) hit an error"
+        case .needsAttention:
+            defaultHeadline = "\(productName) needs input"
+        case .idle:
+            defaultHeadline = "\(productName) canceled"
+        }
+
+        let title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
+        let bodyText = hook.message?.nonEmpty
+            ?? hook.error?.nonEmpty
+            ?? (promptSnippet?.nonEmpty.map { "Task: \($0)" })
+            ?? "\(productName) updated."
+
+        let sessionKey = hook.conversationId.map { "antigravity:\($0)" } ?? descriptor.id
+
+        return AgentEvent(
+            sessionId: sessionKey,
+            adapterId: descriptor.id,
+            sourceName: productName,
+            status: status,
+            title: title,
+            message: bodyText,
+            rawOutput: nil,
+            appBundleIds: descriptor.appBundleIds,
+            actionURL: firstURL(in: hook.url, fallbackText: bodyText),
+            priority: parsePriority(nil, status: status)
+        )
+    }
+}
+
+public enum BuiltInAdapters {
+    public static func all() -> [any AgentAdapter] {
+        [
+            ClaudeCodeAdapter(),
+            AntigravityAdapter(),
+            StandardJSONAdapter(descriptor: AdapterDescriptor(
+                id: "codex",
+                displayName: "Codex",
+                sfSymbol: "chevron.left.forwardslash.chevron.right",
+                accentHex: "#58D68D",
+                appBundleIds: [
+                    "com.openai.codex",
+                    "com.mitchellh.ghostty",
+                    "com.googlecode.iterm2",
+                    "com.apple.Terminal"
+                ],
+                setupSnippet: "vela-notify --adapter codex --status done --title \"Codex finished\"",
+                isBuiltIn: true
+            )),
+            StandardJSONAdapter(descriptor: AdapterDescriptor(
+                id: "cursor",
+                displayName: "Cursor",
+                sfSymbol: "cursorarrow.rays",
+                accentHex: "#B388FF",
+                appBundleIds: ["com.todesktop.230313mzl4w4u92"],
+                setupSnippet: "vela-notify --adapter cursor --status done --title \"Cursor agent done\"",
+                isBuiltIn: true
+            )),
+            StandardJSONAdapter(descriptor: AdapterDescriptor(
+                id: "terminal",
+                displayName: "Terminal",
+                sfSymbol: "terminal",
+                accentHex: "#94A3B8",
+                appBundleIds: [
+                    "com.mitchellh.ghostty",
+                    "com.googlecode.iterm2",
+                    "com.apple.Terminal",
+                    "dev.warp.Warp-Stable"
+                ],
+                setupSnippet: "npm run build && vela-notify --adapter terminal --status done --title \"Build succeeded\"",
+                isBuiltIn: true
+            ))
+        ]
+    }
+}
+
+private extension String {
+    var nonEmpty: String? {
+        isEmpty ? nil : self
+    }
+}

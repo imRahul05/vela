@@ -1,0 +1,78 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-dmg:
+    name: Build & Publish Vela.dmg
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify app source changed since previous tag
+        id: check_changes
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PREV_TAG="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+          if [ -z "$PREV_TAG" ]; then
+            echo "First tag — releasing."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "$PREV_TAG" HEAD -- Package.swift Sources Resources scripts)"
+          if [ -z "$CHANGED" ]; then
+            echo "No macOS app files changed since $PREV_TAG (docs/README only). Skipping DMG release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "App files changed since $PREV_TAG:"
+            echo "$CHANGED"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run VelaCore self-tests
+        if: steps.check_changes.outputs.should_release == 'true'
+        run: swift run VelaSelfTest
+
+      - name: Build Vela.dmg
+        if: steps.check_changes.outputs.should_release == 'true'
+        run: ./scripts/build-dmg.sh
+
+      - name: Generate SHA-256 checksum
+        if: steps.check_changes.outputs.should_release == 'true'
+        run: |
+          cd build
+          shasum -a 256 Vela.dmg > Vela.dmg.sha256
+          cat Vela.dmg.sha256
+
+      - name: Publish GitHub Release
+        if: steps.check_changes.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/Vela.dmg build/Vela.dmg.sha256 --clobber
+          else
+            gh release create "$TAG" build/Vela.dmg build/Vela.dmg.sha256 \
+              --title "Vela $TAG" \
+              --generate-notes
+          fi

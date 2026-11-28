@@ -1,0 +1,161 @@
+import SwiftUI
+import VelaCore
+
+struct ActivityTabView: View {
+    let store: VelaStore
+
+    private var displayedItems: [AgentEvent] {
+        // Show each active/recent chat session cleanly without duplicate spam
+        if !store.orderedSessions.isEmpty {
+            return Array(store.orderedSessions.prefix(12))
+        }
+        return Array(store.events.prefix(12))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if displayedItems.isEmpty {
+                emptyState
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 6) {
+                        ForEach(displayedItems) { event in
+                            EventRowCard(
+                                event: event,
+                                descriptor: store.descriptor(for: event.adapterId),
+                                onFocus: { store.focusSource(of: event) },
+                                onOpenURL: { url in store.openEventURL(url) }
+                            )
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .frame(maxHeight: 168)
+
+                HStack {
+                    Text(store.activeWorkingCount > 0
+                         ? "\(store.activeWorkingCount) active • \(store.orderedSessions.count) chats"
+                         : "\(store.adapterDescriptors.count) adapters ready")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Spacer()
+                    Button("Clear") {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            store.clearHistory()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(store.adapterDescriptors.prefix(4)) { adapter in
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color(hex: adapter.accentHex))
+                            .frame(width: 5, height: 5)
+                        Text(adapter.displayName)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+                }
+            }
+
+            Text("Listening on localhost:7878")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.72))
+
+            Text("Alerts from Claude Code, Antigravity, Codex, or any adapter appear here.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.45))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 22)
+    }
+}
+
+private struct EventRowCard: View {
+    let event: AgentEvent
+    let descriptor: AdapterDescriptor?
+    let onFocus: () -> Void
+    let onOpenURL: (URL) -> Void
+
+    @State private var isHovered = false
+
+    private var accentColor: Color {
+        Color(hex: descriptor?.accentHex ?? "#6EA8FF")
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            StatusGlyphView(status: event.status, accentHex: descriptor?.accentHex, size: 12)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(event.sourceName)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(accentColor)
+
+                    if event.summarizedByAI {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+
+                    Spacer()
+
+                    Text(event.timestamp, style: .relative)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.38))
+                }
+
+                Text(event.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                    .lineLimit(1)
+
+                Text(event.message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.58))
+                    .lineLimit(1)
+            }
+
+            if let url = event.actionURL {
+                Button {
+                    onOpenURL(url)
+                } label: {
+                    Image(systemName: "arrow.up.right.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+                .help("Open \(url.absoluteString)")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.white.opacity(isHovered ? 0.09 : 0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.white.opacity(isHovered ? 0.14 : 0.06), lineWidth: 0.75)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(perform: onFocus)
+    }
+}

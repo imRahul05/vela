@@ -1,0 +1,916 @@
+import AppKit
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+public final class VelaStore {
+    // MARK: - UI & Notch State
+    public var displayMode: NotchDisplayMode = .collapsed
+    public var selectedTab: HubTab = .activity
+    public var isDoNotDisturb: Bool = false
+    public var awayModeEnabled: Bool = false {
+        didSet { updateIdleMonitoring() }
+    }
+    public var activeTabPeekEnabled: Bool = false {
+        didSet {
+            if activeTabPeekEnabled {
+                refreshActiveTabsOnDemand()
+            } else {
+                activeTabsByBrowser.removeAll()
+            }
+        }
+    }
+
+    // MARK: - Events, Multi-Chat Sessions & Adapters
+    public private(set) var events: [AgentEvent] = []
+    public private(set) var sessions: [String: AgentEvent] = [:]
+    public private(set) var activeAlert: AgentEvent?
+    public private(set) var adapterDescriptors: [AdapterDescriptor] = []
+    public private(set) var integrationStatuses: [IntegrationStatus] = []
+    public private(set) var isAway: Bool = false
+
+    // MARK: - Browsers
+    public private(set) var installedBrowsers: [InstalledBrowser] = []
+    public var selectedBrowserId: String?
+    public private(set) var activeTabsByBrowser: [String: ActiveBrowserTab] = [:]
+
+    // MARK: - Apple Intelligence Ask Bar
+    public var askPrompt: String = ""
+    public private(set) var askReply: String?
+    public private(set) var isAskRunning: Bool = false
+    public private(set) var aiAvailable: Bool = false
+
+    // MARK: - Optional Plugins & Cleaner State
+    public private(set) var installedPlugins: [VelaPluginManifest] = []
+    public private(set) var diskSpace: DiskSpaceSummary?
+    public private(set) var velaFootprint: VelaFootprint?
+    public private(set) var cleanerResults: [CleanerScanItem] = []
+    public private(set) var personalFolderCategories: [CleanerScanItem] = []
+    public private(set) var spaceMapNodes: [StorageSpaceNode] = []
+    public private(set) var customScanFolders: [URL] = []
+    public var selectedCleanerEntryURLs: Set<URL> = []
+    public private(set) var isScanningCleaner: Bool = false
+    public private(set) var isCleaning: Bool = false
+    public private(set) var cleanerSummary: String?
+    public var cleanerQuestion: String = ""
+    public private(set) var cleanerAnswer: String?
+    public private(set) var isAnsweringCleanerQuestion: Bool = false
+    public private(set) var lastCleanReport: CleanReport?
+
+    // MARK: - Smart Clipboard Plugin State
+    public private(set) var clipboardItems: [ClipboardItem] = []
+    public var clipboardSearchQuery: String = ""
+    public var clipboardPinnedOnly: Bool = false
+    public private(set) var clipboardFeedback: String?
+
+    // MARK: - Phone Companion Plugin State (Local QR + Free 5G Encrypted Relays)
+    public private(set) var phonePairingToken: String = ""
+    public private(set) var phoneChannelId: String = ""
+    public private(set) var phoneEncryptionKey: String = ""
+    public private(set) var phoneLanURL: String?
+    public private(set) var phoneTailscaleURL: String?
+    public private(set) var isPhoneServerRunning: Bool = false
+    public var ntfyTopic: String = ""
+    public var telegramBotToken: String = ""
+    public var telegramChatId: String = ""
+    public var encryptedWebhookURL: String = ""
+    public var onlyForwardPhoneWhenAway: Bool = false {
+        didSet {
+            UserDefaults.standard.set(onlyForwardPhoneWhenAway, forKey: "vela.phone.onlyWhenAway")
+            if onlyForwardPhoneWhenAway && !awayModeEnabled {
+                awayModeEnabled = true
+            }
+        }
+    }
+    public private(set) var phoneTestStatus: String?
+    public private(set) var phoneTestSucceeded: Bool = true
+    public private(set) var isSendingPhoneTest: Bool = false
+
+    // MARK: - Power / Charging State
+    public var chargingBorderEnabled: Bool = true
+    public private(set) var powerState: PowerState = PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)
+    public private(set) var isThunderBurstActive: Bool = false
+    public private(set) var chargingSurgeCount: Int = 0
+
+    // MARK: - Dependencies
+    public let registry: AdapterRegistry
+    public let integrationManager: IntegrationManager
+    public let pluginManager: PluginManager
+    public let cleanerService: CleanerService
+    public let clipboardService: ClipboardService
+    public let browserService: BrowserService
+    public let aiService: AppleIntelligenceService
+    public let idleMonitor: IdleMonitor
+    public let powerMonitor: PowerMonitor
+    public let relayDispatcher: RelayDispatcher
+    private var phoneServer: PhoneCompanionServer?
+
+    private var autoDismissTask: Task<Void, Never>?
+    private var thunderBurstTask: Task<Void, Never>?
+
+    public init(
+        registry: AdapterRegistry = AdapterRegistry(),
+        integrationManager: IntegrationManager = IntegrationManager(),
+        pluginManager: PluginManager = PluginManager(),
+        cleanerService: CleanerService = CleanerService(),
+        clipboardService: ClipboardService = ClipboardService(),
+        browserService: BrowserService = BrowserService(),
+        aiService: AppleIntelligenceService = AppleIntelligenceService(),
+        idleMonitor: IdleMonitor = IdleMonitor(),
+        powerMonitor: PowerMonitor = PowerMonitor(),
+        relayDispatcher: RelayDispatcher = RelayDispatcher()
+    ) {
+        self.registry = registry
+        self.integrationManager = integrationManager
+        self.pluginManager = pluginManager
+        self.cleanerService = cleanerService
+        self.clipboardService = clipboardService
+        self.browserService = browserService
+        self.aiService = aiService
+        self.idleMonitor = idleMonitor
+        self.powerMonitor = powerMonitor
+        self.relayDispatcher = relayDispatcher
+        self.aiAvailable = aiService.isAvailable
+        self.powerState = powerMonitor.currentState
+
+        powerMonitor.start { [weak self] newState in
+            guard let self else { return }
+            let wasPluggedIn = self.powerState.isPluggedIn
+            self.powerState = newState
+
+            // Trigger thunder burst ONLY on fresh plug-in when not already at 100%
+            let isFull = (newState.batteryLevel ?? 0) >= 100
+            if !wasPluggedIn && newState.isPluggedIn && !isFull && self.chargingBorderEnabled {
+                self.triggerThunderBurst(durationSeconds: 4.5)
+            } else if !newState.isPluggedIn || isFull {
+                self.stopThunderBurst()
+            }
+        }
+
+        refreshBrowsers()
+        loadPhoneSettings()
+        Task {
+            self.adapterDescriptors = await registry.allDescriptors()
+            self.integrationStatuses = await integrationManager.autoConnectInstalled()
+            self.installedPlugins = await pluginManager.installedPlugins()
+            self.syncClipboardWatcher()
+            self.syncPhoneCompanionServer()
+            await self.applyPhoneRelayConfiguration()
+        }
+    }
+
+    // MARK: - Optional Plugin & Cleaner Actions
+    public var isCleanerPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.cleanerPluginId })
+    }
+
+    public var isClipboardPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.clipboardPluginId })
+    }
+
+    public var isPhonePluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.phonePluginId })
+    }
+
+    public var visibleTabs: [HubTab] {
+        var tabs: [HubTab] = [.activity, .browsers, .ask]
+        if isClipboardPluginInstalled { tabs.append(.clipboard) }
+        if isCleanerPluginInstalled { tabs.append(.clean) }
+        return tabs
+    }
+
+    public func isPluginInstalled(_ id: String) -> Bool {
+        installedPlugins.contains(where: { $0.id == id })
+    }
+
+    public func installPlugin(_ manifest: VelaPluginManifest) async {
+        if let updated = try? await pluginManager.install(manifest) {
+            installedPlugins = updated
+            if manifest.id == BuiltInPluginTemplates.cleanerPluginId {
+                refreshVelaFootprint()
+            }
+            syncClipboardWatcher()
+            syncPhoneCompanionServer()
+            await applyPhoneRelayConfiguration()
+        }
+    }
+
+    public func removePlugin(id: String) async {
+        if let updated = try? await pluginManager.uninstall(id: id) {
+            installedPlugins = updated
+            if id == BuiltInPluginTemplates.cleanerPluginId {
+                cleanerResults.removeAll()
+                personalFolderCategories.removeAll()
+                spaceMapNodes.removeAll()
+                selectedCleanerEntryURLs.removeAll()
+                cleanerSummary = nil
+                cleanerAnswer = nil
+                lastCleanReport = nil
+                if selectedTab == .clean { selectedTab = .activity }
+            } else if id == BuiltInPluginTemplates.clipboardPluginId {
+                clipboardItems.removeAll()
+                clipboardSearchQuery = ""
+                clipboardPinnedOnly = false
+                if selectedTab == .clipboard { selectedTab = .activity }
+            } else if id == BuiltInPluginTemplates.phonePluginId {
+                stopPhoneCompanionServer()
+                await relayDispatcher.clear()
+            }
+            syncClipboardWatcher()
+            syncPhoneCompanionServer()
+        }
+    }
+
+    // MARK: - Phone Companion Management
+    private func loadPhoneSettings() {
+        let ud = UserDefaults.standard
+        if let token = ud.string(forKey: "vela.phone.token"), !token.isEmpty {
+            phonePairingToken = token
+        } else {
+            let fresh = VelaCrypto.generateToken()
+            ud.set(fresh, forKey: "vela.phone.token")
+            phonePairingToken = fresh
+        }
+
+        if let key = ud.string(forKey: "vela.phone.aesKey"), !key.isEmpty {
+            phoneEncryptionKey = key
+        } else {
+            let freshKey = VelaCrypto.generateKeyBase64()
+            ud.set(freshKey, forKey: "vela.phone.aesKey")
+            phoneEncryptionKey = freshKey
+        }
+
+        if let ch = ud.string(forKey: "vela.phone.channelId"), !ch.isEmpty {
+            phoneChannelId = ch
+        } else {
+            let freshCh = VelaCrypto.generateToken()
+            ud.set(freshCh, forKey: "vela.phone.channelId")
+            phoneChannelId = freshCh
+        }
+
+        ntfyTopic = ud.string(forKey: "vela.phone.ntfyTopic") ?? ""
+        telegramBotToken = ud.string(forKey: "vela.phone.telegramToken") ?? ""
+        telegramChatId = ud.string(forKey: "vela.phone.telegramChatId") ?? ""
+        encryptedWebhookURL = ud.string(forKey: "vela.phone.webhookURL") ?? ""
+        onlyForwardPhoneWhenAway = ud.bool(forKey: "vela.phone.onlyWhenAway")
+        refreshPhoneAddresses()
+    }
+
+    public func refreshPhoneAddresses() {
+        let addrs = PhoneCompanionServer.detectNetworkAddresses()
+        phoneLanURL = addrs.lanIP.map { "http://\($0):7879/?token=\(phonePairingToken)" }
+        phoneTailscaleURL = addrs.tailscaleIP.map { "http://\($0):7879/?token=\(phonePairingToken)" }
+    }
+
+    public func regeneratePhoneToken() {
+        let fresh = VelaCrypto.generateToken()
+        UserDefaults.standard.set(fresh, forKey: "vela.phone.token")
+        phonePairingToken = fresh
+        phoneServer?.updateToken(fresh)
+        refreshPhoneAddresses()
+    }
+
+    public func generateRandomNtfyTopic() {
+        let suffix = String(VelaCrypto.generateToken().prefix(12))
+        ntfyTopic = "vela-\(suffix)"
+    }
+
+    public func saveAndApplyPhoneRelays() async {
+        let ud = UserDefaults.standard
+        ud.set(ntfyTopic.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "vela.phone.ntfyTopic")
+        ud.set(telegramBotToken.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "vela.phone.telegramToken")
+        ud.set(telegramChatId.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "vela.phone.telegramChatId")
+        ud.set(encryptedWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "vela.phone.webhookURL")
+        await applyPhoneRelayConfiguration()
+        let activeNames = await relayDispatcher.activeRelayNames()
+        phoneTestSucceeded = true
+        phoneTestStatus = activeNames.isEmpty
+            ? "Saved! Add ntfy, Telegram, or a Vercel webhook URL above."
+            : "🎉 Saved & armed: \(activeNames.joined(separator: ", "))"
+    }
+
+    /// Normalized base URL for the hosted or self-hosted Vercel Cloud Companion (strips trailing slash and `/api/event`).
+    public var normalizedCloudBaseURL: String? {
+        let trimmed = encryptedWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.hasPrefix("http") else { return nil }
+        var base = trimmed
+        if let range = base.range(of: "/api/event") {
+            base = String(base[..<range.lowerBound])
+        }
+        return base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    /// Private 5G Phone URL with the AES-256 decryption key strictly inside the `#key=` URL fragment.
+    public var cloudPhoneCompanionURL: String? {
+        guard let base = normalizedCloudBaseURL, !phoneChannelId.isEmpty, !phoneEncryptionKey.isEmpty else {
+            return nil
+        }
+        let encodedKey = phoneEncryptionKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? phoneEncryptionKey
+        return "\(base)/c/\(phoneChannelId)#key=\(encodedKey)"
+    }
+
+    public func applyPhoneRelayConfiguration() async {
+        guard isPhonePluginInstalled else {
+            await relayDispatcher.clear()
+            return
+        }
+        var active: [any AlertRelay] = []
+        let cleanNtfy = ntfyTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanNtfy.isEmpty {
+            active.append(NtfyRelay(topic: cleanNtfy))
+        }
+        let cleanTgToken = telegramBotToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTgChat = telegramChatId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTgToken.isEmpty && !cleanTgChat.isEmpty {
+            active.append(TelegramRelay(botToken: cleanTgToken, chatId: cleanTgChat))
+        }
+        if let base = normalizedCloudBaseURL,
+           let endpoint = URL(string: "\(base)/api/event?channel=\(phoneChannelId)") {
+            active.append(EncryptedWebhookRelay(endpointURL: endpoint, base64Key: phoneEncryptionKey))
+        }
+        await relayDispatcher.replaceAll(with: active)
+    }
+
+    public func sendTestPhoneAlert() async {
+        guard !isSendingPhoneTest else { return }
+        isSendingPhoneTest = true
+        await saveAndApplyPhoneRelays()
+        let names = await relayDispatcher.activeRelayNames()
+        guard !names.isEmpty else {
+            phoneTestSucceeded = false
+            phoneTestStatus = "Enter an ntfy topic, Telegram Bot Token + Chat ID, or Webhook URL first."
+            isSendingPhoneTest = false
+            return
+        }
+        let testEvent = AgentEvent(
+            adapterId: "antigravity",
+            sourceName: "Vela",
+            status: .done,
+            title: "Phone Companion Connected!",
+            message: "5G push alerts from your MacBook Pro are live."
+        )
+        let results = await relayDispatcher.forwardIfConfigured(event: testEvent)
+        let failures = results.filter { !$0.succeeded }
+        if failures.isEmpty {
+            phoneTestSucceeded = true
+            phoneTestStatus = "🎉 Test alert sent via \(results.map(\.relayName).joined(separator: ", "))! Check your phone."
+        } else {
+            phoneTestSucceeded = false
+            phoneTestStatus = failures.map(\.message).joined(separator: " ")
+        }
+        isSendingPhoneTest = false
+    }
+
+    public func stopPhoneCompanionServer() {
+        phoneServer?.stop()
+        phoneServer = nil
+        isPhoneServerRunning = false
+    }
+
+    private func syncPhoneCompanionServer() {
+        refreshPhoneAddresses()
+        if isPhonePluginInstalled {
+            if phoneServer == nil {
+                let server = PhoneCompanionServer(port: 7879, pairingToken: phonePairingToken) { [weak self] in
+                    await MainActor.run {
+                        guard let self else {
+                            return PhoneCompanionSnapshot(overallStatus: "idle", workingCount: 0, isAway: false, batteryLevel: nil, isCharging: false, sessions: [], clipboard: [])
+                        }
+                        let clips = self.clipboardItems.prefix(12).compactMap { item -> PhoneCompanionSnapshot.MobileClipboardEntry? in
+                            let text = item.text ?? item.ocrText
+                            guard let text, !text.isEmpty else { return nil }
+                            return PhoneCompanionSnapshot.MobileClipboardEntry(
+                                id: item.id.uuidString,
+                                source: item.sourceAppName ?? item.kind.rawValue,
+                                text: text,
+                                isPinned: item.isPinned
+                            )
+                        }
+                        return PhoneCompanionSnapshot(
+                            overallStatus: self.overallStatus.rawValue,
+                            workingCount: self.activeWorkingCount,
+                            isAway: self.isAway,
+                            batteryLevel: self.powerState.batteryLevel,
+                            isCharging: self.powerState.isCharging,
+                            sessions: Array(self.orderedSessions.prefix(10)),
+                            clipboard: clips
+                        )
+                    }
+                }
+                do {
+                    try server.start()
+                    self.phoneServer = server
+                    self.isPhoneServerRunning = true
+                } catch {
+                    self.isPhoneServerRunning = false
+                }
+            }
+        } else {
+            stopPhoneCompanionServer()
+        }
+    }
+
+    // MARK: - Smart Clipboard Actions
+    public var filteredClipboardItems: [ClipboardItem] {
+        let base = clipboardPinnedOnly ? clipboardItems.filter(\.isPinned) : clipboardItems
+        let sorted = base.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return lhs.timestamp > rhs.timestamp
+        }
+        return sorted.filter { $0.matches(query: clipboardSearchQuery) }
+    }
+
+    public func copyClipboardItem(_ item: ClipboardItem, asPlainText: Bool = false) {
+        clipboardService.copyToPasteboard(item, asPlainText: asPlainText)
+        clipboardFeedback = asPlainText ? "Copied as plain text" : "Copied to clipboard"
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            await MainActor.run {
+                self?.clipboardFeedback = nil
+            }
+        }
+    }
+
+    public func togglePinClipboardItem(_ item: ClipboardItem) {
+        guard let idx = clipboardItems.firstIndex(where: { $0.id == item.id }) else { return }
+        clipboardItems[idx].isPinned.toggle()
+    }
+
+    public func deleteClipboardItem(_ item: ClipboardItem) {
+        clipboardItems.removeAll { $0.id == item.id }
+    }
+
+    public func clearUnpinnedClipboardItems() {
+        clipboardItems.removeAll { !$0.isPinned }
+    }
+
+    private func syncClipboardWatcher() {
+        if isClipboardPluginInstalled {
+            clipboardService.start(
+                onNewItem: { [weak self] newItem in
+                    self?.recordClipboardItem(newItem)
+                },
+                onOCRReady: { [weak self] itemId, ocrText in
+                    guard let self, let idx = self.clipboardItems.firstIndex(where: { $0.id == itemId }) else { return }
+                    self.clipboardItems[idx].ocrText = ocrText
+                }
+            )
+        } else {
+            clipboardService.stop()
+        }
+    }
+
+    private func recordClipboardItem(_ item: ClipboardItem) {
+        // Deduplicate identical text/link entries by bumping existing item to top
+        if let text = item.text,
+           let existingIdx = clipboardItems.firstIndex(where: { $0.text == text }) {
+            let wasPinned = clipboardItems[existingIdx].isPinned
+            clipboardItems.remove(at: existingIdx)
+            var bumped = item
+            bumped.isPinned = wasPinned
+            clipboardItems.insert(bumped, at: 0)
+        } else {
+            clipboardItems.insert(item, at: 0)
+        }
+
+        // Keep at most 60 unpinned items to guarantee low RAM usage
+        let unpinnedCount = clipboardItems.filter { !$0.isPinned }.count
+        if unpinnedCount > 60,
+           let lastUnpinnedIdx = clipboardItems.lastIndex(where: { !$0.isPinned }) {
+            clipboardItems.remove(at: lastUnpinnedIdx)
+        }
+    }
+
+    public var allInspectableCategories: [CleanerScanItem] {
+        cleanerResults + personalFolderCategories
+    }
+
+    public var totalReclaimableBytes: Int64 {
+        cleanerResults.reduce(0) { $0 + $1.totalBytes }
+    }
+
+    public var selectedCleanerBytes: Int64 {
+        allInspectableCategories
+            .flatMap(\.entries)
+            .filter { selectedCleanerEntryURLs.contains($0.url) }
+            .reduce(0) { $0 + $1.bytes }
+    }
+
+    public func addCustomScanFolder(_ folderURL: URL) async {
+        let std = folderURL.standardizedFileURL
+        if !customScanFolders.contains(std) {
+            customScanFolders.append(std)
+        }
+        await runCleanerScan()
+    }
+
+    public func isCategoryFullySelected(_ item: CleanerScanItem) -> Bool {
+        !item.entries.isEmpty && item.entries.allSatisfy { selectedCleanerEntryURLs.contains($0.url) }
+    }
+
+    public func toggleCategorySelection(_ item: CleanerScanItem) {
+        if isCategoryFullySelected(item) {
+            for entry in item.entries { selectedCleanerEntryURLs.remove(entry.url) }
+        } else {
+            for entry in item.entries { selectedCleanerEntryURLs.insert(entry.url) }
+        }
+    }
+
+    public func toggleEntrySelection(_ entry: CleanerEntry) {
+        if selectedCleanerEntryURLs.contains(entry.url) {
+            selectedCleanerEntryURLs.remove(entry.url)
+        } else {
+            selectedCleanerEntryURLs.insert(entry.url)
+        }
+    }
+
+    public func toggleCleanerPlugin() async {
+        if isCleanerPluginInstalled {
+            if let updated = try? await pluginManager.uninstall(id: BuiltInPluginTemplates.cleanerPluginId) {
+                installedPlugins = updated
+                cleanerResults.removeAll()
+                selectedCleanerEntryURLs.removeAll()
+                cleanerSummary = nil
+                lastCleanReport = nil
+                if selectedTab == .clean {
+                    selectedTab = .activity
+                }
+            }
+        } else {
+            if let updated = try? await pluginManager.install(BuiltInPluginTemplates.cleanerManifest) {
+                installedPlugins = updated
+                refreshVelaFootprint()
+            }
+        }
+    }
+
+    public func refreshVelaFootprint() {
+        velaFootprint = cleanerService.measureVelaFootprint()
+        diskSpace = cleanerService.measureDiskSpace()
+    }
+
+    public func runCleanerScan() async {
+        guard !isScanningCleaner else { return }
+        // Always refresh rules from BuiltInPluginTemplates if user installed v1.0.0 so they get plain-English impact text
+        let manifest = installedPlugins.first(where: { $0.id == BuiltInPluginTemplates.cleanerPluginId })
+        let rules = (manifest?.version == BuiltInPluginTemplates.cleanerManifest.version ? manifest?.cleanerRules : nil)
+            ?? BuiltInPluginTemplates.cleanerManifest.cleanerRules
+            ?? []
+
+        isScanningCleaner = true
+        lastCleanReport = nil
+        refreshVelaFootprint()
+
+        let items = await cleanerService.scan(rules: rules)
+        let spaceMap = await cleanerService.analyzeSpaceMap(cleanerItems: items, extraFolders: customScanFolders)
+        cleanerResults = items
+        personalFolderCategories = spaceMap.personalCategories
+        spaceMapNodes = spaceMap.nodes
+        selectedCleanerEntryURLs = Set(
+            items.filter(\.rule.defaultSelected).flatMap(\.entries).map(\.url)
+        )
+
+        let totalBytes = items.reduce(Int64(0)) { $0 + $1.totalBytes }
+        cleanerSummary = await aiService.summarizeCleanerScan(items: items, totalBytes: totalBytes, diskSpace: diskSpace)
+        isScanningCleaner = false
+    }
+
+    public func cleanSelectedItems() async {
+        guard !isCleaning else { return }
+        let urls = Array(selectedCleanerEntryURLs)
+        guard !urls.isEmpty else { return }
+
+        isCleaning = true
+        let report = await cleanerService.clean(urls: urls)
+        isCleaning = false
+
+        await runCleanerScan()
+        lastCleanReport = report
+    }
+
+    public func askCleanerQuestion(_ customQuestion: String? = nil) async {
+        let q = (customQuestion ?? cleanerQuestion).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !isAnsweringCleanerQuestion else { return }
+        if customQuestion != nil { cleanerQuestion = q }
+        isAnsweringCleanerQuestion = true
+        cleanerAnswer = await aiService.answerCleanerQuestion(
+            q,
+            items: allInspectableCategories,
+            diskSpace: diskSpace,
+            velaFootprint: velaFootprint
+        )
+        cleanerQuestion = ""
+        isAnsweringCleanerQuestion = false
+    }
+
+    public func refreshIntegrations() async {
+        integrationStatuses = await integrationManager.statuses()
+    }
+
+    public func setIntegrationConnected(_ connect: Bool, id: String) async {
+        if let updated = try? await integrationManager.setConnected(connect, for: id) {
+            integrationStatuses = updated
+        }
+    }
+
+    /// True ONLY during the brief 4.5s plug-in thunder burst (or manual preview).
+    public var showsThunderBurst: Bool {
+        chargingBorderEnabled && isThunderBurstActive
+    }
+
+    /// Percentage fill (0.0..<1.0) along the notch edge while charging below 100%. Nil when full or on battery.
+    public var chargingEdgeProgress: Double? {
+        guard chargingBorderEnabled, powerState.showsChargingEffect else { return nil }
+        guard let level = powerState.batteryLevel, level < 100 else { return nil }
+        return max(0.04, min(0.99, Double(level) / 100.0))
+    }
+
+    public func triggerThunderBurst(durationSeconds: Double = 4.5) {
+        thunderBurstTask?.cancel()
+        isThunderBurstActive = true
+        chargingSurgeCount += 1
+        let nanos = UInt64(durationSeconds * 1_000_000_000)
+        thunderBurstTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.isThunderBurstActive = false
+            }
+        }
+    }
+
+    public func stopThunderBurst() {
+        thunderBurstTask?.cancel()
+        isThunderBurstActive = false
+    }
+
+    // MARK: - Derived Status & Multi-Chat Sessions
+    public var activeWorkingSessions: [AgentEvent] {
+        sessions.values
+            .filter { $0.status == .working && Date().timeIntervalSince($0.timestamp) < 900 }
+            .sorted { $0.timestamp > $1.timestamp }
+    }
+
+    public var activeWorkingCount: Int {
+        activeWorkingSessions.count
+    }
+
+    public var orderedSessions: [AgentEvent] {
+        sessions.values.sorted { lhs, rhs in
+            if (lhs.status == .working) != (rhs.status == .working) {
+                return lhs.status == .working
+            }
+            if (lhs.status == .needsAttention) != (rhs.status == .needsAttention) {
+                return lhs.status == .needsAttention
+            }
+            return lhs.timestamp > rhs.timestamp
+        }
+    }
+
+    public var overallStatus: AgentStatus {
+        if let alert = activeAlert, alert.status == .needsAttention || alert.status == .error {
+            return alert.status
+        }
+        if sessions.values.contains(where: { $0.status == .needsAttention }) {
+            return .needsAttention
+        }
+        if activeWorkingCount > 0 {
+            return .working
+        }
+        if let alert = activeAlert, alert.status != .idle {
+            return alert.status
+        }
+        if let recent = events.first, Date().timeIntervalSince(recent.timestamp) < 60 {
+            return recent.status
+        }
+        return .idle
+    }
+
+    public var selectedBrowser: InstalledBrowser? {
+        if let id = selectedBrowserId, let match = installedBrowsers.first(where: { $0.id == id }) {
+            return match
+        }
+        return installedBrowsers.first
+    }
+
+    public func descriptor(for adapterId: String) -> AdapterDescriptor? {
+        adapterDescriptors.first(where: { $0.id == adapterId.lowercased() })
+    }
+
+    // MARK: - Event Handling
+    public func ingest(event incoming: AgentEvent) async {
+        // Refresh adapters list in case a new adapter was auto-registered
+        adapterDescriptors = await registry.allDescriptors()
+
+        var finalEvent = incoming
+        if let summary = await aiService.summarizeIfNeeded(event: incoming) {
+            let priority = AlertPriority(rawValue: summary.priority.lowercased()) ?? incoming.priority
+            finalEvent = incoming.withAISummary(
+                title: summary.headline,
+                message: summary.summary,
+                priority: priority
+            )
+        }
+
+        // Update per-chat session state (tracks multiple concurrent chats cleanly)
+        if finalEvent.status == .idle {
+            sessions.removeValue(forKey: finalEvent.sessionId)
+        } else {
+            sessions[finalEvent.sessionId] = finalEvent
+        }
+
+        // Only add non-working (or first working) events to history feed to avoid spam
+        if finalEvent.status != .working {
+            events.insert(finalEvent, at: 0)
+            if events.count > 30 {
+                events.removeLast(events.count - 30)
+            }
+        }
+
+        // Working updates silently animate the bot doodle in the notch;
+        // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
+        if !isDoNotDisturb && finalEvent.status != .working && finalEvent.status != .idle {
+            activeAlert = finalEvent
+            if displayMode != .expandedHub {
+                displayMode = .compactAlert
+                scheduleAutoDismiss(for: finalEvent)
+            }
+            NSSound(named: finalEvent.status == .needsAttention ? "Ping" : "Glass")?.play()
+        }
+
+        let shouldForwardToPhone = isPhonePluginInstalled
+            && finalEvent.status != .working
+            && finalEvent.status != .idle
+            && (!onlyForwardPhoneWhenAway || isAway)
+        if shouldForwardToPhone {
+            await relayDispatcher.forwardIfConfigured(event: finalEvent)
+        }
+    }
+
+    public func dismissActiveAlert() {
+        autoDismissTask?.cancel()
+        activeAlert = nil
+        if displayMode == .compactAlert {
+            displayMode = .collapsed
+        }
+    }
+
+    public func clearHistory() {
+        events.removeAll()
+        sessions.removeAll()
+        dismissActiveAlert()
+    }
+
+    public func toggleHub() {
+        autoDismissTask?.cancel()
+        if displayMode == .expandedHub {
+            displayMode = .collapsed
+        } else {
+            displayMode = .expandedHub
+            if selectedTab == .browsers && activeTabPeekEnabled {
+                refreshActiveTabsOnDemand()
+            }
+        }
+    }
+
+    public func collapse() {
+        autoDismissTask?.cancel()
+        displayMode = .collapsed
+    }
+
+    public func expand(tab: HubTab? = nil) {
+        autoDismissTask?.cancel()
+        if let tab { selectedTab = tab }
+        displayMode = .expandedHub
+        if selectedTab == .browsers && activeTabPeekEnabled {
+            refreshActiveTabsOnDemand()
+        }
+    }
+
+    // MARK: - Actions
+    public func focusSource(of event: AgentEvent) {
+        if let url = event.actionURL, let browser = selectedBrowser {
+            browserService.open(url: url, in: browser)
+            collapse()
+            return
+        }
+        _ = browserService.focusApp(bundleIds: event.appBundleIds, fallbackName: event.sourceName)
+        collapse()
+    }
+
+    public func openEventURL(_ url: URL, in browser: InstalledBrowser? = nil) {
+        if let target = browser ?? selectedBrowser {
+            browserService.open(url: url, in: target)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+        collapse()
+    }
+
+    public func refreshBrowsers() {
+        installedBrowsers = browserService.discoverInstalledBrowsers()
+        if selectedBrowserId == nil {
+            selectedBrowserId = installedBrowsers.first?.id
+        }
+    }
+
+    public func refreshActiveTabsOnDemand() {
+        guard activeTabPeekEnabled else { return }
+        var updated: [String: ActiveBrowserTab] = [:]
+        for browser in installedBrowsers where browser.supportsTabPeek {
+            if let tab = browserService.fetchActiveTab(for: browser) {
+                updated[browser.id] = tab
+            }
+        }
+        activeTabsByBrowser = updated
+    }
+
+    public func runAskCommand() async {
+        let query = askPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, !isAskRunning else { return }
+
+        isAskRunning = true
+        askReply = nil
+        let browserNames = installedBrowsers.map(\.name)
+
+        let reply = await aiService.interpretCommand(query, installedBrowserNames: browserNames) { [weak self] action in
+            guard let self else { return "Unavailable" }
+            return await self.executeCommandAction(action)
+        }
+
+        askReply = reply
+        askPrompt = ""
+        isAskRunning = false
+    }
+
+    private func executeCommandAction(_ action: AICommandAction) -> String {
+        switch action {
+        case .openBrowser(let browserName, let input):
+            let targetBrowser: InstalledBrowser?
+            if let browserName, !browserName.isEmpty {
+                targetBrowser = browserService.findBrowser(matching: browserName, in: installedBrowsers) ?? selectedBrowser
+            } else {
+                targetBrowser = selectedBrowser
+            }
+            guard let browser = targetBrowser else {
+                return "No browser found."
+            }
+            if let input, !input.isEmpty {
+                browserService.openInput(input, in: browser)
+                return "Opened in \(browser.name)."
+            } else {
+                browserService.launchOrFocus(browser)
+                return "Focused \(browser.name)."
+            }
+
+        case .focusApp(let appName):
+            let matchedAdapter = adapterDescriptors.first {
+                $0.displayName.lowercased().contains(appName.lowercased()) || $0.id == appName.lowercased()
+            }
+            let ok = browserService.focusApp(
+                bundleIds: matchedAdapter?.appBundleIds ?? [],
+                fallbackName: appName
+            )
+            return ok ? "Focused \(appName)." : "Could not find running app \"\(appName)\"."
+
+        case .message(let text):
+            return text
+        }
+    }
+
+    public func statusSnapshot() -> LocalEventServer.StatusSnapshot {
+        LocalEventServer.StatusSnapshot(
+            status: overallStatus,
+            eventCount: events.count,
+            latestEvent: events.first,
+            isAway: isAway
+        )
+    }
+
+    // MARK: - Private
+    private func scheduleAutoDismiss(for event: AgentEvent) {
+        autoDismissTask?.cancel()
+        // Keep `needsAttention` alerts visible longer so the user doesn't miss permission prompts
+        let duration: UInt64 = (event.status == .needsAttention || event.status == .error) ? 14_000_000_000 : 6_000_000_000
+        autoDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: duration)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.displayMode == .compactAlert else { return }
+                self.displayMode = .collapsed
+            }
+        }
+    }
+
+    private func updateIdleMonitoring() {
+        if awayModeEnabled {
+            idleMonitor.start { [weak self] away in
+                self?.isAway = away
+            }
+        } else {
+            idleMonitor.stop()
+            isAway = false
+        }
+    }
+}

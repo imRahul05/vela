@@ -1,0 +1,17 @@
+# Swift / macOS build artifacts
+.build/
+.swiftpm/
+build/
+*.xcodeproj
+*.xcworkspace
+*.xcuserstate
+
+# Web Companion
+web-companion/node_modules/
+web-companion/.next/
+web-companion/.vercel/
+web-companion/.env*.local
+
+# macOS junk
+.DS_Store
+*.swp
