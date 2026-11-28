@@ -157,9 +157,10 @@ private struct SetupPermissionsView: View {
                     icon: "arrow.down.circle",
                     iconColor: Color(hex: "#A78BFA"),
                     title: "Software Updates (v\(store.lifecycleService.currentAppVersion))",
-                    detail: (store.updateInfo?.isUpdateAvailable == true)
-                        ? "Vela v\(store.updateInfo!.latestVersion) is available on GitHub Releases."
-                        : "Checks GitHub Releases silently — zero telemetry.",
+                    detail: store.updateStatusMessage
+                        ?? ((store.updateInfo?.isUpdateAvailable == true)
+                            ? "Vela v\(store.updateInfo!.latestVersion) is available on GitHub Releases."
+                            : "Checks GitHub Releases silently — zero telemetry."),
                     badgeText: (store.updateInfo?.isUpdateAvailable == true)
                         ? "Download →"
                         : (store.isCheckingUpdates ? "Checking…" : "Check Now"),

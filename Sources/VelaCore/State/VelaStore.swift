@@ -97,6 +97,7 @@ public final class VelaStore {
     // MARK: - Lifecycle, Updates & Optional Power Plugins (Ports, Scratchpad, Git PRs)
     public private(set) var isLaunchAtLoginEnabled: Bool = false
     public private(set) var updateInfo: VelaUpdateInfo?
+    public private(set) var updateStatusMessage: String?
     public private(set) var isCheckingUpdates: Bool = false
     public private(set) var listeningPorts: [ListeningPort] = []
     public private(set) var isScanningPorts: Bool = false
@@ -230,14 +231,26 @@ public final class VelaStore {
         isLaunchAtLoginEnabled = lifecycleService.setLaunchAtLogin(enabled)
     }
 
-    public func checkForUpdates(silent: Bool = false) async {
-        guard !isCheckingUpdates else { return }
+    @discardableResult
+    public func checkForUpdates(silent: Bool = false) async -> VelaUpdateInfo? {
+        guard !isCheckingUpdates else { return updateInfo }
         isCheckingUpdates = true
+        if !silent {
+            updateStatusMessage = "Checking GitHub Releases…"
+        }
         let info = await lifecycleService.checkForUpdates()
         if let info {
             updateInfo = info
+            if info.isUpdateAvailable {
+                updateStatusMessage = "Update available: Vela v\(info.latestVersion)"
+            } else if !silent {
+                updateStatusMessage = "You're up to date (v\(info.currentVersion))"
+            }
+        } else if !silent {
+            updateStatusMessage = "Couldn't reach GitHub Releases"
         }
         isCheckingUpdates = false
+        return info
     }
 
     // MARK: - Local Dev Ports Plugin

@@ -321,14 +321,37 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func checkOrDownloadUpdate() {
-        if let info = store.updateInfo, info.isUpdateAvailable {
-            NSWorkspace.shared.open(info.downloadURL)
-            return
-        }
-        Task {
-            await store.checkForUpdates(silent: false)
-            if let info = store.updateInfo, info.isUpdateAvailable {
-                NSWorkspace.shared.open(info.releaseURL)
+        Task { @MainActor in
+            let info = await store.checkForUpdates(silent: false)
+            let alert = NSAlert()
+            if let info, info.isUpdateAvailable {
+                alert.messageText = "Vela v\(info.latestVersion) is Available"
+                alert.informativeText = "You're currently running Vela v\(info.currentVersion). Download the latest DMG or view the release notes on GitHub."
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: "Download DMG")
+                alert.addButton(withTitle: "Release Notes")
+                alert.addButton(withTitle: "Later")
+                NSApp.activate(ignoringOtherApps: true)
+                let response = alert.runModal()
+                if response == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(info.downloadURL)
+                } else if response == .alertSecondButtonReturn {
+                    NSWorkspace.shared.open(info.releaseURL)
+                }
+            } else if let info {
+                alert.messageText = "You're Up to Date"
+                alert.informativeText = "Vela v\(info.currentVersion) is the latest version (latest GitHub release: v\(info.latestVersion))."
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            } else {
+                alert.messageText = "Couldn't Check for Updates"
+                alert.informativeText = "Unable to reach GitHub Releases right now. Check your internet connection and try again."
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
             }
         }
     }
