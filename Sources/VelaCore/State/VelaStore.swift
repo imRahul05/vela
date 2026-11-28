@@ -1069,7 +1069,39 @@ public final class VelaStore {
         displayMode = .expandedHub
         if selectedTab == .browsers && activeTabPeekEnabled {
             refreshActiveTabsOnDemand()
+        } else if selectedTab == .ports {
+            Task { await refreshListeningPorts() }
         }
+    }
+
+    public func selectTab(_ tab: HubTab) {
+        guard visibleTabs.contains(tab) else { return }
+        selectedTab = tab
+        if tab == .browsers && activeTabPeekEnabled {
+            refreshActiveTabsOnDemand()
+        } else if tab == .ports {
+            Task { await refreshListeningPorts() }
+        }
+    }
+
+    public func selectTab(at index: Int) {
+        let tabs = visibleTabs
+        guard tabs.indices.contains(index) else { return }
+        selectTab(tabs[index])
+    }
+
+    public func selectNextTab() {
+        let tabs = visibleTabs
+        guard let idx = tabs.firstIndex(of: selectedTab), tabs.count > 1 else { return }
+        let nextIdx = (idx + 1) % tabs.count
+        selectTab(tabs[nextIdx])
+    }
+
+    public func selectPreviousTab() {
+        let tabs = visibleTabs
+        guard let idx = tabs.firstIndex(of: selectedTab), tabs.count > 1 else { return }
+        let prevIdx = (idx - 1 + tabs.count) % tabs.count
+        selectTab(tabs[prevIdx])
     }
 
     // MARK: - Actions

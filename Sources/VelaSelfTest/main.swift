@@ -424,6 +424,18 @@ struct VelaSelfTest {
         }
         check("Hide Notch hides panel cleanly and restores on hotkey/toggleHub()", hideCheck)
 
+        // 25. Keyboard/swipe tab navigation wraps cleanly across visible tabs
+        let tabNavCheck = await MainActor.run { () -> Bool in
+            multiStore.selectTab(at: 0)
+            let start = multiStore.selectedTab
+            multiStore.selectNextTab()
+            let second = multiStore.selectedTab
+            multiStore.selectPreviousTab()
+            let back = multiStore.selectedTab
+            return start == .activity && second == .browsers && back == .activity
+        }
+        check("Keyboard & swipe tab navigation switches tabs cleanly", tabNavCheck)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

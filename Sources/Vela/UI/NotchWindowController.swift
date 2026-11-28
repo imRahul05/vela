@@ -22,6 +22,9 @@ public final class NotchWindowController {
     private var outsideClickMonitor: Any?
     private var escapeKeyMonitor: Any?
     private var approvalKeyMonitor: Any?
+    private var swipeMonitor: Any?
+    private var swipeAccumulatedX: CGFloat = 0
+    private var swipeTriggeredInGesture: Bool = false
 
     private var currentSize: CGSize = CGSize(width: 268, height: 34)
 
@@ -193,9 +196,95 @@ public final class NotchWindowController {
             }
         }
         escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { // Escape
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            // Escape -> collapse hub
+            if event.keyCode == 53 {
                 Task { @MainActor [weak self] in
                     self?.store.collapse()
+                }
+                return nil
+            }
+
+            // ⌘1...⌘7 -> jump directly to tab 1...7 (never conflicts with text editing)
+            if flags == .command {
+                let numberKeyMap: [UInt16: Int] = [
+                    18: 0, // 1
+                    19: 1, // 2
+                    20: 2, // 3
+                    21: 3, // 4
+                    23: 4, // 5
+                    22: 5, // 6
+                    26: 6  // 7
+                ]
+                if let tabIndex = numberKeyMap[event.keyCode] {
+                    Task { @MainActor [weak self] in
+                        self?.store.selectTab(at: tabIndex)
+                    }
+                    return nil
+                }
+                // ⌘[ / ⌘] -> previous / next tab
+                if event.keyCode == 33 { // [
+                    Task { @MainActor [weak self] in
+                        self?.store.selectPreviousTab()
+                    }
+                    return nil
+                }
+                if event.keyCode == 30 { // ]
+                    Task { @MainActor [weak self] in
+                        self?.store.selectNextTab()
+                    }
+                    return nil
+                }
+            }
+
+            // ⌃Tab / ⌃⇧Tab -> next / previous tab
+            if event.keyCode == 48 && flags.contains(.control) {
+                let isReverse = flags.contains(.shift)
+                Task { @MainActor [weak self] in
+                    if isReverse {
+                        self?.store.selectPreviousTab()
+                    } else {
+                        self?.store.selectNextTab()
+                    }
+                }
+                return nil
+            }
+
+            return event
+        }
+
+        // Two-finger horizontal trackpad swipe inside expanded Notch switches tabs (1 swipe = 1 tab)
+        swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            if event.phase == .began {
+                self.swipeAccumulatedX = 0
+                self.swipeTriggeredInGesture = false
+            } else if event.phase == .ended || event.phase == .cancelled {
+                self.swipeAccumulatedX = 0
+                self.swipeTriggeredInGesture = false
+                return event
+            }
+
+            // Ignore momentum scroll after finger lift so 1 swipe never skips multiple tabs
+            guard event.momentumPhase == [] else { return event }
+            guard !self.swipeTriggeredInGesture else { return event }
+
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+            guard abs(dx) > abs(dy) * 1.8 else { return event }
+
+            self.swipeAccumulatedX += dx
+            if abs(self.swipeAccumulatedX) >= 34 {
+                self.swipeTriggeredInGesture = true
+                let goNext = self.swipeAccumulatedX < 0
+                self.swipeAccumulatedX = 0
+                Task { @MainActor [weak self] in
+                    if goNext {
+                        self?.store.selectNextTab()
+                    } else {
+                        self?.store.selectPreviousTab()
+                    }
                 }
                 return nil
             }
@@ -212,5 +301,11 @@ public final class NotchWindowController {
             NSEvent.removeMonitor(esc)
             escapeKeyMonitor = nil
         }
+        if let swipe = swipeMonitor {
+            NSEvent.removeMonitor(swipe)
+            swipeMonitor = nil
+        }
+        swipeAccumulatedX = 0
+        swipeTriggeredInGesture = false
     }
 }
