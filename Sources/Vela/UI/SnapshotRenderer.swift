@@ -89,7 +89,7 @@ enum SnapshotRenderer {
             pullRequests: [
                 GitPRSummary(number: 21, title: "feat: add Vela product page", repoName: "imRahul05/rhl-ai", url: URL(string: "https://github.com/imRahul05/rhl-ai/pull/21")!, isDraft: false)
             ],
-            plugins: [BuiltInPluginTemplates.gitManifest, BuiltInPluginTemplates.portsManifest, BuiltInPluginTemplates.scratchpadManifest]
+            plugins: BuiltInPluginTemplates.allTemplates
         )
 
         renderView(
@@ -100,7 +100,7 @@ enum SnapshotRenderer {
                 onOpenDetailedCleaner: {},
                 onPreferredSizeChange: { _ in }
             )
-            .frame(width: 520, height: 330)
+            .frame(width: 570, height: 330)
             .padding(20)
             .background(Color(hex: "#0D1117")),
             to: directoryURL.appendingPathComponent("expanded-activity.png")

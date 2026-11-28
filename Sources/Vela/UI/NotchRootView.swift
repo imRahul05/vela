@@ -62,9 +62,12 @@ struct NotchRootView: View {
         collapsedLiveBots.count > 1
     }
 
-    /// Expanded width guarantees generous left & right wings on either side of the physical camera notch.
+    /// Expanded width guarantees generous left & right wings on either side of the physical camera notch
+    /// and ensures all installed plugin tabs fit on a single crisp line with zero text wrapping.
     private var expandedWidth: CGFloat {
-        hasHardwareNotch ? max(484, notchWidth + 286) : 448
+        let tabCount = store.visibleTabs.count
+        let minForTabs: CGFloat = tabCount >= 6 ? 548 : (tabCount == 5 ? 508 : 484)
+        return hasHardwareNotch ? max(minForTabs, notchWidth + 286) : max(minForTabs - 20, 448)
     }
 
     private var expandedHeight: CGFloat {
@@ -493,8 +496,9 @@ struct NotchRootView: View {
                         Image(systemName: store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(store.isDoNotDisturb ? Color(hex: "#FBBF24") : .white.opacity(0.6))
-                            .frame(width: 21, height: 21)
+                            .frame(width: 24, height: 24)
                             .background(Color.white.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
@@ -505,8 +509,9 @@ struct NotchRootView: View {
                         Image(systemName: "eye.slash.fill")
                             .font(.system(size: 9.5))
                             .foregroundStyle(.white.opacity(0.58))
-                            .frame(width: 21, height: 21)
+                            .frame(width: 24, height: 24)
                             .background(Color.white.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .help("Hide Notch (Vela stays running in Menu Bar)")
@@ -527,8 +532,9 @@ struct NotchRootView: View {
             }
             .frame(height: notchHeight)
 
-            // Segmented Pill Navigation (Clean tab appears dynamically only when Cleaner plugin is installed)
-            HStack(spacing: 4) {
+            // Segmented Pill Navigation (Clean / Clip / Ports / Notes tabs appear dynamically when installed)
+            let isDenseTabs = store.visibleTabs.count >= 6
+            HStack(spacing: isDenseTabs ? 3 : 4) {
                 ForEach(store.visibleTabs) { tab in
                     let isSelected = store.selectedTab == tab
                     Button {
@@ -536,22 +542,27 @@ struct NotchRootView: View {
                             store.selectedTab = tab
                             if tab == .browsers && store.activeTabPeekEnabled {
                                 store.refreshActiveTabsOnDemand()
+                            } else if tab == .ports {
+                                Task { await store.refreshListeningPorts() }
                             }
                         }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: isDenseTabs ? 3.5 : 5) {
                             Image(systemName: tab.sfSymbol)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
                             Text(tab.rawValue)
-                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.55))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .padding(.horizontal, isDenseTabs ? 4 : 6)
                         .background(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSelected ? Color.white.opacity(0.14) : Color.clear)
+                                .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
