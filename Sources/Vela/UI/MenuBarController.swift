@@ -165,6 +165,21 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         awayItem.state = store.awayModeEnabled ? .on : .off
         menu.addItem(awayItem)
 
+        let loginItem = NSMenuItem(title: "Start Vela at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = store.isLaunchAtLoginEnabled ? .on : .off
+        menu.addItem(loginItem)
+
+        let updateTitle: String
+        if let info = store.updateInfo, info.isUpdateAvailable {
+            updateTitle = "Download Vela v\(info.latestVersion)…"
+        } else {
+            updateTitle = store.isCheckingUpdates ? "Checking for Updates…" : "Check for Updates…"
+        }
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkOrDownloadUpdate), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit Vela", action: #selector(quitApp), keyEquivalent: "q")
@@ -228,6 +243,12 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                 await store.installPlugin(template)
                 if pluginId == BuiltInPluginTemplates.clipboardPluginId {
                     store.expand(tab: .clipboard)
+                } else if pluginId == BuiltInPluginTemplates.portsPluginId {
+                    store.expand(tab: .ports)
+                } else if pluginId == BuiltInPluginTemplates.scratchpadPluginId {
+                    store.expand(tab: .notes)
+                } else if pluginId == BuiltInPluginTemplates.gitPluginId {
+                    store.expand(tab: .activity)
                 } else if pluginId == BuiltInPluginTemplates.cleanerPluginId {
                     store.expand(tab: .clean)
                 } else if pluginId == BuiltInPluginTemplates.phonePluginId {
@@ -281,6 +302,23 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleAwayMode() {
         store.awayModeEnabled.toggle()
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        store.setLaunchAtLogin(!store.isLaunchAtLoginEnabled)
+    }
+
+    @objc private func checkOrDownloadUpdate() {
+        if let info = store.updateInfo, info.isUpdateAvailable {
+            NSWorkspace.shared.open(info.downloadURL)
+            return
+        }
+        Task {
+            await store.checkForUpdates(silent: false)
+            if let info = store.updateInfo, info.isUpdateAvailable {
+                NSWorkspace.shared.open(info.releaseURL)
+            }
+        }
     }
 
     @objc private func quitApp() {

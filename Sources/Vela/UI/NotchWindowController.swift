@@ -21,6 +21,7 @@ public final class NotchWindowController {
     private var hostingView: NSHostingView<NotchRootView>
     private var outsideClickMonitor: Any?
     private var escapeKeyMonitor: Any?
+    private var approvalKeyMonitor: Any?
 
     private var currentSize: CGSize = CGSize(width: 268, height: 34)
 
@@ -121,10 +122,53 @@ public final class NotchWindowController {
             panel.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             installOutsideClickMonitor()
-        case .compactAlert, .collapsed:
+            removeApprovalKeyMonitor()
+        case .compactAlert:
             panel.allowsKeyFocus = false
             panel.orderFrontRegardless()
             removeOutsideClickMonitor()
+            if store.activeAlert?.approvalId != nil {
+                installApprovalKeyMonitor()
+            } else {
+                removeApprovalKeyMonitor()
+            }
+        case .collapsed:
+            panel.allowsKeyFocus = false
+            panel.orderFrontRegardless()
+            removeOutsideClickMonitor()
+            removeApprovalKeyMonitor()
+        }
+    }
+
+    private func installApprovalKeyMonitor() {
+        guard approvalKeyMonitor == nil else { return }
+        approvalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command else { return }
+            if event.keyCode == 36 { // ⌘↩ Allow
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.store.displayMode == .compactAlert,
+                          let alert = self.store.activeAlert,
+                          alert.approvalId != nil else { return }
+                    self.store.resolveApproval(for: alert, decision: .allow)
+                }
+            } else if event.keyCode == 51 { // ⌘⌫ Deny
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.store.displayMode == .compactAlert,
+                          let alert = self.store.activeAlert,
+                          alert.approvalId != nil else { return }
+                    self.store.resolveApproval(for: alert, decision: .deny)
+                }
+            }
+        }
+    }
+
+    private func removeApprovalKeyMonitor() {
+        if let monitor = approvalKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            approvalKeyMonitor = nil
         }
     }
 

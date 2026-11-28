@@ -134,8 +134,12 @@ public struct ClaudeCodeAdapter: AgentAdapter {
             defaultHeadline = "Claude Code idle"
         }
 
+        let rawObj = (try? JSONSerialization.jsonObject(with: rawData)) as? [String: Any]
+        let commandPreview = Self.extractCommandPreview(from: rawObj)
+        let tokenUsage = Self.extractTokenUsage(from: rawObj)
+
         let title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
-        let rawBody = hook.message?.nonEmpty ?? hook.last_assistant_message?.nonEmpty
+        let rawBody = hook.message?.nonEmpty ?? commandPreview?.nonEmpty ?? hook.last_assistant_message?.nonEmpty
         let message = rawBody ?? (projectName.map { "Finished task in \($0)." } ?? "Task completed.")
         let url = firstURL(in: hook.url, fallbackText: rawBody)
 
@@ -147,10 +151,46 @@ public struct ClaudeCodeAdapter: AgentAdapter {
             title: title,
             message: message,
             rawOutput: hook.last_assistant_message,
+            commandPreview: commandPreview,
             appBundleIds: descriptor.appBundleIds,
             actionURL: url,
-            priority: parsePriority(nil, status: status)
+            priority: parsePriority(nil, status: status),
+            tokenUsage: tokenUsage
         )
+    }
+
+    private static func extractCommandPreview(from json: [String: Any]?) -> String? {
+        guard let json else { return nil }
+        if let input = json["tool_input"] as? [String: Any] {
+            if let cmd = input["command"] as? String, !cmd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return cmd.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let filePath = input["file_path"] as? String, !filePath.isEmpty {
+                return filePath
+            }
+            if let pattern = input["pattern"] as? String, !pattern.isEmpty {
+                return pattern
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]),
+               let text = String(data: data, encoding: .utf8), text.count > 2 {
+                return String(text.prefix(240))
+            }
+        }
+        if let cmd = json["command"] as? String, !cmd.isEmpty {
+            return cmd
+        }
+        return nil
+    }
+
+    private static func extractTokenUsage(from json: [String: Any]?) -> TokenUsage? {
+        guard let json else { return nil }
+        let usage = json["usage"] as? [String: Any]
+        let inputTok = (usage?["input_tokens"] as? Int) ?? (json["input_tokens"] as? Int)
+        let outputTok = (usage?["output_tokens"] as? Int) ?? (json["output_tokens"] as? Int)
+        let totalTok = (usage?["total_tokens"] as? Int) ?? (json["total_tokens"] as? Int)
+        let cost = (json["total_cost_usd"] as? Double) ?? (json["cost_usd"] as? Double) ?? (usage?["cost_usd"] as? Double)
+        guard inputTok != nil || outputTok != nil || totalTok != nil || cost != nil else { return nil }
+        return TokenUsage(inputTokens: inputTok, outputTokens: outputTok, totalTokens: totalTok, costUSD: cost)
     }
 }
 

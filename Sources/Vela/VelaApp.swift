@@ -28,6 +28,14 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         registerBundledFonts()
         installStandardEditMenu()
 
+        if let idx = CommandLine.arguments.firstIndex(of: "--render-previews"),
+           CommandLine.arguments.indices.contains(idx + 1) {
+            let outURL = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+            SnapshotRenderer.renderAll(to: outURL)
+            NSApp.terminate(nil)
+            return
+        }
+
         let store = VelaStore()
         let displayManager = DisplayManager()
         let hotKey = GlobalHotKey()

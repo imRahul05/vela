@@ -9,6 +9,7 @@ struct NotchRootView: View {
     let onPreferredSizeChange: (CGSize) -> Void
 
     @State private var isHoveringCollapsed = false
+    @State private var isHoveringAlert = false
 
     private var activeDisplay: DisplayOption? {
         displayManager.activeDisplay
@@ -77,6 +78,10 @@ struct NotchRootView: View {
             return 192
         case .clipboard:
             return store.filteredClipboardItems.isEmpty ? 206 : 302
+        case .ports:
+            return store.listeningPorts.isEmpty ? 204 : 292
+        case .notes:
+            return store.scratchpadNotes.isEmpty ? 206 : 292
         case .clean:
             return store.cleanerResults.isEmpty ? 214 : 308
         }
@@ -84,14 +89,15 @@ struct NotchRootView: View {
 
     private var compactAlertWidth: CGFloat {
         if store.activeAlert?.approvalId != nil {
-            return max(424, notchWidth + 216)
+            return max(440, notchWidth + 232)
         }
         return max(396, notchWidth + 190)
     }
 
     private var compactAlertHeight: CGFloat {
-        if store.activeAlert?.approvalId != nil {
-            return notchHeight + 92
+        if let alert = store.activeAlert, alert.approvalId != nil {
+            let hasCmd = alert.commandPreview?.isEmpty == false
+            return notchHeight + (hasCmd && isHoveringAlert ? 132 : 94)
         }
         return notchHeight + 76
     }
@@ -301,13 +307,18 @@ struct NotchRootView: View {
                                 Button {
                                     store.resolveApproval(for: alert, decision: .deny)
                                 } label: {
-                                    Text("Deny")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#FCA5A5"))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
-                                        .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.4), lineWidth: 0.75))
+                                    HStack(spacing: 3) {
+                                        Text("Deny")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                        Text("⌘⌫")
+                                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                                            .opacity(0.75)
+                                    }
+                                    .foregroundStyle(Color(hex: "#FCA5A5"))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.4), lineWidth: 0.75))
                                 }
                                 .buttonStyle(.plain)
 
@@ -319,9 +330,12 @@ struct NotchRootView: View {
                                             .font(.system(size: 9, weight: .bold))
                                         Text("Allow")
                                             .font(.system(size: 10.5, weight: .semibold))
+                                        Text("⌘↩")
+                                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                                            .opacity(0.65)
                                     }
                                     .foregroundStyle(.black)
-                                    .padding(.horizontal, 11)
+                                    .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(Color(hex: "#34D399"), in: Capsule())
                                 }
@@ -375,10 +389,29 @@ struct NotchRootView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
-                .padding(.bottom, 12)
+                .padding(.bottom, (alert.commandPreview != nil && isHoveringAlert) ? 6 : 12)
                 .contentShape(Rectangle())
+                .onHover { hovering in
+                    withAnimation(.snappy(duration: 0.2)) {
+                        isHoveringAlert = hovering
+                    }
+                }
                 .onTapGesture {
                     store.expand(tab: .activity)
+                }
+
+                if let cmd = alert.commandPreview, !cmd.isEmpty, isHoveringAlert {
+                    Text(cmd)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(hex: "#E2E8F0"))
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
@@ -408,6 +441,21 @@ struct NotchRootView: View {
 
                 // Right Wing
                 HStack(spacing: 6) {
+                    if let update = store.updateInfo, update.isUpdateAvailable {
+                        Button {
+                            store.openEventURL(update.downloadURL)
+                        } label: {
+                            Text("v\(update.latestVersion)")
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(Color(hex: "#34D399"), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Update available: Vela v\(update.latestVersion)")
+                    }
+
                     if displayManager.displays.count > 1 {
                         Menu {
                             ForEach(displayManager.displays) { display in
@@ -451,10 +499,12 @@ struct NotchRootView: View {
                     .buttonStyle(.plain)
                     .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
 
-                    if displayManager.displays.count <= 1 {
+                    if displayManager.displays.count <= 1 && store.updateInfo?.isUpdateAvailable != true {
                         Text(shortcutLabel)
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.38))
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
                             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -512,6 +562,10 @@ struct NotchRootView: View {
                     AskTabView(store: store)
                 case .clipboard:
                     ClipboardTabView(store: store)
+                case .ports:
+                    PortsTabView(store: store)
+                case .notes:
+                    ScratchpadTabView(store: store)
                 case .clean:
                     CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
                 }

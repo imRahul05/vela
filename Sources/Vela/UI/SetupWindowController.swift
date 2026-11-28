@@ -25,7 +25,7 @@ public final class SetupWindowController {
         let hosting = NSHostingView(rootView: contentView)
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -142,12 +142,34 @@ private struct SetupPermissionsView: View {
                 PermissionGuideRow(
                     icon: "power",
                     iconColor: Color(hex: "#34D399"),
-                    title: "Open Vela at Login",
-                    detail: "Add Vela to Login Items so your notch companion starts automatically.",
-                    badgeText: "Login Items →",
-                    badgeGreen: false,
+                    title: "Start Vela at Login",
+                    detail: store.isLaunchAtLoginEnabled
+                        ? "Enabled via macOS Login Items — Vela starts automatically."
+                        : "Automatically launch Vela in your notch whenever you log in.",
+                    badgeText: store.isLaunchAtLoginEnabled ? "Enabled ✓" : "Enable",
+                    badgeGreen: store.isLaunchAtLoginEnabled,
                     action: {
-                        openSystemSettings("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+                        store.setLaunchAtLogin(!store.isLaunchAtLoginEnabled)
+                    }
+                )
+
+                PermissionGuideRow(
+                    icon: "arrow.down.circle",
+                    iconColor: Color(hex: "#A78BFA"),
+                    title: "Software Updates (v\(store.lifecycleService.currentAppVersion))",
+                    detail: (store.updateInfo?.isUpdateAvailable == true)
+                        ? "Vela v\(store.updateInfo!.latestVersion) is available on GitHub Releases."
+                        : "Checks GitHub Releases silently — zero telemetry.",
+                    badgeText: (store.updateInfo?.isUpdateAvailable == true)
+                        ? "Download →"
+                        : (store.isCheckingUpdates ? "Checking…" : "Check Now"),
+                    badgeGreen: store.updateInfo?.isUpdateAvailable == true,
+                    action: {
+                        if let info = store.updateInfo, info.isUpdateAvailable {
+                            NSWorkspace.shared.open(info.downloadURL)
+                        } else {
+                            Task { await store.checkForUpdates(silent: false) }
+                        }
                     }
                 )
 
@@ -179,7 +201,7 @@ private struct SetupPermissionsView: View {
             }
         }
         .padding(22)
-        .frame(width: 460, height: 500)
+        .frame(width: 460, height: 560)
         .onAppear {
             Task { await store.refreshIntegrations() }
         }

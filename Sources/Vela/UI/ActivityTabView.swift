@@ -14,6 +14,10 @@ struct ActivityTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if store.isGitPluginInstalled {
+                gitPRStrip
+            }
+
             if displayedItems.isEmpty {
                 emptyState
             } else {
@@ -53,6 +57,62 @@ struct ActivityTabView: View {
                 .padding(.top, 2)
             }
         }
+    }
+
+    private var gitPRStrip: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.pull")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color(hex: "#A78BFA"))
+
+            if store.openPullRequests.isEmpty {
+                Text(store.isLoadingPullRequests ? "Checking open PRs…" : "No open PRs")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(store.openPullRequests.prefix(4)) { pr in
+                            Button {
+                                store.openEventURL(pr.url)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(pr.isDraft ? Color.white.opacity(0.45) : Color(hex: "#34D399"))
+                                        .frame(width: 5, height: 5)
+                                    Text("#\(pr.number)")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    Text(pr.title)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: 110, alignment: .leading)
+                                }
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                Task { await store.refreshOpenPullRequests() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+            .buttonStyle(.plain)
+            .help("Refresh GitHub PRs")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     private var emptyState: some View {
@@ -118,11 +178,29 @@ private struct EventRowCard: View {
                             .foregroundStyle(.white.opacity(0.6))
                     }
 
+                    if let tokenBadge = event.tokenUsage?.formattedBadge {
+                        Text(tokenBadge)
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.07), in: Capsule())
+                    }
+
                     Spacer()
 
-                    Text(event.timestamp, style: .relative)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.38))
+                    if event.status == .working, let start = event.startedAt {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            let elapsed = max(0, Int(ctx.date.timeIntervalSince(start)))
+                            Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color(hex: "#6EA8FF"))
+                        }
+                    } else {
+                        Text(event.timestamp, style: .relative)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.38))
+                    }
                 }
 
                 Text(event.title)
