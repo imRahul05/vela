@@ -251,6 +251,23 @@ public final class NotchWindowController {
                 return nil
             }
 
+            // Bare ← / → arrow keys -> previous / next tab (only when NOT typing in a text field)
+            let noPrimaryModifiers = flags.intersection([.command, .option, .control, .shift]).isEmpty
+            if noPrimaryModifiers && (event.keyCode == 123 || event.keyCode == 124) {
+                let isEditingText = (self?.panel.firstResponder is NSTextView)
+                if !isEditingText {
+                    let goNext = (event.keyCode == 124)
+                    Task { @MainActor [weak self] in
+                        if goNext {
+                            self?.store.selectNextTab()
+                        } else {
+                            self?.store.selectPreviousTab()
+                        }
+                    }
+                    return nil
+                }
+            }
+
             return event
         }
 
