@@ -48,6 +48,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         toggleItem.target = self
         menu.addItem(toggleItem)
 
+        let hideNotchItem = NSMenuItem(
+            title: store.isNotchHidden ? "Show Notch" : "Hide Notch (Keep Running)",
+            action: #selector(toggleNotchVisibility),
+            keyEquivalent: ""
+        )
+        hideNotchItem.target = self
+        menu.addItem(hideNotchItem)
+
         menu.addItem(.separator())
 
         // Multi-Monitor Display Switcher
@@ -189,6 +197,10 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleHub() {
         store.toggleHub()
+    }
+
+    @objc private func toggleNotchVisibility() {
+        store.toggleNotchVisibility()
     }
 
     @objc private func selectDisplay(_ sender: NSMenuItem) {

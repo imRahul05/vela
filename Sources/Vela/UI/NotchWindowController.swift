@@ -107,6 +107,7 @@ public final class NotchWindowController {
     private func observeDisplayMode() {
         withObservationTracking {
             _ = store.displayMode
+            _ = store.isNotchHidden
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncWindowFocusMode()
@@ -116,6 +117,14 @@ public final class NotchWindowController {
     }
 
     private func syncWindowFocusMode() {
+        if store.isNotchHidden {
+            panel.allowsKeyFocus = false
+            panel.orderOut(nil)
+            removeOutsideClickMonitor()
+            removeApprovalKeyMonitor()
+            return
+        }
+
         switch store.displayMode {
         case .expandedHub:
             panel.allowsKeyFocus = true

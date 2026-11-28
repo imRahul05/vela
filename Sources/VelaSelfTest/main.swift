@@ -414,6 +414,16 @@ struct VelaSelfTest {
               && parsedPRs[0].repoName == "imRahul05/rhl-ai"
               && !parsedPRs[0].isDraft)
 
+        // 24. Hide Notch keeps Vela running cleanly and restores on toggleHub()
+        let hideCheck = await MainActor.run { () -> Bool in
+            multiStore.hideNotch()
+            let wasHidden = multiStore.isNotchHidden && multiStore.displayMode == .collapsed
+            multiStore.toggleHub()
+            let restored = !multiStore.isNotchHidden && multiStore.displayMode == .expandedHub
+            return wasHidden && restored
+        }
+        check("Hide Notch hides panel cleanly and restores on hotkey/toggleHub()", hideCheck)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

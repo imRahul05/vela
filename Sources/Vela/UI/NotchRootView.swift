@@ -499,6 +499,18 @@ struct NotchRootView: View {
                     .buttonStyle(.plain)
                     .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
 
+                    Button {
+                        store.hideNotch()
+                    } label: {
+                        Image(systemName: "eye.slash.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .frame(width: 21, height: 21)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide Notch (Vela stays running in Menu Bar)")
+
                     if displayManager.displays.count <= 1 && store.updateInfo?.isUpdateAvailable != true {
                         Text(shortcutLabel)
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))

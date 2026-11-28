@@ -9,6 +9,7 @@ public final class VelaStore {
     public var displayMode: NotchDisplayMode = .collapsed
     public var selectedTab: HubTab = .activity
     public var isDoNotDisturb: Bool = false
+    public var isNotchHidden: Bool = false
     public var awayModeEnabled: Bool = false {
         didSet { updateIdleMonitoring() }
     }
@@ -925,7 +926,7 @@ public final class VelaStore {
 
         // Working updates silently animate the bot doodle in the notch;
         // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
-        if !isDoNotDisturb && finalEvent.status != .working && finalEvent.status != .idle {
+        if !isDoNotDisturb && !isNotchHidden && finalEvent.status != .working && finalEvent.status != .idle {
             activeAlert = finalEvent
             if displayMode != .expandedHub {
                 displayMode = .compactAlert
@@ -1016,8 +1017,37 @@ public final class VelaStore {
         dismissActiveAlert()
     }
 
+    public func hideNotch() {
+        autoDismissTask?.cancel()
+        displayMode = .collapsed
+        isNotchHidden = true
+    }
+
+    public func showNotch(expandHub: Bool = false) {
+        isNotchHidden = false
+        if expandHub {
+            expand()
+        }
+    }
+
+    public func toggleNotchVisibility() {
+        if isNotchHidden {
+            showNotch(expandHub: false)
+        } else {
+            hideNotch()
+        }
+    }
+
     public func toggleHub() {
         autoDismissTask?.cancel()
+        if isNotchHidden {
+            isNotchHidden = false
+            displayMode = .expandedHub
+            if selectedTab == .browsers && activeTabPeekEnabled {
+                refreshActiveTabsOnDemand()
+            }
+            return
+        }
         if displayMode == .expandedHub {
             displayMode = .collapsed
         } else {
