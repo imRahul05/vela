@@ -542,6 +542,7 @@ public final class VelaStore {
                 if selectedTab == .clean { selectedTab = .activity }
             } else if id == BuiltInPluginTemplates.clipboardPluginId {
                 clipboardItems.removeAll()
+                ClipboardService.clearPersistedItems()
                 clipboardSearchQuery = ""
                 clipboardPinnedOnly = false
                 if selectedTab == .clipboard { selectedTab = .activity }
@@ -797,18 +798,24 @@ public final class VelaStore {
     public func togglePinClipboardItem(_ item: ClipboardItem) {
         guard let idx = clipboardItems.firstIndex(where: { $0.id == item.id }) else { return }
         clipboardItems[idx].isPinned.toggle()
+        ClipboardService.savePersistedItems(clipboardItems)
     }
 
     public func deleteClipboardItem(_ item: ClipboardItem) {
         clipboardItems.removeAll { $0.id == item.id }
+        ClipboardService.savePersistedItems(clipboardItems)
     }
 
     public func clearUnpinnedClipboardItems() {
         clipboardItems.removeAll { !$0.isPinned }
+        ClipboardService.savePersistedItems(clipboardItems)
     }
 
     private func syncClipboardWatcher() {
         if isClipboardPluginInstalled {
+            if clipboardItems.isEmpty {
+                clipboardItems = ClipboardService.loadPersistedItems()
+            }
             clipboardService.start(
                 onNewItem: { [weak self] newItem in
                     self?.recordClipboardItem(newItem)
@@ -816,6 +823,7 @@ public final class VelaStore {
                 onOCRReady: { [weak self] itemId, ocrText in
                     guard let self, let idx = self.clipboardItems.firstIndex(where: { $0.id == itemId }) else { return }
                     self.clipboardItems[idx].ocrText = ocrText
+                    ClipboardService.savePersistedItems(self.clipboardItems)
                 }
             )
         } else {
@@ -842,6 +850,7 @@ public final class VelaStore {
            let lastUnpinnedIdx = clipboardItems.lastIndex(where: { !$0.isPinned }) {
             clipboardItems.remove(at: lastUnpinnedIdx)
         }
+        ClipboardService.savePersistedItems(clipboardItems)
     }
 
     public var allInspectableCategories: [CleanerScanItem] {

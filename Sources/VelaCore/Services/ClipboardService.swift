@@ -9,7 +9,7 @@ public enum ClipboardItemKind: String, Codable, Sendable, Equatable {
     case file
 }
 
-public struct ClipboardItem: Identifiable, Sendable, Equatable {
+public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public let kind: ClipboardItemKind
     public var text: String?
@@ -77,6 +77,32 @@ public struct ClipboardItem: Identifiable, Sendable, Equatable {
 /// Runs 0% CPU when the Smart Clipboard plugin is not installed.
 @MainActor
 public final class ClipboardService {
+    public nonisolated static let defaultStorageURL: URL = {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return appSupport.appendingPathComponent("Vela/clipboard-history.json")
+    }()
+
+    public nonisolated static func loadPersistedItems(from url: URL = defaultStorageURL) -> [ClipboardItem] {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    public nonisolated static func savePersistedItems(_ items: [ClipboardItem], to url: URL = defaultStorageURL) {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(Array(items.prefix(60))) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    public nonisolated static func clearPersistedItems(at url: URL = defaultStorageURL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
     public nonisolated static let sensitivePasteboardTypes: Set<String> = [
         "org.nspasteboard.ConcealedType",
         "org.nspasteboard.TransientType",

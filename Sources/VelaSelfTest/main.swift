@@ -488,6 +488,42 @@ struct VelaSelfTest {
               && noteMD.contains("## Action Items")
               && noteMD.contains("- [ ] Update docs"))
 
+        // 28. GitStatusService resolves MERGED/OPEN/DRAFT PR state & CI rollup badges cleanly
+        let (mergedState, passingCI) = GitStatusService.parseStateAndChecks(
+            rawState: "MERGED",
+            isDraft: false,
+            rollup: [["conclusion": "SUCCESS", "status": "COMPLETED"]]
+        )
+        let (openState, failingCI) = GitStatusService.parseStateAndChecks(
+            rawState: "OPEN",
+            isDraft: false,
+            rollup: [["conclusion": "SUCCESS"], ["conclusion": "FAILURE"]]
+        )
+        let (draftState, pendingCI) = GitStatusService.parseStateAndChecks(
+            rawState: "OPEN",
+            isDraft: true,
+            rollup: [["status": "IN_PROGRESS"]]
+        )
+        check("GitStatusService resolves MERGED/OPEN/DRAFT state & passing/failing/pending CI checks",
+              mergedState == .merged && passingCI == .passing
+              && openState == .open && failingCI == .failing
+              && draftState == .draft && pendingCI == .pending)
+
+        // 29. Smart Clipboard persists history across app restarts & version updates
+        let fakeClipURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/clipboard.json")
+        defer { try? FileManager.default.removeItem(at: fakeClipURL.deletingLastPathComponent()) }
+        let savedClips = [
+            ClipboardItem(kind: .text, text: "npm run dev", sourceAppName: "Terminal", isPinned: true),
+            ClipboardItem(kind: .link, text: "https://github.com/imRahul05/vela", sourceAppName: "Chrome")
+        ]
+        ClipboardService.savePersistedItems(savedClips, to: fakeClipURL)
+        let reloadedClips = ClipboardService.loadPersistedItems(from: fakeClipURL)
+        check("Smart Clipboard persists & reloads pinned and recent items across restarts/updates",
+              reloadedClips.count == 2
+              && reloadedClips[0].text == "npm run dev"
+              && reloadedClips[0].isPinned
+              && reloadedClips[1].kind == .link)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)
