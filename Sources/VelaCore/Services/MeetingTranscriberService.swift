@@ -1,10 +1,10 @@
 import AppKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import CoreAudio
 import CoreMedia
 import Foundation
 @preconcurrency import ScreenCaptureKit
-import Speech
+@preconcurrency import Speech
 
 public enum MeetingSpeaker: String, Codable, Sendable {
     case you = "You"
@@ -105,6 +105,7 @@ public struct MeetingDraftCheckpoint: Codable, Sendable, Equatable {
 public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     public typealias TranscriptCallback = @Sendable (MeetingSpeaker, String, Bool) -> Void
     public typealias StatusCallback = @Sendable (String) -> Void
+    public typealias AudioLevelCallback = @Sendable (Double) -> Void
 
     public static let defaultCheckpointURL: URL = {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -113,7 +114,10 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     }()
 
     private let audioQueue = DispatchQueue(label: "com.local.vela.meeting-audio", qos: .userInitiated)
+    private let requestLock = NSLock()
     private var recognizer: SFSpeechRecognizer?
+    private var preferOnDeviceRecognition: Bool = true
+    private var didFallbackFromOnDevice: Bool = false
     private var isActivelyRecording: Bool = false
     private var rotationTask: Task<Void, Never>?
 
@@ -128,8 +132,10 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
     private var onTranscript: TranscriptCallback?
     private var onStatus: StatusCallback?
+    private var onAudioLevel: AudioLevelCallback?
     private var lastMicText: String = ""
     private var lastSystemText: String = ""
+    private var lastLevelEmitTime: TimeInterval = 0
 
     public override init() {
         super.init()
@@ -258,13 +264,17 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
     public func startRecording(
         onTranscript: @escaping TranscriptCallback,
-        onStatus: @escaping StatusCallback
+        onStatus: @escaping StatusCallback,
+        onAudioLevel: AudioLevelCallback? = nil
     ) async -> Bool {
         stopRecording()
         self.onTranscript = onTranscript
         self.onStatus = onStatus
+        self.onAudioLevel = onAudioLevel
         self.lastMicText = ""
         self.lastSystemText = ""
+        self.preferOnDeviceRecognition = true
+        self.didFallbackFromOnDevice = false
 
         // 1. Request Speech Recognition permission
         let speechStatus = await withCheckedContinuation { cont in
@@ -288,9 +298,18 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             return false
         }
 
-        guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-              recognizer.isAvailable else {
-            onStatus("On-device Speech Recognizer is temporarily unavailable.")
+        // Prefer current locale if available, otherwise fall back to en-US
+        let chosenRecognizer: SFSpeechRecognizer?
+        if let local = SFSpeechRecognizer(locale: Locale.current), local.isAvailable {
+            chosenRecognizer = local
+        } else if let enUS = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), enUS.isAvailable {
+            chosenRecognizer = enUS
+        } else {
+            chosenRecognizer = nil
+        }
+
+        guard let recognizer = chosenRecognizer else {
+            onStatus("Apple Speech Recognizer is temporarily unavailable.")
             return false
         }
         self.recognizer = recognizer
@@ -309,11 +328,57 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         startRecognitionRotationLoop()
 
         if systemStarted {
-            onStatus("Recording You (Mic) + Meeting (System Audio) on-device…")
+            onStatus("Listening: You (Mic) + Meeting (System Audio)…")
         } else {
-            onStatus("Recording Mic on-device (grant Screen & System Audio Recording in Settings to also capture remote voices).")
+            onStatus("Listening: Mic active (grant Screen & System Audio Recording in Settings to also capture remote voices).")
         }
         return true
+    }
+
+    /// Gracefully ends audio capture and waits briefly so Apple Speech flushes the final spoken words before teardown.
+    public func finishRecordingGracefully() async {
+        isActivelyRecording = false
+        rotationTask?.cancel()
+        rotationTask = nil
+
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        audioEngine?.stop()
+        audioEngine = nil
+
+        if let stream = scStream {
+            try? await stream.stopCapture()
+        }
+        scStream = nil
+
+        requestLock.withLock {
+            micRequest?.endAudio()
+            systemRequest?.endAudio()
+            streamOutput?.updateRequest(nil)
+        }
+
+        // Give Apple Speech 400ms to deliver final words before cancelling tasks
+        try? await Task.sleep(nanoseconds: 400_000_000)
+
+        let (finalMic, finalSys): (String, String) = requestLock.withLock {
+            let m = lastMicText
+            let s = lastSystemText
+            lastMicText = ""
+            lastSystemText = ""
+            micTask?.cancel()
+            micTask = nil
+            micRequest = nil
+            systemTask?.cancel()
+            systemTask = nil
+            systemRequest = nil
+            return (m, s)
+        }
+
+        if !finalMic.isEmpty { onTranscript?(.you, finalMic, true) }
+        if !finalSys.isEmpty { onTranscript?(.meeting, finalSys, true) }
+
+        streamOutput = nil
+        recognizer = nil
+        onAudioLevel?(0)
     }
 
     public func stopRecording() {
@@ -325,18 +390,18 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         audioEngine?.stop()
         audioEngine = nil
 
-        audioQueue.sync {
-            micRequest?.endAudio()
-            micRequest = nil
-            micTask?.cancel()
-            micTask = nil
+        requestLock.lock()
+        micRequest?.endAudio()
+        micRequest = nil
+        micTask?.cancel()
+        micTask = nil
 
-            systemRequest?.endAudio()
-            systemRequest = nil
-            systemTask?.cancel()
-            systemTask = nil
-            streamOutput?.updateRequest(nil)
-        }
+        systemRequest?.endAudio()
+        systemRequest = nil
+        systemTask?.cancel()
+        systemTask = nil
+        streamOutput?.updateRequest(nil)
+        requestLock.unlock()
 
         if let stream = scStream {
             Task { try? await stream.stopCapture() }
@@ -344,6 +409,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         scStream = nil
         streamOutput = nil
         recognizer = nil
+        onAudioLevel?(0)
     }
 
     /// Seamlessly rotates SFSpeechRecognitionTask every 50 seconds so 1-hour+ meetings never hit Apple's ~60s task limit.
@@ -360,44 +426,44 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
     private func rotateRecognitionRequests() {
         guard isActivelyRecording, let recognizer else { return }
-        audioQueue.async { [weak self] in
-            guard let self, self.isActivelyRecording else { return }
+        requestLock.lock()
+        defer { requestLock.unlock() }
+        guard isActivelyRecording else { return }
 
-            // Flush & rotate Mic recognizer without stopping AVAudioEngine
-            if self.audioEngine != nil {
-                if !self.lastMicText.isEmpty {
-                    let flushed = self.lastMicText
-                    self.lastMicText = ""
-                    self.onTranscript?(.you, flushed, true)
-                }
-                self.micRequest?.endAudio()
-                self.micTask?.cancel()
-                let freshMic = self.makeSpeechRequest(recognizer: recognizer)
-                self.micRequest = freshMic
-                self.micTask = self.makeRecognitionTask(recognizer: recognizer, request: freshMic, speaker: .you)
+        // Flush & rotate Mic recognizer without stopping AVAudioEngine
+        if audioEngine != nil {
+            if !lastMicText.isEmpty {
+                let flushed = lastMicText
+                lastMicText = ""
+                onTranscript?(.you, flushed, true)
             }
+            micRequest?.endAudio()
+            micTask?.cancel()
+            let freshMic = makeSpeechRequest(recognizer: recognizer)
+            micRequest = freshMic
+            micTask = makeRecognitionTask(recognizer: recognizer, request: freshMic, speaker: .you)
+        }
 
-            // Flush & rotate System Audio recognizer without stopping SCStream
-            if self.scStream != nil, let output = self.streamOutput {
-                if !self.lastSystemText.isEmpty {
-                    let flushed = self.lastSystemText
-                    self.lastSystemText = ""
-                    self.onTranscript?(.meeting, flushed, true)
-                }
-                self.systemRequest?.endAudio()
-                self.systemTask?.cancel()
-                let freshSys = self.makeSpeechRequest(recognizer: recognizer)
-                self.systemRequest = freshSys
-                output.updateRequest(freshSys)
-                self.systemTask = self.makeRecognitionTask(recognizer: recognizer, request: freshSys, speaker: .meeting)
+        // Flush & rotate System Audio recognizer without stopping SCStream
+        if scStream != nil, let output = streamOutput {
+            if !lastSystemText.isEmpty {
+                let flushed = lastSystemText
+                lastSystemText = ""
+                onTranscript?(.meeting, flushed, true)
             }
+            systemRequest?.endAudio()
+            systemTask?.cancel()
+            let freshSys = makeSpeechRequest(recognizer: recognizer)
+            systemRequest = freshSys
+            output.updateRequest(freshSys)
+            systemTask = makeRecognitionTask(recognizer: recognizer, request: freshSys, speaker: .meeting)
         }
     }
 
     private func makeSpeechRequest(recognizer: SFSpeechRecognizer) -> SFSpeechAudioBufferRecognitionRequest {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
+        if preferOnDeviceRecognition && recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }
         return request
@@ -408,16 +474,33 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         request: SFSpeechAudioBufferRecognitionRequest,
         speaker: MeetingSpeaker
     ) -> SFSpeechRecognitionTask {
-        recognizer.recognitionTask(with: request) { [weak self] result, _ in
-            guard let self, let result else { return }
-            let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return }
-            if speaker == .you {
-                self.lastMicText = result.isFinal ? "" : text
-            } else {
-                self.lastSystemText = result.isFinal ? "" : text
+        recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self else { return }
+            if let result {
+                let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    self.requestLock.lock()
+                    if speaker == .you {
+                        self.lastMicText = result.isFinal ? "" : text
+                    } else {
+                        self.lastSystemText = result.isFinal ? "" : text
+                    }
+                    self.requestLock.unlock()
+                    self.onTranscript?(speaker, text, result.isFinal)
+                }
             }
-            self.onTranscript?(speaker, text, result.isFinal)
+            // If offline on-device model failed (e.g. locale asset not downloaded yet), retry cleanly with Apple Speech fallback!
+            if let error, self.isActivelyRecording {
+                let nsErr = error as NSError
+                // Ignore benign cancellation errors when rotating/stopping
+                guard nsErr.code != 216 && nsErr.code != 209 else { return }
+                if self.preferOnDeviceRecognition && !self.didFallbackFromOnDevice {
+                    self.didFallbackFromOnDevice = true
+                    self.preferOnDeviceRecognition = false
+                    self.onStatus?("Switched to Apple Speech Recognition (offline locale model not downloaded)…")
+                    self.rotateRecognitionRequests()
+                }
+            }
         }
     }
 
@@ -429,11 +512,24 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { return false }
 
+        requestLock.lock()
         self.micRequest = request
+        requestLock.unlock()
+
+        // Append synchronously inside tap before CoreAudio recycles the PCM buffer!
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
-            self.audioQueue.async {
-                self.micRequest?.append(buffer)
+            self.requestLock.lock()
+            let activeReq = self.micRequest
+            self.requestLock.unlock()
+            activeReq?.append(buffer)
+
+            // Emit throttled RMS level (~12 fps) for live audio meter
+            let now = Date().timeIntervalSinceReferenceDate
+            if now - self.lastLevelEmitTime >= 0.08 {
+                self.lastLevelEmitTime = now
+                let level = Self.computeRMSLevel(from: buffer)
+                self.onAudioLevel?(level)
             }
         }
 
@@ -447,6 +543,20 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         self.audioEngine = engine
         self.micTask = makeRecognitionTask(recognizer: recognizer, request: request, speaker: .you)
         return true
+    }
+
+    private static func computeRMSLevel(from buffer: AVAudioPCMBuffer) -> Double {
+        guard let channelData = buffer.floatChannelData?[0] else { return 0 }
+        let frameCount = Int(buffer.frameLength)
+        guard frameCount > 0 else { return 0 }
+        var sumSquares: Float = 0
+        for i in 0..<frameCount {
+            let sample = channelData[i]
+            sumSquares += sample * sample
+        }
+        let rms = sqrt(sumSquares / Float(frameCount))
+        // Normalize typical speech RMS (0.005..0.15) into 0.0..1.0
+        return min(1.0, max(0.0, Double(rms) * 8.0))
     }
 
     private func startSystemAudioRecognition(recognizer: SFSpeechRecognizer) async -> Bool {

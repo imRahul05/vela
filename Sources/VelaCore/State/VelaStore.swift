@@ -114,6 +114,7 @@ public final class VelaStore {
     public private(set) var meetingSegments: [MeetingTranscriptSegment] = []
     public private(set) var liveYouTranscript: String = ""
     public private(set) var liveMeetingTranscript: String = ""
+    public private(set) var meetingAudioLevel: Double = 0
     public private(set) var isSummarizingMeeting: Bool = false
     public private(set) var meetingStatusMessage: String?
     public private(set) var lastSavedMeetingNote: SavedMeetingNote?
@@ -441,6 +442,11 @@ public final class VelaStore {
                 Task { @MainActor [weak self] in
                     self?.meetingStatusMessage = status
                 }
+            },
+            onAudioLevel: { [weak self] level in
+                Task { @MainActor [weak self] in
+                    self?.meetingAudioLevel = level
+                }
             }
         )
 
@@ -450,8 +456,10 @@ public final class VelaStore {
 
     public func stopMeetingAndSaveToNotes() async {
         guard isRecordingMeeting else { return }
-        meetingService.stopRecording()
+        meetingStatusMessage = "Finishing transcription…"
+        await meetingService.finishRecordingGracefully()
         isRecordingMeeting = false
+        meetingAudioLevel = 0
 
         // Flush any in-progress live lines into final segments
         if !liveYouTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

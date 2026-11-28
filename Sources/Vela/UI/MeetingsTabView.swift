@@ -9,10 +9,8 @@ struct MeetingsTabView: View {
             // Top bar: Detected meeting / Recording state + Start / Stop button
             HStack(spacing: 8) {
                 if store.isRecordingMeeting {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Color(hex: "#EF4444"))
-                            .frame(width: 8, height: 8)
+                    HStack(spacing: 7) {
+                        MeetingRecWaveView(audioLevel: store.meetingAudioLevel)
                         Text(store.detectedMeeting?.appName ?? "Recording")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.white)

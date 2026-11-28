@@ -139,13 +139,16 @@ struct NotchRootView: View {
                 // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
                 let badgeCount = collapsedLiveBots.count
                 let countPills = collapsedLiveBots.filter { $0.count > 1 }.count
+                let recExtra: CGFloat = store.isRecordingMeeting ? 44 : 0
                 let extraWing: CGFloat
                 if badgeCount >= 3 || collapsedOverflowAgents > 0 {
-                    extraWing = 196
+                    extraWing = 196 + recExtra
                 } else if badgeCount == 2 {
-                    extraWing = countPills > 0 ? 168 : 140
+                    extraWing = (countPills > 0 ? 168 : 140) + recExtra
                 } else if countPills > 0 {
-                    extraWing = 128
+                    extraWing = 128 + recExtra
+                } else if store.isRecordingMeeting {
+                    extraWing = store.activeLiveSessions.isEmpty ? 128 : 164
                 } else {
                     extraWing = 96
                 }
@@ -262,8 +265,17 @@ struct NotchRootView: View {
     // MARK: - Collapsed State
     private var collapsedOverlay: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if hasActiveStatus || isHoveringCollapsed {
+            HStack(spacing: 5) {
+                if store.isRecordingMeeting {
+                    MeetingRecWaveView(audioLevel: store.meetingAudioLevel)
+                        .contentShape(Capsule())
+                        .onTapGesture {
+                            store.expand(tab: .meetings)
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                }
+
+                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || isHoveringCollapsed)) {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
@@ -271,11 +283,11 @@ struct NotchRootView: View {
                             store.expand(tab: .activity)
                         }
                     )
-                    .padding(.leading, 10)
                     .transition(.opacity.combined(with: .scale(scale: 0.75)))
                 }
                 Spacer(minLength: 0)
             }
+            .padding(.leading, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // Explicit physical camera notch dead-zone so wings never touch the hardware cutout
@@ -286,10 +298,22 @@ struct NotchRootView: View {
 
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                if hasActiveStatus || isHoveringCollapsed {
+                if store.isRecordingMeeting, let start = store.meetingStartedAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        let sec = max(0, Int(ctx.date.timeIntervalSince(start)))
+                        let liveCount = store.activeLiveSessions.count
+                        let timerStr = String(format: "%02d:%02d", sec / 60, sec % 60)
+                        Text(liveCount > 0 ? "\(timerStr) · \(liveCount)" : timerStr)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(hex: "#FCA5A5"))
+                            .lineLimit(1)
+                            .padding(.trailing, 11)
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                } else if hasActiveStatus || isHoveringCollapsed {
                     Text(collapsedRightLabel)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(store.isRecordingMeeting ? Color(hex: "#FCA5A5") : .white.opacity(0.82))
+                        .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(1)
                         .padding(.trailing, 11)
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -302,7 +326,7 @@ struct NotchRootView: View {
             isHoveringCollapsed = hovering
         }
         .onTapGesture {
-            store.expand(tab: .activity)
+            store.expand(tab: store.isRecordingMeeting ? .meetings : .activity)
         }
     }
 

@@ -169,6 +169,47 @@ public struct MultiAgentNotchBotsView: View {
     }
 }
 
+/// Compact animated red recording waveform pill shown in the collapsed Notch whenever Meeting Transcriber is active.
+public struct MeetingRecWaveView: View {
+    public let audioLevel: Double
+
+    @State private var pulse = false
+
+    public init(audioLevel: Double) {
+        self.audioLevel = audioLevel
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(Color(hex: "#EF4444"))
+                .frame(width: 6, height: 6)
+                .shadow(color: Color(hex: "#EF4444").opacity(pulse ? 0.9 : 0.35), radius: pulse ? 4 : 1)
+                .scaleEffect(pulse ? 1.15 : 0.85)
+
+            HStack(spacing: 1.5) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let base: CGFloat = idx == 1 || idx == 2 ? 7 : 4.5
+                    let boost = CGFloat(audioLevel) * (idx % 2 == 0 ? 5.5 : 7.5)
+                    Capsule()
+                        .fill(Color(hex: "#FCA5A5"))
+                        .frame(width: 2, height: min(12, max(3, base + boost)))
+                }
+            }
+            .animation(.easeOut(duration: 0.1), value: audioLevel)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.45), lineWidth: 0.75))
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
 /// Cute, minimalist glowing bot doodle that lives in the notch wing while any agent is working or alerting.
 /// Zero CPU when idle (only animates during active `working` / `needsAttention` states).
 public struct NotchBotDoodleView: View {
