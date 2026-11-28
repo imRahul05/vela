@@ -85,15 +85,38 @@ public struct SavedMeetingNote: Sendable, Equatable {
     }
 }
 
+public struct MeetingDraftCheckpoint: Codable, Sendable, Equatable {
+    public let meetingApp: String
+    public let startedAt: Date
+    public let segments: [MeetingTranscriptSegment]
+
+    public init(meetingApp: String, startedAt: Date, segments: [MeetingTranscriptSegment]) {
+        self.meetingApp = meetingApp
+        self.startedAt = startedAt
+        self.segments = segments
+    }
+}
+
 /// 100% native, zero-bloat macOS Meeting Transcriber.
 /// - Detects Zoom, Google Meet, Microsoft Teams, FaceTime, and Slack Huddles.
 /// - Captures your Mic (`AVAudioEngine`) + remote System Audio (`ScreenCaptureKit`) with zero virtual drivers.
+/// - Auto-rotates Apple Speech Recognition tasks every ~50s so 1-hour+ meetings run uninterrupted.
 /// - Runs on-device Apple Speech Recognition (`SFSpeechRecognizer`) and saves structured notes directly into Apple Notes.
 public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     public typealias TranscriptCallback = @Sendable (MeetingSpeaker, String, Bool) -> Void
     public typealias StatusCallback = @Sendable (String) -> Void
 
+    public static let defaultCheckpointURL: URL = {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return appSupport.appendingPathComponent("Vela/meetings/active-checkpoint.json")
+    }()
+
     private let audioQueue = DispatchQueue(label: "com.local.vela.meeting-audio", qos: .userInitiated)
+    private var recognizer: SFSpeechRecognizer?
+    private var isActivelyRecording: Bool = false
+    private var rotationTask: Task<Void, Never>?
+
     private var audioEngine: AVAudioEngine?
     private var micRequest: SFSpeechAudioBufferRecognitionRequest?
     private var micTask: SFSpeechRecognitionTask?
@@ -110,6 +133,29 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
     public override init() {
         super.init()
+    }
+
+    // MARK: - Crash-Safe Mid-Meeting Checkpointing
+
+    public static func saveActiveCheckpoint(_ checkpoint: MeetingDraftCheckpoint, to url: URL = defaultCheckpointURL) {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(checkpoint) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    public static func loadActiveCheckpoint(from url: URL = defaultCheckpointURL) -> MeetingDraftCheckpoint? {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(MeetingDraftCheckpoint.self, from: data),
+              !decoded.segments.isEmpty else {
+            return nil
+        }
+        return decoded
+    }
+
+    public static func clearActiveCheckpoint(at url: URL = defaultCheckpointURL) {
+        try? FileManager.default.removeItem(at: url)
     }
 
     // MARK: - Meeting Auto-Detection
@@ -247,16 +293,21 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             onStatus("On-device Speech Recognizer is temporarily unavailable.")
             return false
         }
+        self.recognizer = recognizer
+        self.isActivelyRecording = true
 
         // 3. Start Microphone stream (You)
         let micStarted = startMicrophoneRecognition(recognizer: recognizer)
         guard micStarted else {
+            self.isActivelyRecording = false
             onStatus("Could not start microphone audio capture.")
             return false
         }
 
         // 4. Start System Audio stream (Meeting) via ScreenCaptureKit (graceful fallback to Mic-only if permission not granted)
         let systemStarted = await startSystemAudioRecognition(recognizer: recognizer)
+        startRecognitionRotationLoop()
+
         if systemStarted {
             onStatus("Recording You (Mic) + Meeting (System Audio) on-device…")
         } else {
@@ -266,41 +317,124 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     }
 
     public func stopRecording() {
+        isActivelyRecording = false
+        rotationTask?.cancel()
+        rotationTask = nil
+
         audioEngine?.inputNode.removeTap(onBus: 0)
         audioEngine?.stop()
         audioEngine = nil
 
-        micRequest?.endAudio()
-        micRequest = nil
-        micTask?.cancel()
-        micTask = nil
+        audioQueue.sync {
+            micRequest?.endAudio()
+            micRequest = nil
+            micTask?.cancel()
+            micTask = nil
+
+            systemRequest?.endAudio()
+            systemRequest = nil
+            systemTask?.cancel()
+            systemTask = nil
+            streamOutput?.updateRequest(nil)
+        }
 
         if let stream = scStream {
             Task { try? await stream.stopCapture() }
         }
         scStream = nil
         streamOutput = nil
-
-        systemRequest?.endAudio()
-        systemRequest = nil
-        systemTask?.cancel()
-        systemTask = nil
+        recognizer = nil
     }
 
-    private func startMicrophoneRecognition(recognizer: SFSpeechRecognizer) -> Bool {
-        let engine = AVAudioEngine()
+    /// Seamlessly rotates SFSpeechRecognitionTask every 50 seconds so 1-hour+ meetings never hit Apple's ~60s task limit.
+    private func startRecognitionRotationLoop() {
+        rotationTask?.cancel()
+        rotationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 50_000_000_000)
+                guard !Task.isCancelled, let self, self.isActivelyRecording else { break }
+                self.rotateRecognitionRequests()
+            }
+        }
+    }
+
+    private func rotateRecognitionRequests() {
+        guard isActivelyRecording, let recognizer else { return }
+        audioQueue.async { [weak self] in
+            guard let self, self.isActivelyRecording else { return }
+
+            // Flush & rotate Mic recognizer without stopping AVAudioEngine
+            if self.audioEngine != nil {
+                if !self.lastMicText.isEmpty {
+                    let flushed = self.lastMicText
+                    self.lastMicText = ""
+                    self.onTranscript?(.you, flushed, true)
+                }
+                self.micRequest?.endAudio()
+                self.micTask?.cancel()
+                let freshMic = self.makeSpeechRequest(recognizer: recognizer)
+                self.micRequest = freshMic
+                self.micTask = self.makeRecognitionTask(recognizer: recognizer, request: freshMic, speaker: .you)
+            }
+
+            // Flush & rotate System Audio recognizer without stopping SCStream
+            if self.scStream != nil, let output = self.streamOutput {
+                if !self.lastSystemText.isEmpty {
+                    let flushed = self.lastSystemText
+                    self.lastSystemText = ""
+                    self.onTranscript?(.meeting, flushed, true)
+                }
+                self.systemRequest?.endAudio()
+                self.systemTask?.cancel()
+                let freshSys = self.makeSpeechRequest(recognizer: recognizer)
+                self.systemRequest = freshSys
+                output.updateRequest(freshSys)
+                self.systemTask = self.makeRecognitionTask(recognizer: recognizer, request: freshSys, speaker: .meeting)
+            }
+        }
+    }
+
+    private func makeSpeechRequest(recognizer: SFSpeechRecognizer) -> SFSpeechAudioBufferRecognitionRequest {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }
+        return request
+    }
+
+    private func makeRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        speaker: MeetingSpeaker
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { [weak self] result, _ in
+            guard let self, let result else { return }
+            let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            if speaker == .you {
+                self.lastMicText = result.isFinal ? "" : text
+            } else {
+                self.lastSystemText = result.isFinal ? "" : text
+            }
+            self.onTranscript?(speaker, text, result.isFinal)
+        }
+    }
+
+    private func startMicrophoneRecognition(recognizer: SFSpeechRecognizer) -> Bool {
+        let engine = AVAudioEngine()
+        let request = makeSpeechRequest(recognizer: recognizer)
 
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { return false }
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
+        self.micRequest = request
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self else { return }
+            self.audioQueue.async {
+                self.micRequest?.append(buffer)
+            }
         }
 
         do {
@@ -311,14 +445,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         }
 
         self.audioEngine = engine
-        self.micRequest = request
-        self.micTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-            guard let self, let result else { return }
-            let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return }
-            self.lastMicText = text
-            self.onTranscript?(.you, text, result.isFinal)
-        }
+        self.micTask = makeRecognitionTask(recognizer: recognizer, request: request, speaker: .you)
         return true
     }
 
@@ -340,12 +467,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             config.height = 2
             config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
 
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.shouldReportPartialResults = true
-            if recognizer.supportsOnDeviceRecognition {
-                request.requiresOnDeviceRecognition = true
-            }
-
+            let request = makeSpeechRequest(recognizer: recognizer)
             let output = SystemAudioStreamOutput(request: request)
 
             let stream = SCStream(filter: filter, configuration: config, delegate: nil)
@@ -355,13 +477,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             self.scStream = stream
             self.streamOutput = output
             self.systemRequest = request
-            self.systemTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-                guard let self, let result else { return }
-                let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { return }
-                self.lastSystemText = text
-                self.onTranscript?(.meeting, text, result.isFinal)
-            }
+            self.systemTask = makeRecognitionTask(recognizer: recognizer, request: request, speaker: .meeting)
             return true
         } catch {
             return false
@@ -548,14 +664,18 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 }
 
 private final class SystemAudioStreamOutput: NSObject, SCStreamOutput, @unchecked Sendable {
-    private let request: SFSpeechAudioBufferRecognitionRequest
+    private var request: SFSpeechAudioBufferRecognitionRequest?
 
     init(request: SFSpeechAudioBufferRecognitionRequest) {
         self.request = request
     }
 
+    func updateRequest(_ newRequest: SFSpeechAudioBufferRecognitionRequest?) {
+        self.request = newRequest
+    }
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio, sampleBuffer.isValid else { return }
-        request.appendAudioSampleBuffer(sampleBuffer)
+        request?.appendAudioSampleBuffer(sampleBuffer)
     }
 }

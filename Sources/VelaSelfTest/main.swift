@@ -524,6 +524,30 @@ struct VelaSelfTest {
               && reloadedClips[0].isPinned
               && reloadedClips[1].kind == .link)
 
+        // 30. AppleIntelligenceService chunks 1-hour transcripts cleanly without losing lines
+        let longTranscript = (1...120).map { "Meeting: Discussion point number \($0) covering roadmap and deliverables." }.joined(separator: "\n")
+        let chunks = AppleIntelligenceService.chunkTranscript(longTranscript, maxChunkChars: 1200)
+        let rejoinedLines = chunks.flatMap { $0.components(separatedBy: .newlines) }.count
+        check("AppleIntelligenceService chunks long 1-hour transcripts without dropping lines",
+              chunks.count >= 5 && chunks.allSatisfy { $0.count <= 1200 } && rejoinedLines == 120)
+
+        // 31. MeetingTranscriberService mid-meeting crash checkpoint save/load/clear
+        let fakeCheckpointURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/checkpoint.json")
+        defer { try? FileManager.default.removeItem(at: fakeCheckpointURL.deletingLastPathComponent()) }
+        let draft = MeetingDraftCheckpoint(
+            meetingApp: "Zoom",
+            startedAt: Date(),
+            segments: [MeetingTranscriptSegment(speaker: .you, text: "Auto-saved mid-meeting line.")]
+        )
+        MeetingTranscriberService.saveActiveCheckpoint(draft, to: fakeCheckpointURL)
+        let loadedDraft = MeetingTranscriberService.loadActiveCheckpoint(from: fakeCheckpointURL)
+        MeetingTranscriberService.clearActiveCheckpoint(at: fakeCheckpointURL)
+        let afterClearDraft = MeetingTranscriberService.loadActiveCheckpoint(from: fakeCheckpointURL)
+        check("MeetingTranscriberService crash-safe mid-meeting checkpoint saves, recovers, and clears cleanly",
+              loadedDraft?.meetingApp == "Zoom"
+              && loadedDraft?.segments.first?.text == "Auto-saved mid-meeting line."
+              && afterClearDraft == nil)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

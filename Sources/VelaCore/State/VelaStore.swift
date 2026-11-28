@@ -361,6 +361,11 @@ public final class VelaStore {
         meetingPollTask?.cancel()
         meetingPollTask = nil
         if isMeetingsPluginInstalled {
+            if meetingSegments.isEmpty, let recovered = MeetingTranscriberService.loadActiveCheckpoint() {
+                meetingSegments = recovered.segments
+                meetingStartedAt = recovered.startedAt
+                meetingStatusMessage = "Recovered unsaved \(recovered.meetingApp) transcript — click Save to Apple Notes."
+            }
             scanForActiveMeeting()
             meetingPollTask = Task { [weak self] in
                 while !Task.isCancelled {
@@ -469,6 +474,7 @@ public final class VelaStore {
         )
 
         lastSavedMeetingNote = saved
+        MeetingTranscriberService.clearActiveCheckpoint()
         isSummarizingMeeting = false
         if saved.savedToAppleNotes {
             meetingStatusMessage = "Saved to Apple Notes → Vela Meetings ✓"
@@ -509,6 +515,13 @@ public final class VelaStore {
         } else {
             liveMeetingTranscript = ""
         }
+        MeetingTranscriberService.saveActiveCheckpoint(
+            MeetingDraftCheckpoint(
+                meetingApp: detectedMeeting?.appName ?? "Meeting",
+                startedAt: meetingStartedAt ?? Date(),
+                segments: meetingSegments
+            )
+        )
     }
 
     public func isPluginInstalled(_ id: String) -> Bool {
