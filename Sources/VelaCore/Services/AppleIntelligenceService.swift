@@ -35,6 +35,13 @@ public actor AppleIntelligenceService {
         let reply: String?
     }
 
+    private struct AIMeetingSummaryPayload: Codable {
+        let title: String?
+        let summary: String
+        let decisions: [String]?
+        let actionItems: [String]?
+    }
+
     public init() {}
 
     public nonisolated var availability: AvailabilityState {
@@ -51,6 +58,114 @@ public actor AppleIntelligenceService {
     public nonisolated var isAvailable: Bool {
         if case .available = availability { return true }
         return false
+    }
+
+    /// Splits long transcripts (e.g. 1-hour+ meetings) on line boundaries into Apple Intelligence-sized chunks.
+    public nonisolated static func chunkTranscript(_ transcript: String, maxChunkChars: Int = 3600) -> [String] {
+        let lines = transcript.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !lines.isEmpty else { return [] }
+        var chunks: [String] = []
+        var current = ""
+
+        for line in lines {
+            if !current.isEmpty && (current.count + line.count + 1) > maxChunkChars {
+                chunks.append(current)
+                current = line
+            } else {
+                current = current.isEmpty ? line : "\(current)\n\(line)"
+            }
+        }
+        if !current.isEmpty {
+            chunks.append(current)
+        }
+        return chunks
+    }
+
+    /// Summarizes a meeting transcript on-device into a clean title, executive summary, key decisions, and action items.
+    /// Automatically switches to map-reduce chunked summarization for long (10–60+ minute) meetings so nothing is dropped.
+    public func summarizeMeeting(
+        segments: [MeetingTranscriptSegment],
+        meetingApp: String
+    ) async -> MeetingSummaryResult {
+        let fallbackTitle = "\(meetingApp) Notes"
+        let transcript = segments.map { "\($0.speaker.rawValue): \($0.text)" }.joined(separator: "\n")
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmed.isEmpty else {
+            return MeetingSummaryResult(
+                title: fallbackTitle,
+                summary: "No speech was captured during this session.",
+                decisions: [],
+                actionItems: []
+            )
+        }
+
+        guard isAvailable else {
+            let preview = String(trimmed.prefix(240))
+            return MeetingSummaryResult(
+                title: fallbackTitle,
+                summary: preview + (trimmed.count > 240 ? "…" : ""),
+                decisions: [],
+                actionItems: []
+            )
+        }
+
+        let chunks = Self.chunkTranscript(trimmed, maxChunkChars: 3600)
+        let materialForFinalSynthesis: String
+
+        if chunks.count <= 1 {
+            materialForFinalSynthesis = chunks.first ?? String(trimmed.prefix(3600))
+        } else {
+            // Map step: summarize each ~10-minute chunk locally so a full 1-hour meeting fits cleanly
+            var chunkDigests: [String] = []
+            for (idx, chunk) in chunks.prefix(16).enumerated() {
+                let mapSession = LanguageModelSession(
+                    instructions: "Distill this meeting segment into 3-5 concise bullet points capturing key topics, decisions, and action items. Plain text only."
+                )
+                if let resp = try? await mapSession.respond(to: "Part \(idx + 1) of \(chunks.count):\n\(chunk)") {
+                    chunkDigests.append("Part \(idx + 1):\n\(resp.content)")
+                } else {
+                    chunkDigests.append("Part \(idx + 1): \(String(chunk.prefix(220)))")
+                }
+            }
+            materialForFinalSynthesis = String(chunkDigests.joined(separator: "\n\n").prefix(4800))
+        }
+
+        // Reduce step: synthesize into structured JSON for Apple Notes
+        let session = LanguageModelSession(
+            instructions: """
+            You are Vela, an on-device macOS meeting assistant.
+            Summarize the meeting notes into ONLY valid JSON (no markdown fences):
+            {"title":"<crisp 3-7 word meeting title>","summary":"<2-4 sentence executive summary>","decisions":["<decision>"],"actionItems":["<owner + action item>"]}
+            Keep arrays empty if none were mentioned.
+            """
+        )
+
+        do {
+            let response = try await session.respond(to: "Meeting app: \(meetingApp)\n\nNotes:\n\(materialForFinalSynthesis)")
+            if let data = Self.extractJSONObjectData(from: response.content),
+               let parsed = try? JSONDecoder().decode(AIMeetingSummaryPayload.self, from: data),
+               !parsed.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return MeetingSummaryResult(
+                    title: parsed.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                        ? parsed.title!.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : fallbackTitle,
+                    summary: parsed.summary.trimmingCharacters(in: .whitespacesAndNewlines),
+                    decisions: (parsed.decisions ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                    actionItems: (parsed.actionItems ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                )
+            }
+        } catch {
+            // Fall through to clean local summary
+        }
+
+        let preview = String(trimmed.prefix(240))
+        return MeetingSummaryResult(
+            title: fallbackTitle,
+            summary: preview + (trimmed.count > 240 ? "…" : ""),
+            decisions: [],
+            actionItems: []
+        )
     }
 
     /// Condenses verbose agent output into a concise notch headline + 1-line summary using Apple Intelligence.

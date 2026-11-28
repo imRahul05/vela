@@ -72,27 +72,34 @@ struct ActivityTabView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        ForEach(store.openPullRequests.prefix(4)) { pr in
+                        ForEach(store.openPullRequests.prefix(5)) { pr in
                             Button {
                                 store.openEventURL(pr.url)
                             } label: {
                                 HStack(spacing: 4) {
-                                    Circle()
-                                        .fill(pr.isDraft ? Color.white.opacity(0.45) : Color(hex: "#34D399"))
-                                        .frame(width: 5, height: 5)
-                                    Text("#\(pr.number)")
+                                    Image(systemName: pr.state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(prColor(for: pr.state))
+                                    Text("#\(String(pr.number))")
                                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     Text(pr.title)
                                         .font(.system(size: 10, weight: .medium))
                                         .lineLimit(1)
-                                        .frame(maxWidth: 110, alignment: .leading)
+                                        .frame(maxWidth: 104, alignment: .leading)
+                                    if pr.ciState != .none {
+                                        Image(systemName: ciSymbol(for: pr.ciState))
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(ciColor(for: pr.ciState))
+                                    }
                                 }
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(.white.opacity(0.88))
                                 .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
+                                .padding(.vertical, 3.5)
                                 .background(Color.white.opacity(0.08), in: Capsule())
+                                .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .help("\(pr.repoName) #\(pr.number) · \(pr.state.rawValue.capitalized)\(pr.ciState == .none ? "" : " · CI \(pr.ciState.rawValue)")")
                         }
                     }
                 }
@@ -113,6 +120,33 @@ struct ActivityTabView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func prColor(for state: GitPRState) -> Color {
+        switch state {
+        case .open: return Color(hex: "#34D399")
+        case .merged: return Color(hex: "#A78BFA")
+        case .draft: return Color.white.opacity(0.45)
+        case .closed: return Color(hex: "#F87171")
+        }
+    }
+
+    private func ciSymbol(for state: GitCICheckState) -> String {
+        switch state {
+        case .passing: return "checkmark.circle.fill"
+        case .failing: return "xmark.circle.fill"
+        case .pending: return "clock.fill"
+        case .none: return ""
+        }
+    }
+
+    private func ciColor(for state: GitCICheckState) -> Color {
+        switch state {
+        case .passing: return Color(hex: "#34D399")
+        case .failing: return Color(hex: "#F87171")
+        case .pending: return Color(hex: "#FBBF24")
+        case .none: return .clear
+        }
     }
 
     private var emptyState: some View {

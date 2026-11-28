@@ -2,14 +2,24 @@ name: Release DMG
 
 on:
   push:
+    branches: [main]
+    paths:
+      - 'Package.swift'
+      - 'Sources/**'
+      - 'Resources/**'
+      - 'scripts/**'
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.1)'
-        required: true
+        description: 'Release tag (e.g. v1.2.0 — leave blank to auto-bump)'
+        required: false
         type: string
+
+concurrency:
+  group: release-dmg
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -24,55 +34,86 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify app source changed since previous tag
-        id: check_changes
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-release-macos-26-${{ hashFiles('Package.swift', 'Sources/**/*.swift') }}
+          restore-keys: |
+            spm-release-macos-26-
+            spm-macos-26-
+
+      - name: Determine release version & verify app files changed
+        id: meta
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "should_release=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          PREV_TAG="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
-          if [ -z "$PREV_TAG" ]; then
-            echo "First tag — releasing."
-            echo "should_release=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          CHANGED="$(git diff --name-only "$PREV_TAG" HEAD -- Package.swift Sources Resources scripts)"
-          if [ -z "$CHANGED" ]; then
-            echo "No macOS app files changed since $PREV_TAG (docs/README only). Skipping DMG release."
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "App files changed since $PREV_TAG:"
-            echo "$CHANGED"
-            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
+
+          # Skip release if triggered by tag/main but no app files changed since last tag
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ -n "$PREV_TAG" ]; then
+            CHANGED="$(git diff --name-only "$PREV_TAG" HEAD -- Package.swift Sources Resources scripts || true)"
+            if [ -z "$CHANGED" ]; then
+              echo "No macOS app files changed since $PREV_TAG (docs/README only). Skipping DMG release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
 
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            PLIST_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist 2>/dev/null || echo '1.0.0')"
+            CANDIDATE="v${PLIST_VER}"
+            if git rev-parse "$CANDIDATE" >/dev/null 2>&1; then
+              # Info.plist version already released -> auto-bump patch from latest tag
+              BASE="${PREV_TAG#v}"
+              IFS='.' read -r MAJ MIN PAT <<< "${BASE:-1.0.0}"
+              TAG="v${MAJ}.${MIN}.$((PAT + 1))"
+            else
+              TAG="$CANDIDATE"
+            fi
+          fi
+
+          VERSION="${TAG#v}"
+          echo "Resolved release tag: $TAG (version $VERSION)"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Sync Info.plist version to release tag
+        if: steps.meta.outputs.should_release == 'true'
+        run: |
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ steps.meta.outputs.version }}" Resources/Info.plist
+
       - name: Run VelaCore self-tests
-        if: steps.check_changes.outputs.should_release == 'true'
+        if: steps.meta.outputs.should_release == 'true'
         run: swift run VelaSelfTest
 
       - name: Build Vela.dmg
-        if: steps.check_changes.outputs.should_release == 'true'
+        if: steps.meta.outputs.should_release == 'true'
         run: ./scripts/build-dmg.sh
 
       - name: Generate SHA-256 checksum
-        if: steps.check_changes.outputs.should_release == 'true'
+        if: steps.meta.outputs.should_release == 'true'
         run: |
           cd build
           shasum -a 256 Vela.dmg > Vela.dmg.sha256
           cat Vela.dmg.sha256
 
       - name: Publish GitHub Release
-        if: steps.check_changes.outputs.should_release == 'true'
+        if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          TAG="${{ steps.meta.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/Vela.dmg build/Vela.dmg.sha256 --clobber
           else
             gh release create "$TAG" build/Vela.dmg build/Vela.dmg.sha256 \
+              --target "${{ github.sha }}" \
               --title "Vela $TAG" \
               --generate-notes
           fi

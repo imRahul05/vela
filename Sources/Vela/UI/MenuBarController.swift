@@ -274,6 +274,8 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                 await store.installPlugin(template)
                 if pluginId == BuiltInPluginTemplates.clipboardPluginId {
                     store.expand(tab: .clipboard)
+                } else if pluginId == BuiltInPluginTemplates.meetingsPluginId {
+                    store.expand(tab: .meetings)
                 } else if pluginId == BuiltInPluginTemplates.portsPluginId {
                     store.expand(tab: .ports)
                 } else if pluginId == BuiltInPluginTemplates.scratchpadPluginId {

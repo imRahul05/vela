@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>LSUIElement</key>
@@ -29,6 +29,10 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Vela uses optional Apple Events only when you enable Active Tab Peek to show your current browser tab in the notch.</string>
+    <string>Vela uses optional Apple Events to peek active browser tabs and save meeting notes directly into Apple Notes.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Vela uses your microphone only while you actively record with the optional Meeting Transcriber plugin. All transcription runs 100% on-device.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Vela uses Apple on-device Speech Recognition to transcribe meetings locally without uploading audio to the cloud.</string>
 </dict>
 </plist>

@@ -436,6 +436,118 @@ struct VelaSelfTest {
         }
         check("Keyboard & swipe tab navigation switches tabs cleanly", tabNavCheck)
 
+        // 26. MeetingTranscriberService detects Google Meet, Zoom (when mic active), and ignores idle apps
+        let meetDetected = MeetingTranscriberService.detectMeetingFromContext(
+            runningBundleIds: ["com.google.chrome"],
+            browserURLs: ["https://meet.google.com/abc-defg-hij"],
+            isMicActive: false
+        )
+        let zoomDetected = MeetingTranscriberService.detectMeetingFromContext(
+            runningBundleIds: ["us.zoom.xos"],
+            browserURLs: [],
+            isMicActive: true
+        )
+        let zoomIdleIgnored = MeetingTranscriberService.detectMeetingFromContext(
+            runningBundleIds: ["us.zoom.xos"],
+            browserURLs: [],
+            isMicActive: false
+        )
+        check("MeetingTranscriberService detects Google Meet & active Zoom, ignores idle apps",
+              meetDetected?.appName == "Google Meet"
+              && zoomDetected?.appName == "Zoom"
+              && zoomIdleIgnored == nil)
+
+        // 27. MeetingTranscriberService formats escaped Apple Notes HTML & Markdown cleanly
+        let sampleSegments = [
+            MeetingTranscriptSegment(speaker: .you, text: "Let's ship v1.2 <soon>."),
+            MeetingTranscriptSegment(speaker: .meeting, text: "Agreed, I will update the docs.")
+        ]
+        let noteHTML = MeetingTranscriberService.formatAppleNotesHTML(
+            title: "Product Sync",
+            meetingApp: "Google Meet",
+            date: Date(),
+            summary: "Aligned on v1.2 launch.",
+            decisions: ["Ship Meeting Transcriber"],
+            actionItems: ["Update docs"],
+            segments: sampleSegments
+        )
+        let noteMD = MeetingTranscriberService.formatMarkdownNote(
+            title: "Product Sync",
+            meetingApp: "Google Meet",
+            date: Date(),
+            summary: "Aligned on v1.2 launch.",
+            decisions: ["Ship Meeting Transcriber"],
+            actionItems: ["Update docs"],
+            segments: sampleSegments
+        )
+        check("MeetingTranscriberService formats escaped Apple Notes HTML & Markdown cleanly",
+              noteHTML.contains("<h1>Product Sync</h1>")
+              && noteHTML.contains("&lt;soon&gt;")
+              && noteHTML.contains("<b>You</b>")
+              && noteHTML.contains("<b>Meeting</b>")
+              && noteMD.contains("## Action Items")
+              && noteMD.contains("- [ ] Update docs"))
+
+        // 28. GitStatusService resolves MERGED/OPEN/DRAFT PR state & CI rollup badges cleanly
+        let (mergedState, passingCI) = GitStatusService.parseStateAndChecks(
+            rawState: "MERGED",
+            isDraft: false,
+            rollup: [["conclusion": "SUCCESS", "status": "COMPLETED"]]
+        )
+        let (openState, failingCI) = GitStatusService.parseStateAndChecks(
+            rawState: "OPEN",
+            isDraft: false,
+            rollup: [["conclusion": "SUCCESS"], ["conclusion": "FAILURE"]]
+        )
+        let (draftState, pendingCI) = GitStatusService.parseStateAndChecks(
+            rawState: "OPEN",
+            isDraft: true,
+            rollup: [["status": "IN_PROGRESS"]]
+        )
+        check("GitStatusService resolves MERGED/OPEN/DRAFT state & passing/failing/pending CI checks",
+              mergedState == .merged && passingCI == .passing
+              && openState == .open && failingCI == .failing
+              && draftState == .draft && pendingCI == .pending)
+
+        // 29. Smart Clipboard persists history across app restarts & version updates
+        let fakeClipURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/clipboard.json")
+        defer { try? FileManager.default.removeItem(at: fakeClipURL.deletingLastPathComponent()) }
+        let savedClips = [
+            ClipboardItem(kind: .text, text: "npm run dev", sourceAppName: "Terminal", isPinned: true),
+            ClipboardItem(kind: .link, text: "https://github.com/imRahul05/vela", sourceAppName: "Chrome")
+        ]
+        ClipboardService.savePersistedItems(savedClips, to: fakeClipURL)
+        let reloadedClips = ClipboardService.loadPersistedItems(from: fakeClipURL)
+        check("Smart Clipboard persists & reloads pinned and recent items across restarts/updates",
+              reloadedClips.count == 2
+              && reloadedClips[0].text == "npm run dev"
+              && reloadedClips[0].isPinned
+              && reloadedClips[1].kind == .link)
+
+        // 30. AppleIntelligenceService chunks 1-hour transcripts cleanly without losing lines
+        let longTranscript = (1...120).map { "Meeting: Discussion point number \($0) covering roadmap and deliverables." }.joined(separator: "\n")
+        let chunks = AppleIntelligenceService.chunkTranscript(longTranscript, maxChunkChars: 1200)
+        let rejoinedLines = chunks.flatMap { $0.components(separatedBy: .newlines) }.count
+        check("AppleIntelligenceService chunks long 1-hour transcripts without dropping lines",
+              chunks.count >= 5 && chunks.allSatisfy { $0.count <= 1200 } && rejoinedLines == 120)
+
+        // 31. MeetingTranscriberService mid-meeting crash checkpoint save/load/clear
+        let fakeCheckpointURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/checkpoint.json")
+        defer { try? FileManager.default.removeItem(at: fakeCheckpointURL.deletingLastPathComponent()) }
+        let draft = MeetingDraftCheckpoint(
+            meetingApp: "Zoom",
+            startedAt: Date(),
+            segments: [MeetingTranscriptSegment(speaker: .you, text: "Auto-saved mid-meeting line.")]
+        )
+        MeetingTranscriberService.saveActiveCheckpoint(draft, to: fakeCheckpointURL)
+        let loadedDraft = MeetingTranscriberService.loadActiveCheckpoint(from: fakeCheckpointURL)
+        MeetingTranscriberService.clearActiveCheckpoint(at: fakeCheckpointURL)
+        let afterClearDraft = MeetingTranscriberService.loadActiveCheckpoint(from: fakeCheckpointURL)
+        check("MeetingTranscriberService crash-safe mid-meeting checkpoint saves, recovers, and clears cleanly",
+              loadedDraft?.meetingApp == "Zoom"
+              && loadedDraft?.segments.first?.text == "Auto-saved mid-meeting line."
+              && afterClearDraft == nil)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

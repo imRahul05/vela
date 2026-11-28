@@ -1,14 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Package.swift'
-      - 'Sources/**'
-      - 'Resources/**'
-      - 'scripts/**'
-      - '.github/workflows/ci.yml'
   pull_request:
     branches: [main]
     paths:
@@ -19,7 +11,7 @@ on:
       - '.github/workflows/ci.yml'
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-pr-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,15 +22,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-macos-26-${{ hashFiles('Package.swift', 'Sources/**/*.swift') }}
+          restore-keys: |
+            spm-macos-26-
+
       - name: Run VelaCore self-tests
         run: swift run VelaSelfTest
 
-      - name: Build release Vela.app & Vela.dmg
-        run: ./scripts/build-dmg.sh
-
-      - name: Upload Vela.dmg build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Vela-dmg-${{ github.sha }}
-          path: build/Vela.dmg
-          retention-days: 7
+      - name: Verify release app bundle builds cleanly
+        run: ./scripts/build-app.sh
