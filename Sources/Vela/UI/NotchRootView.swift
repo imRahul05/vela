@@ -74,7 +74,11 @@ struct NotchRootView: View {
         switch store.selectedTab {
         case .activity:
             let count = max(store.orderedSessions.count, store.events.count)
-            return count == 0 ? 204 : min(296, 118 + CGFloat(min(count, 3)) * 58)
+            let gitExtra: CGFloat = store.isGitPluginInstalled ? 44 : 0
+            if count == 0 {
+                return 208 + gitExtra
+            }
+            return min(340, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra)
         case .browsers:
             return store.activeTabPeekEnabled ? 236 : 196
         case .ask:
