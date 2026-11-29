@@ -620,10 +620,15 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         let request = makeSpeechRequest(recognizer: recognizer)
 
         let inputNode = engine.inputNode
-        // Enable Apple's hardware Acoustic Echo Cancellation & voice isolation when supported (cuts laptop speaker bleed)
-        try? inputNode.setVoiceProcessingEnabled(true)
+        // IMPORTANT: Do NOT call `inputNode.setVoiceProcessingEnabled(true)` here!
+        // On macOS, enabling Apple's VoiceProcessingIO (VPIO) AudioUnit on a passive transcriber:
+        //   1. Automatically ducks all other app/speaker audio (Google Meet, Zoom, Teams) via VPIO ducking.
+        //   2. Competes with the meeting app's own WebRTC AEC/AGC on the shared mic, degrading outgoing voice quality
+        //      and forcing Bluetooth/AirPods into degraded HFP/SCO mode.
+        // Keeping AVAudioEngine in pure passive read-only HAL tap mode preserves 100% untouched call audio,
+        // while Vela's software echo-bleed filter (`isLikelyEchoBleed`) handles laptop speaker bleed cleanly.
         let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { return false }
+        guard format.sampleRate > 0 && format.channelCount > 0 else { return false }
 
         requestLock.lock()
         self.micRequest = request
