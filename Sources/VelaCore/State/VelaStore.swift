@@ -171,6 +171,7 @@ public final class VelaStore {
     public let meetingService: MeetingTranscriberService
     private var phoneServer: PhoneCompanionServer?
     private var gitPollTask: Task<Void, Never>?
+    private var notifiedFailingPRKeys: Set<String> = []
     private var meetingPollTask: Task<Void, Never>?
     private var updatePollTask: Task<Void, Never>?
     private var lastNotifiedMeetingApp: String?
@@ -410,8 +411,38 @@ public final class VelaStore {
     public func refreshOpenPullRequests() async {
         guard isGitPluginInstalled, !isLoadingPullRequests else { return }
         isLoadingPullRequests = true
-        openPullRequests = await gitStatusService.fetchOpenPRs()
+        let fetched = await gitStatusService.fetchOpenPRs()
+        openPullRequests = fetched
         isLoadingPullRequests = false
+        await evaluatePullRequestCIAlerts(for: fetched)
+    }
+
+    /// Surfaces a Notch `.error` alert whenever an open/draft PR's CI checks fail,
+    /// deduplicating repeated polls until the PR recovers and fails again.
+    public func evaluatePullRequestCIAlerts(for prs: [GitPRSummary]) async {
+        let activeFailing = prs.filter { ($0.state == .open || $0.state == .draft) && $0.ciState == .failing }
+        let failingKeys = Set(activeFailing.map { "\($0.repoName)#\($0.number)" })
+
+        // Clear keys for PRs that recovered or were merged/closed so future regressions alert again
+        notifiedFailingPRKeys = notifiedFailingPRKeys.intersection(failingKeys)
+
+        for pr in activeFailing {
+            let key = "\(pr.repoName)#\(pr.number)"
+            guard !notifiedFailingPRKeys.contains(key) else { continue }
+            notifiedFailingPRKeys.insert(key)
+
+            let ciEvent = AgentEvent(
+                sessionId: "github-ci:\(key)",
+                adapterId: "github-ci",
+                sourceName: "GitHub CI",
+                status: .error,
+                title: "CI Failed · \(pr.repoName) #\(pr.number)",
+                message: pr.title,
+                actionURL: pr.url,
+                priority: .urgent
+            )
+            await commitIngestedEvent(ciEvent)
+        }
     }
 
     private func syncOptionalPowerPlugins() async {

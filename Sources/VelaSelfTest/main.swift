@@ -689,6 +689,57 @@ struct VelaSelfTest {
         }
         check("VelaStore 3-step onboarding guided tour advances and completes cleanly", tourOK)
 
+        // 38. Failing PR CI triggers a Notch .error alert once, deduplicates polls, ignores merged PRs, and re-alerts on regression
+        let failingPR = GitPRSummary(
+            number: 7,
+            title: "feat: Notch resizing & guided tour",
+            repoName: "vela",
+            url: URL(string: "https://github.com/imRahul05/vela/pull/7")!,
+            isDraft: false,
+            state: .open,
+            ciState: .failing
+        )
+        let passingPR = GitPRSummary(
+            number: 7,
+            title: "feat: Notch resizing & guided tour",
+            repoName: "vela",
+            url: URL(string: "https://github.com/imRahul05/vela/pull/7")!,
+            isDraft: false,
+            state: .open,
+            ciState: .passing
+        )
+        let mergedFailingPR = GitPRSummary(
+            number: 6,
+            title: "Old merged PR",
+            repoName: "vela",
+            url: URL(string: "https://github.com/imRahul05/vela/pull/6")!,
+            isDraft: false,
+            state: .merged,
+            ciState: .failing
+        )
+        await bounceStore.evaluatePullRequestCIAlerts(for: [failingPR, mergedFailingPR])
+        let countAfterFirstFail = await MainActor.run {
+            bounceStore.events.filter { $0.adapterId == "github-ci" }.count
+        }
+        // Polling the same failing PR again must not spam
+        await bounceStore.evaluatePullRequestCIAlerts(for: [failingPR])
+        let countAfterRepeatPoll = await MainActor.run {
+            bounceStore.events.filter { $0.adapterId == "github-ci" }.count
+        }
+        // Recovering to passing then failing again must alert once more
+        await bounceStore.evaluatePullRequestCIAlerts(for: [passingPR])
+        await bounceStore.evaluatePullRequestCIAlerts(for: [failingPR])
+        let (countAfterRegression, latestCIEvent) = await MainActor.run {
+            let ciEvents = bounceStore.events.filter { $0.adapterId == "github-ci" }
+            return (ciEvents.count, ciEvents.first)
+        }
+        check("VelaStore alerts Notch on failing PR CI, deduplicates polls, ignores merged PRs, and re-alerts on regression",
+              countAfterFirstFail == 1
+              && countAfterRepeatPoll == 1
+              && countAfterRegression == 2
+              && latestCIEvent?.status == .error
+              && latestCIEvent?.actionURL == failingPR.url)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)
