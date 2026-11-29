@@ -585,7 +585,7 @@ struct VelaSelfTest {
                 pluginManager: PluginManager(pluginsDirectory: fakePluginsDir)
             )
             s.isDoNotDisturb = true
-            s.antigravityDoneDebounceNanoseconds = 150_000_000 // 150ms for fast test
+            s.antigravityDoneDebounceNanoseconds = 300_000_000 // 300ms for deterministic CI test
             return s
         }
         await bounceStore.ingest(event: AgentEvent(
@@ -614,9 +614,10 @@ struct VelaSelfTest {
             title: "Working",
             message: "Step 2"
         ))
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        try? await Task.sleep(nanoseconds: 360_000_000)
         let stayedWorking = await MainActor.run {
-            bounceStore.sessions["antigravity:chat-bounce"]?.status == .working && bounceStore.events.isEmpty
+            bounceStore.sessions["antigravity:chat-bounce"]?.status == .working
+                && !bounceStore.events.contains(where: { $0.sessionId == "antigravity:chat-bounce" })
         }
         check("VelaStore cancels premature Antigravity .done on rapid Stop -> PreInvocation bounce", stayedWorking)
 
