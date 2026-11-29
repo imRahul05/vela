@@ -117,6 +117,7 @@ public final class VelaStore {
     public private(set) var meetingAudioLevel: Double = 0
     public private(set) var meetingRemoteAudioLevel: Double = 0
     public private(set) var isSystemAudioActive: Bool = false
+    public var selectedMeetingTemplate: MeetingNoteTemplate = .general
     public private(set) var isSummarizingMeeting: Bool = false
     public private(set) var meetingStatusMessage: String?
     public private(set) var lastSavedMeetingNote: SavedMeetingNote?
@@ -244,6 +245,10 @@ public final class VelaStore {
 
     public var isMeetingsPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.meetingsPluginId })
+    }
+
+    public var isDiarizationPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.diarizationPluginId })
     }
 
     public var visibleTabs: [HubTab] {
@@ -426,7 +431,8 @@ public final class VelaStore {
         meetingStatusMessage = "Starting on-device transcription…"
 
         let result = await meetingService.startRecording(
-            onTranscript: { [weak self] speaker, text, isFinal in
+            enableDiarization: isDiarizationPluginInstalled,
+            onTranscript: { [weak self] speaker, text, speakerLabel, isFinal in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     switch speaker {
@@ -436,7 +442,7 @@ public final class VelaStore {
                         self.liveMeetingTranscript = text
                     }
                     if isFinal {
-                        self.commitTranscriptSegment(speaker: speaker, text: text)
+                        self.commitTranscriptSegment(speaker: speaker, speakerLabel: speakerLabel, text: text)
                     }
                 }
             },
@@ -473,10 +479,10 @@ public final class VelaStore {
 
         // Flush any in-progress live lines into final segments
         if !liveYouTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            commitTranscriptSegment(speaker: .you, text: liveYouTranscript)
+            commitTranscriptSegment(speaker: .you, speakerLabel: nil, text: liveYouTranscript)
         }
         if !liveMeetingTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            commitTranscriptSegment(speaker: .meeting, text: liveMeetingTranscript)
+            commitTranscriptSegment(speaker: .meeting, speakerLabel: nil, text: liveMeetingTranscript)
         }
         liveYouTranscript = ""
         liveMeetingTranscript = ""
@@ -486,9 +492,13 @@ public final class VelaStore {
         meetingStartedAt = nil
 
         isSummarizingMeeting = true
-        meetingStatusMessage = "Summarizing with Apple Intelligence & saving to Apple Notes…"
+        meetingStatusMessage = "Summarizing (\(selectedMeetingTemplate.rawValue)) with Apple Intelligence & saving to Apple Notes…"
 
-        let summary = await aiService.summarizeMeeting(segments: meetingSegments, meetingApp: meetingApp)
+        let summary = await aiService.summarizeMeeting(
+            segments: meetingSegments,
+            meetingApp: meetingApp,
+            template: selectedMeetingTemplate
+        )
         let saved = await meetingService.saveMeetingNote(
             summaryResult: summary,
             meetingApp: meetingApp,
@@ -526,13 +536,52 @@ public final class VelaStore {
         }
     }
 
-    private func commitTranscriptSegment(speaker: MeetingSpeaker, text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if meetingSegments.last?.speaker == speaker && meetingSegments.last?.text == trimmed {
+    public func highlightCurrentMeetingMoment() {
+        if !liveMeetingTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            commitTranscriptSegment(speaker: .meeting, speakerLabel: nil, text: liveMeetingTranscript, isHighlighted: true)
+            meetingStatusMessage = "★ Bookmarked moment for Apple Notes summary"
             return
         }
-        meetingSegments.append(MeetingTranscriptSegment(speaker: speaker, text: trimmed))
+        if !liveYouTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            commitTranscriptSegment(speaker: .you, speakerLabel: nil, text: liveYouTranscript, isHighlighted: true)
+            meetingStatusMessage = "★ Bookmarked moment for Apple Notes summary"
+            return
+        }
+        if !meetingSegments.isEmpty {
+            meetingSegments[meetingSegments.count - 1].isHighlighted.toggle()
+            meetingStatusMessage = meetingSegments.last?.isHighlighted == true
+                ? "★ Bookmarked latest line for Apple Notes summary"
+                : "Removed bookmark"
+        }
+    }
+
+    private func commitTranscriptSegment(
+        speaker: MeetingSpeaker,
+        speakerLabel: String? = nil,
+        text: String,
+        isHighlighted: Bool = false
+    ) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        // Suppress laptop speaker bleed when the exact remote phrase echoes into the mic
+        if speaker == .you && MeetingTranscriberService.isLikelyEchoBleed(youText: trimmed, recentMeetingSegments: meetingSegments) {
+            liveYouTranscript = ""
+            return
+        }
+
+        if meetingSegments.last?.speaker == speaker && meetingSegments.last?.text == trimmed {
+            if isHighlighted { meetingSegments[meetingSegments.count - 1].isHighlighted = true }
+            return
+        }
+        meetingSegments.append(
+            MeetingTranscriptSegment(
+                speaker: speaker,
+                speakerLabel: speakerLabel,
+                text: trimmed,
+                isHighlighted: isHighlighted
+            )
+        )
         if speaker == .you {
             liveYouTranscript = ""
         } else {

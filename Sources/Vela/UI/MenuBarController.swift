@@ -276,6 +276,11 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                     store.expand(tab: .clipboard)
                 } else if pluginId == BuiltInPluginTemplates.meetingsPluginId {
                     store.expand(tab: .meetings)
+                } else if pluginId == BuiltInPluginTemplates.diarizationPluginId {
+                    if !store.isMeetingsPluginInstalled {
+                        await store.installPlugin(BuiltInPluginTemplates.meetingsManifest)
+                    }
+                    store.expand(tab: .meetings)
                 } else if pluginId == BuiltInPluginTemplates.portsPluginId {
                     store.expand(tab: .ports)
                 } else if pluginId == BuiltInPluginTemplates.scratchpadPluginId {
