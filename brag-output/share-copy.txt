@@ -1,0 +1,2 @@
+Introducing Vela: your MacBook notch, upgraded for AI workflows.
+Track Claude Code, Antigravity, Codex, and Git PRs with one-keystroke approvals, plus 8 modular 0%-CPU plugins — on-device Meeting Transcriber with Speaker Diarization, Finviz-style Storage Heatmap, Vision OCR Clipboard, Dev Ports, Voice Scratchpad, and an E2EE Phone Companion. All in ~1.5 MB of native Swift 6.

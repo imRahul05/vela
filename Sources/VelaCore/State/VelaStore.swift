@@ -98,6 +98,7 @@ public final class VelaStore {
     public private(set) var isLaunchAtLoginEnabled: Bool = false
     public private(set) var updateInfo: VelaUpdateInfo?
     public private(set) var updateStatusMessage: String?
+    public private(set) var dismissedUpdateVersion: String?
     public private(set) var isCheckingUpdates: Bool = false
     public private(set) var listeningPorts: [ListeningPort] = []
     public private(set) var isScanningPorts: Bool = false
@@ -142,6 +143,7 @@ public final class VelaStore {
     private var phoneServer: PhoneCompanionServer?
     private var gitPollTask: Task<Void, Never>?
     private var meetingPollTask: Task<Void, Never>?
+    private var updatePollTask: Task<Void, Never>?
     private var lastNotifiedMeetingApp: String?
 
     private var autoDismissTask: Task<Void, Never>?
@@ -215,6 +217,7 @@ public final class VelaStore {
             await self.applyPhoneRelayConfiguration()
             await self.syncOptionalPowerPlugins()
             await self.checkForUpdates(silent: true)
+            self.startPeriodicUpdateChecks()
         }
     }
 
@@ -265,6 +268,27 @@ public final class VelaStore {
         isLaunchAtLoginEnabled = lifecycleService.setLaunchAtLogin(enabled)
     }
 
+    public var shouldShowUpdateBanner: Bool {
+        guard let info = updateInfo, info.isUpdateAvailable else { return false }
+        return dismissedUpdateVersion != info.latestVersion
+    }
+
+    public func dismissUpdateBanner() {
+        dismissedUpdateVersion = updateInfo?.latestVersion
+    }
+
+    private func startPeriodicUpdateChecks() {
+        updatePollTask?.cancel()
+        updatePollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                // Check silently every 6 hours (0% CPU while sleeping)
+                try? await Task.sleep(nanoseconds: 21_600_000_000_000)
+                guard !Task.isCancelled else { break }
+                _ = await self?.checkForUpdates(silent: true)
+            }
+        }
+    }
+
     @discardableResult
     public func checkForUpdates(silent: Bool = false) async -> VelaUpdateInfo? {
         guard !isCheckingUpdates else { return updateInfo }
@@ -276,7 +300,22 @@ public final class VelaStore {
         if let info {
             updateInfo = info
             if info.isUpdateAvailable {
-                updateStatusMessage = "Update available: Vela v\(info.latestVersion)"
+                updateStatusMessage = "New update available: Vela v\(info.latestVersion)"
+                let notifiedKey = "vela.update.lastNotifiedVersion"
+                if UserDefaults.standard.string(forKey: notifiedKey) != info.latestVersion {
+                    UserDefaults.standard.set(info.latestVersion, forKey: notifiedKey)
+                    let updateEvent = AgentEvent(
+                        sessionId: "vela-update:\(info.latestVersion)",
+                        adapterId: "antigravity",
+                        sourceName: "Vela Update",
+                        status: .done,
+                        title: "Vela v\(info.latestVersion) Available",
+                        message: "New version is ready. Click Open to download the latest DMG.",
+                        actionURL: info.downloadURL,
+                        priority: .normal
+                    )
+                    await commitIngestedEvent(updateEvent)
+                }
             } else if !silent {
                 updateStatusMessage = "You're up to date (v\(info.currentVersion))"
             }

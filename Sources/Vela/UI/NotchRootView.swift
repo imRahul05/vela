@@ -92,28 +92,29 @@ struct NotchRootView: View {
     }
 
     private var expandedHeight: CGFloat {
+        let updateExtra: CGFloat = store.shouldShowUpdateBanner ? 38 : 0
         switch store.selectedTab {
         case .activity:
             let count = max(store.orderedSessions.count, store.events.count)
             let gitExtra: CGFloat = store.isGitPluginInstalled ? 44 : 0
             if count == 0 {
-                return 208 + gitExtra
+                return 208 + gitExtra + updateExtra
             }
-            return min(340, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra)
+            return min(364, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra + updateExtra)
         case .browsers:
-            return store.activeTabPeekEnabled ? 236 : 196
+            return (store.activeTabPeekEnabled ? 236 : 196) + updateExtra
         case .ask:
-            return 192
+            return 192 + updateExtra
         case .clipboard:
-            return store.filteredClipboardItems.isEmpty ? 206 : 302
+            return (store.filteredClipboardItems.isEmpty ? 206 : 302) + updateExtra
         case .meetings:
-            return (store.isRecordingMeeting || !store.meetingSegments.isEmpty) ? 286 : 222
+            return ((store.isRecordingMeeting || !store.meetingSegments.isEmpty) ? 286 : 222) + updateExtra
         case .ports:
-            return store.listeningPorts.isEmpty ? 204 : 292
+            return (store.listeningPorts.isEmpty ? 204 : 292) + updateExtra
         case .notes:
-            return store.scratchpadNotes.isEmpty ? 206 : 292
+            return (store.scratchpadNotes.isEmpty ? 206 : 292) + updateExtra
         case .clean:
-            return store.cleanerResults.isEmpty ? 214 : 308
+            return (store.cleanerResults.isEmpty ? 214 : 308) + updateExtra
         }
     }
 
@@ -530,15 +531,20 @@ struct NotchRootView: View {
                         Button {
                             store.openEventURL(update.downloadURL)
                         } label: {
-                            Text("v\(update.latestVersion)")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2.5)
-                                .background(Color(hex: "#34D399"), in: Capsule())
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.system(size: 9))
+                                Text("v\(update.latestVersion)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(Color(hex: "#34D399"), in: Capsule())
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .help("Update available: Vela v\(update.latestVersion)")
+                        .help("New update available: Vela v\(update.latestVersion) — click to download")
                     }
 
                     if displayManager.displays.count > 1 {
@@ -614,6 +620,63 @@ struct NotchRootView: View {
                 .padding(.trailing, 14)
             }
             .frame(height: notchHeight)
+
+            // Prominent top update banner whenever a newer GitHub Release is available
+            if let update = store.updateInfo, store.shouldShowUpdateBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#34D399"))
+                    Text("New version available: Vela v\(update.latestVersion)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        store.openEventURL(update.downloadURL)
+                    } label: {
+                        Text("Update")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(hex: "#34D399"), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        store.openEventURL(update.releaseURL)
+                    } label: {
+                        Text("Notes")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            store.dismissUpdateBanner()
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .frame(width: 18, height: 18)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color(hex: "#34D399").opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color(hex: "#34D399").opacity(0.32), lineWidth: 0.75)
+                )
+                .padding(.horizontal, 14)
+            }
 
             // Segmented Pill Navigation (Clean / Clip / Ports / Notes tabs appear dynamically when installed)
             let isDenseTabs = store.visibleTabs.count >= 6

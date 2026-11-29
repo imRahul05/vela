@@ -1,0 +1,1677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>Vela — Launch Video (Plugin Edition)</title>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
+  <style>
+    @font-face {
+      font-family: "Roboto Mono";
+      src: url("assets/fonts/RobotoMono-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: "Roboto Mono";
+      src: url("assets/fonts/RobotoMono-Medium.ttf") format("truetype");
+      font-weight: 500;
+      font-style: normal;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: #090B10;
+      color: #FFFFFF;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #root {
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: #090B10;
+    }
+
+    .mono {
+      font-family: "Roboto Mono", "JetBrains Mono", monospace;
+    }
+
+    .stage-bg {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(1100px 640px at 50% 0%, rgba(56, 189, 248, 0.13) 0%, rgba(9, 11, 16, 0) 70%),
+        radial-gradient(900px 540px at 50% 100%, rgba(110, 168, 255, 0.08) 0%, rgba(9, 11, 16, 0) 68%),
+        linear-gradient(180deg, #0B0E15 0%, #090B10 55%, #07090D 100%);
+      pointer-events: none;
+    }
+
+    .grid-texture {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+      background-size: 64px 64px;
+      mask-image: radial-gradient(ellipse 75% 65% at 50% 35%, #000000 10%, transparent 80%);
+      pointer-events: none;
+    }
+
+    .clip {
+      position: absolute;
+      inset: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+    }
+
+    /* Top macOS Menu Bar */
+    .macos-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 52px;
+      padding: 0 42px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(12, 15, 23, 0.72);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      z-index: 2;
+    }
+
+    .macos-bar-left, .macos-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 18px;
+      font-weight: 500;
+      color: #C4CFE0;
+    }
+
+    .macos-bar-left .bold-item {
+      color: #FFFFFF;
+      font-weight: 700;
+    }
+
+    .vela-star {
+      color: #6EA8FF;
+      font-size: 20px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot-ring {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dot-ring-inner {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+    }
+
+    .scene-caption-bottom {
+      position: absolute;
+      bottom: 54px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      z-index: 6;
+      padding: 0 80px;
+    }
+
+    .scene-title {
+      font-size: 52px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: #FFFFFF;
+      line-height: 1.1;
+    }
+
+    .scene-sub {
+      font-size: 25px;
+      font-weight: 500;
+      color: #C0CCE0;
+      letter-spacing: -0.01em;
+    }
+
+    .notch-shell {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #000000;
+      border-bottom-left-radius: 42px;
+      border-bottom-right-radius: 42px;
+      border: 1.5px solid rgba(255, 255, 255, 0.14);
+      border-top: none;
+      box-shadow: 0 36px 90px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(110, 168, 255, 0.08);
+      z-index: 5;
+      overflow: hidden;
+    }
+
+    /* ============================================================
+       SCENE 1: DEAD NOTCH HOOK (0.0s - 3.7s)
+       ============================================================ */
+    #s1-notch-wrap {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    #s1-notch {
+      position: relative;
+      width: 390px;
+      height: 68px;
+      background: #000000;
+      border-bottom-left-radius: 26px;
+      border-bottom-right-radius: 26px;
+      border: 1.5px solid rgba(255, 255, 255, 0.14);
+      border-top: none;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 28px;
+      overflow: hidden;
+    }
+
+    #s1-notch-halo {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 720px;
+      height: 180px;
+      background: radial-gradient(ellipse at 50% 0%, rgba(56, 189, 248, 0.45) 0%, rgba(37, 99, 235, 0.16) 45%, rgba(9, 11, 16, 0) 75%);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    #s1-thunder-svg {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 620px;
+      height: 80px;
+      z-index: 8;
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    .s1-wing-left, .s1-wing-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      opacity: 0;
+    }
+
+    .agent-dot-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      font-size: 16px;
+      font-weight: 600;
+      color: #FFFFFF;
+      white-space: nowrap;
+    }
+
+    .camera-lens {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #2A3548 0%, #0A0D14 65%, #000000 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+    }
+
+    #s1-copy {
+      position: absolute;
+      top: 310px;
+      left: 0;
+      right: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 32px;
+      padding: 0 120px;
+    }
+
+    #s1-headline {
+      font-size: 86px;
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1.06;
+      color: #FFFFFF;
+      opacity: 0;
+    }
+
+    #s1-keycap-row {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      opacity: 0;
+    }
+
+    #s1-keycap {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 34px;
+      border-radius: 18px;
+      background: #131824;
+      border: 2px solid #38BDF8;
+      box-shadow: 0 12px 36px rgba(56, 189, 248, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      font-size: 34px;
+      font-weight: 500;
+      color: #FFFFFF;
+      letter-spacing: 0.02em;
+    }
+
+    #s1-until {
+      font-size: 62px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: #6EA8FF;
+      opacity: 0;
+    }
+
+    /* ============================================================
+       SCENE 2: MULTI-AGENT HUB + GIT PRs + INLINE APPROVAL (3.7s - 8.0s)
+       ============================================================ */
+    #s2-notch {
+      width: 1180px;
+      padding: 24px 34px 26px;
+    }
+
+    .notch-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .notch-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 24px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .hotkey-badge {
+      padding: 7px 14px;
+      border-radius: 10px;
+      background: #141720;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 17px;
+      color: #C8D2E3;
+    }
+
+    .git-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      border-radius: 14px;
+      background: #10131D;
+      border: 1px solid rgba(167, 139, 250, 0.28);
+      margin-bottom: 16px;
+      font-size: 18px;
+    }
+
+    .git-pills {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .git-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: #1A1F2E;
+      color: #FFFFFF;
+      font-size: 17px;
+      font-weight: 600;
+    }
+
+    .agent-cards-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .agent-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 22px;
+      border-radius: 18px;
+      background: #0E1118;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      opacity: 0;
+    }
+
+    .agent-card.approval-card {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: #12110C;
+    }
+
+    .agent-card-left {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .agent-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .agent-header-line {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .agent-name {
+      font-size: 19px;
+      font-weight: 700;
+    }
+
+    .token-pill {
+      padding: 2px 11px;
+      border-radius: 999px;
+      background: #1B202C;
+      font-size: 15px;
+      color: #C8D2E3;
+    }
+
+    .agent-task {
+      font-size: 23px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .agent-detail {
+      font-size: 18px;
+      color: #B8C4D8;
+    }
+
+    .agent-timer {
+      font-size: 20px;
+      font-weight: 500;
+      color: #6EA8FF;
+    }
+
+    .inline-approve-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn-allow-sm {
+      padding: 11px 22px;
+      border-radius: 999px;
+      background: #34D399;
+      color: #04150E;
+      font-size: 19px;
+      font-weight: 700;
+      box-shadow: 0 6px 20px rgba(52, 211, 153, 0.3);
+      white-space: nowrap;
+    }
+
+    .btn-deny-sm {
+      padding: 11px 18px;
+      border-radius: 999px;
+      background: rgba(248, 113, 113, 0.16);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      color: #FCA5A5;
+      font-size: 19px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    #s2-approved-pill {
+      position: absolute;
+      right: 0;
+      padding: 11px 22px;
+      border-radius: 999px;
+      background: #06251A;
+      border: 1.5px solid #34D399;
+      color: #A7F3D0;
+      font-size: 19px;
+      font-weight: 700;
+      white-space: nowrap;
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    /* ============================================================
+       SCENE 3: MEETING TRANSCRIBER + DIARIZATION (8.0s - 12.6s)
+       ============================================================ */
+    #s3-notch {
+      width: 1220px;
+      padding: 26px 36px 30px;
+    }
+
+    .plugin-badge-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .meeting-status-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .rec-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #EF4444;
+      box-shadow: 0 0 16px rgba(239, 68, 68, 0.75);
+    }
+
+    .meeting-app-name {
+      font-size: 25px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .meeting-timer {
+      font-size: 22px;
+      font-weight: 700;
+      color: #FCA5A5;
+    }
+
+    .meeting-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn-mark {
+      padding: 10px 20px;
+      border-radius: 999px;
+      background: rgba(251, 191, 36, 0.16);
+      border: 1.5px solid rgba(251, 191, 36, 0.5);
+      color: #FDE68A;
+      font-size: 19px;
+      font-weight: 700;
+    }
+
+    .btn-stop {
+      padding: 10px 22px;
+      border-radius: 999px;
+      background: #DC2626;
+      color: #FFFFFF;
+      font-size: 19px;
+      font-weight: 700;
+    }
+
+    .template-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .template-pills {
+      display: flex;
+      gap: 10px;
+    }
+
+    .tpl-pill {
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: #131722;
+      color: #B8C4D8;
+      font-size: 17px;
+      font-weight: 600;
+    }
+
+    .tpl-pill.active {
+      background: #253047;
+      color: #FFFFFF;
+      border: 1px solid #6EA8FF;
+    }
+
+    .diarize-chip {
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #BAE6FD;
+      font-size: 17px;
+      font-weight: 600;
+    }
+
+    .transcript-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .transcript-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 18px;
+      padding: 18px 22px;
+      border-radius: 18px;
+      background: #0E121B;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      opacity: 0;
+    }
+
+    .transcript-row.marked {
+      background: #14120B;
+      border-color: rgba(251, 191, 36, 0.45);
+    }
+
+    .speaker-tag {
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 17px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .transcript-text {
+      font-size: 22px;
+      font-weight: 500;
+      color: #FFFFFF;
+      line-height: 1.35;
+    }
+
+    .notes-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 18px;
+      color: #C4CFE0;
+    }
+
+    /* ============================================================
+       SCENE 4: FINVIZ-STYLE STORAGE HEATMAP (12.6s - 17.0s)
+       ============================================================ */
+    #s4-window {
+      position: absolute;
+      top: 78px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 1460px;
+      padding: 28px 32px 26px;
+      border-radius: 28px;
+      background: #0B0E15;
+      border: 1.5px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 40px 100px rgba(0, 0, 0, 0.85);
+      z-index: 5;
+      opacity: 0;
+    }
+
+    .cleaner-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+
+    .cleaner-title-group {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .cleaner-badge {
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.16);
+      border: 1px solid #34D399;
+      color: #A7F3D0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .cleaner-heading {
+      font-size: 26px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .cleaner-legend {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 17px;
+      font-weight: 600;
+      color: #C8D2E3;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .treemap-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1.15fr 0.9fr;
+      grid-template-rows: 220px 190px;
+      gap: 12px;
+    }
+
+    .tm-tile {
+      border-radius: 16px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0;
+    }
+
+    .tm-green {
+      background: linear-gradient(135deg, #067855 0%, #04563E 100%);
+      border: 1.5px solid #34D399;
+    }
+
+    .tm-red {
+      background: linear-gradient(135deg, #9F1D2C 0%, #6E1320 100%);
+      border: 1.5px solid #F87171;
+    }
+
+    .tm-amber {
+      background: linear-gradient(135deg, #9A5506 0%, #6D3B04 100%);
+      border: 1.5px solid #FBBF24;
+    }
+
+    .tm-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tm-name {
+      font-size: 22px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .tm-kind {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.35);
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .tm-size {
+      font-size: 38px;
+      font-weight: 700;
+      color: #FFFFFF;
+      letter-spacing: -0.02em;
+    }
+
+    .tm-note {
+      font-size: 16px;
+      color: #E2E8F0;
+    }
+
+    .tm-subgrid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .cleaner-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .reclaim-stat {
+      font-size: 22px;
+      font-weight: 700;
+      color: #A7F3D0;
+    }
+
+    .cleaner-cta-row {
+      display: flex;
+      gap: 14px;
+    }
+
+    .cleaner-pill {
+      padding: 10px 22px;
+      border-radius: 999px;
+      background: #171C28;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #FFFFFF;
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .cleaner-pill.primary {
+      background: #34D399;
+      border-color: #6EE7B7;
+      color: #04150E;
+      font-weight: 700;
+    }
+
+    /* ============================================================
+       SCENE 5: 4 MORE MODULAR PLUGINS 2x2 GRID (17.0s - 21.5s)
+       ============================================================ */
+    #s5-grid {
+      position: absolute;
+      top: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 1560px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 315px 315px;
+      gap: 24px;
+      z-index: 5;
+    }
+
+    .mega-plugin-card {
+      padding: 26px 30px;
+      border-radius: 26px;
+      background: #0D1018;
+      border: 1.5px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0;
+    }
+
+    .mp-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .mp-title {
+      font-size: 28px;
+      font-weight: 700;
+      color: #FFFFFF;
+      letter-spacing: -0.02em;
+    }
+
+    .mp-chip {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: #171D2B;
+      border: 1px solid rgba(110, 168, 255, 0.35);
+      color: #BFDBFE;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .mp-mock {
+      background: #07090E;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 16px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .mp-search {
+      padding: 9px 14px;
+      border-radius: 10px;
+      background: #131722;
+      color: #C8D2E3;
+      font-size: 17px;
+    }
+
+    .mp-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 18px;
+      color: #FFFFFF;
+      font-weight: 500;
+    }
+
+    .mp-muted {
+      color: #B8C4D8;
+      font-size: 17px;
+    }
+
+    .qr-layout {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .qr-box {
+      width: 104px;
+      height: 104px;
+      border-radius: 14px;
+      background: #FFFFFF;
+      padding: 10px;
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      grid-template-rows: repeat(5, 1fr);
+      gap: 4px;
+    }
+
+    .qr-cell {
+      background: #090B10;
+      border-radius: 2px;
+    }
+
+    .qr-cell.w {
+      background: #FFFFFF;
+    }
+
+    .mini-btn-open {
+      padding: 5px 15px;
+      border-radius: 999px;
+      background: #FFFFFF;
+      color: #090B10;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    /* ============================================================
+       SCENE 6: NATIVE SPEED OUTRO (21.5s - 25.0s)
+       ============================================================ */
+    #s6-wrap {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+      text-align: center;
+      padding: 0 140px;
+    }
+
+    #s6-glow {
+      position: absolute;
+      width: 560px;
+      height: 560px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(110, 168, 255, 0.28) 0%, rgba(56, 189, 248, 0.08) 45%, rgba(9, 11, 16, 0) 72%);
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -56%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #s6-logo {
+      width: 156px;
+      height: 156px;
+      border-radius: 36px;
+      box-shadow: 0 24px 64px rgba(56, 189, 248, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.14);
+      object-fit: cover;
+      opacity: 0;
+      z-index: 2;
+    }
+
+    #s6-wordmark {
+      font-size: 108px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      color: #FFFFFF;
+      opacity: 0;
+      z-index: 2;
+    }
+
+    #s6-tagline {
+      font-size: 38px;
+      font-weight: 500;
+      color: #C8D2E3;
+      letter-spacing: -0.015em;
+      opacity: 0;
+      z-index: 2;
+    }
+
+    #s6-specs {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      margin-top: 10px;
+      opacity: 0;
+      z-index: 2;
+    }
+
+    .spec-pill {
+      padding: 13px 24px;
+      border-radius: 999px;
+      background: #121722;
+      border: 1.5px solid rgba(110, 168, 255, 0.35);
+      color: #FFFFFF;
+      font-size: 21px;
+      font-weight: 500;
+    }
+
+    .spec-pill.accent {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: #38BDF8;
+      color: #E0F2FE;
+    }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-start="0" data-duration="25">
+    <div class="stage-bg"></div>
+    <div class="grid-texture"></div>
+
+    <!-- ============================================================
+         SCENE 1: DEAD NOTCH HOOK (0.0s - 3.7s)
+         ============================================================ -->
+    <section class="clip" id="scene-1" data-start="0" data-duration="3.7">
+      <div class="macos-bar">
+        <div class="macos-bar-left">
+          <span class="bold-item">Finder</span>
+          <span>File</span>
+          <span>Edit</span>
+          <span>View</span>
+        </div>
+        <div class="macos-bar-right">
+          <span class="vela-star">✦</span>
+          <span class="mono">9:41 AM</span>
+        </div>
+      </div>
+
+      <div id="s1-notch-halo"></div>
+
+      <div id="s1-notch-wrap">
+        <div id="s1-notch">
+          <div class="s1-wing-left" id="s1-wing-left">
+            <span class="agent-dot-pill">
+              <span class="dot" style="background:#E07B54;"></span>
+              Claude Code
+            </span>
+          </div>
+          <div class="camera-lens"></div>
+          <div class="s1-wing-right" id="s1-wing-right">
+            <span class="agent-dot-pill">
+              <span class="dot" style="background:#6EA8FF;"></span>
+              Antigravity
+            </span>
+            <span class="agent-dot-pill">
+              <span class="dot" style="background:#34D399;"></span>
+              Codex
+            </span>
+          </div>
+        </div>
+        <svg id="s1-thunder-svg" viewBox="0 0 620 80" fill="none">
+          <path id="s1-bolt-glow"
+                d="M 8 0 L 8 44 Q 8 70 34 70 L 586 70 Q 612 70 612 44 L 612 0"
+                stroke="#38BDF8" stroke-width="6" stroke-linecap="round"
+                stroke-dasharray="760" stroke-dashoffset="760" />
+          <path id="s1-bolt-core"
+                d="M 8 0 L 8 44 Q 8 70 34 70 L 586 70 Q 612 70 612 44 L 612 0"
+                stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"
+                stroke-dasharray="760" stroke-dashoffset="760" />
+        </svg>
+      </div>
+
+      <div id="s1-copy">
+        <h1 id="s1-headline">Your MacBook notch does nothing.</h1>
+        <div id="s1-keycap-row">
+          <div id="s1-keycap" class="mono">⌃⌥Space</div>
+        </div>
+        <div id="s1-until">Until Vela.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCENE 2: MULTI-AGENT HUB + GIT PRs + INLINE APPROVAL (3.7s - 8.0s)
+         ============================================================ -->
+    <section class="clip" id="scene-2" data-start="3.7" data-duration="4.3">
+      <div class="macos-bar">
+        <div class="macos-bar-left">
+          <span class="bold-item">Vela</span>
+          <span>Activity</span>
+          <span>Plugins</span>
+        </div>
+        <div class="macos-bar-right">
+          <span class="vela-star">✦</span>
+          <span class="mono">⌃⌥Space</span>
+        </div>
+      </div>
+
+      <div class="notch-shell" id="s2-notch">
+        <div class="notch-topbar">
+          <div class="notch-brand">
+            <span class="dot-ring" style="background:rgba(110,168,255,0.22);">
+              <span class="dot-ring-inner" style="background:#6EA8FF;"></span>
+            </span>
+            <span>Vela · Multi-Agent Hub</span>
+          </div>
+          <span class="hotkey-badge mono">2 active · 3 chats</span>
+        </div>
+
+        <div class="git-strip">
+          <div class="git-pills">
+            <span style="color:#C4B5FD; font-weight:700;">Git &amp; PRs</span>
+            <span class="git-pill mono"><span class="dot" style="background:#34D399;"></span>#142 notch-plugins · CI ✓</span>
+            <span class="git-pill mono"><span class="dot" style="background:#A78BFA;"></span>#139 swift6-diarization · Merged</span>
+          </div>
+          <span class="mono" style="color:#B8C4D8;">gh CLI live</span>
+        </div>
+
+        <div class="agent-cards-list">
+          <div class="agent-card approval-card" id="s2-card-1">
+            <div class="agent-card-left">
+              <span class="dot-ring" style="background:rgba(251,191,36,0.22);">
+                <span class="dot-ring-inner" style="background:#FBBF24;"></span>
+              </span>
+              <div class="agent-meta">
+                <div class="agent-header-line">
+                  <span class="agent-name" style="color:#E07B54;">Claude Code</span>
+                  <span class="token-pill mono">12.4k tok · $0.04</span>
+                </div>
+                <div class="agent-task">Approve Bash? · git push origin feat/plugins</div>
+              </div>
+            </div>
+            <div class="inline-approve-wrap">
+              <div id="s2-approve-btns" style="display:flex; gap:10px;">
+                <span class="btn-deny-sm">Deny <span class="mono">⌘⌫</span></span>
+                <span class="btn-allow-sm" id="s2-allow-btn">✓ Allow <span class="mono">⌘↩</span></span>
+              </div>
+              <span id="s2-approved-pill" class="mono">✓ Approved · Running</span>
+            </div>
+          </div>
+
+          <div class="agent-card" id="s2-card-2">
+            <div class="agent-card-left">
+              <span class="dot-ring" style="background:rgba(110,168,255,0.22);">
+                <span class="dot-ring-inner" style="background:#6EA8FF;"></span>
+              </span>
+              <div class="agent-meta">
+                <div class="agent-header-line">
+                  <span class="agent-name" style="color:#6EA8FF;">Antigravity</span>
+                </div>
+                <div class="agent-task">Building Notch UI</div>
+                <div class="agent-detail">Updating SwiftUI views in Vela</div>
+              </div>
+            </div>
+            <div class="agent-timer mono">00:47</div>
+          </div>
+
+          <div class="agent-card" id="s2-card-3">
+            <div class="agent-card-left">
+              <span class="dot-ring" style="background:rgba(52,211,153,0.22);">
+                <span class="dot-ring-inner" style="background:#34D399;"></span>
+              </span>
+              <div class="agent-meta">
+                <div class="agent-header-line">
+                  <span class="agent-name" style="color:#34D399;">Codex</span>
+                </div>
+                <div class="agent-task">Test suite passed in Vela</div>
+                <div class="agent-detail">All 42 Swift 6 concurrency checks green</div>
+              </div>
+            </div>
+            <div class="agent-timer mono" style="color:#B8C4D8;">18 secs</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="scene-caption-bottom" id="s2-caption">
+        <div class="scene-title">Every AI agent. One-keystroke approvals.</div>
+        <div class="scene-sub">Claude Code, Antigravity, Codex, Cursor, and live Git PRs — never steals focus.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCENE 3: PLUGIN 1 — MEETING TRANSCRIBER + DIARIZATION (8.0s - 12.6s)
+         ============================================================ -->
+    <section class="clip" id="scene-3" data-start="8.0" data-duration="4.6">
+      <div class="macos-bar">
+        <div class="macos-bar-left">
+          <span class="bold-item">Vela</span>
+          <span>Plugins</span>
+          <span>Meeting Transcriber</span>
+        </div>
+        <div class="macos-bar-right">
+          <span class="vela-star">✦</span>
+          <span class="mono">On-Device</span>
+        </div>
+      </div>
+
+      <div class="notch-shell" id="s3-notch">
+        <div class="plugin-badge-row">
+          <div class="meeting-status-left">
+            <span class="rec-dot"></span>
+            <span class="meeting-app-name">Google Meet</span>
+            <span class="meeting-timer mono">14:28</span>
+          </div>
+          <div class="meeting-controls">
+            <span class="btn-mark">★ Mark Decision</span>
+            <span class="btn-stop">■ Stop &amp; Save</span>
+          </div>
+        </div>
+
+        <div class="template-bar">
+          <div class="template-pills">
+            <span class="tpl-pill">General</span>
+            <span class="tpl-pill active">Standup</span>
+            <span class="tpl-pill">1:1</span>
+            <span class="tpl-pill">Interview</span>
+          </div>
+          <span class="diarize-chip">Speaker Diarization · Apple Accelerate (0 KB)</span>
+        </div>
+
+        <div class="transcript-list">
+          <div class="transcript-row" id="s3-t1">
+            <span class="speaker-tag" style="background:rgba(110,168,255,0.2); color:#BFDBFE;">You</span>
+            <div class="transcript-text">Shipping the modular Swift 6 plugin loader in today's release.</div>
+          </div>
+          <div class="transcript-row" id="s3-t2">
+            <span class="speaker-tag" style="background:rgba(52,211,153,0.2); color:#A7F3D0;">Speaker 1</span>
+            <div class="transcript-text">Great — keep every plugin at 0% CPU when uninstalled.</div>
+          </div>
+          <div class="transcript-row marked" id="s3-t3">
+            <span class="speaker-tag" style="background:rgba(251,191,36,0.22); color:#FDE68A;">★ Marked</span>
+            <div class="transcript-text">Summarized with Apple Intelligence → Saved straight to Apple Notes.</div>
+          </div>
+        </div>
+
+        <div class="notes-footer">
+          <span>Auto-detects Zoom, Google Meet, Teams, FaceTime &amp; Slack Huddles</span>
+          <span class="mono" style="color:#A7F3D0;">100% On-Device Audio</span>
+        </div>
+      </div>
+
+      <div class="scene-caption-bottom" id="s3-caption">
+        <div class="scene-title">On-Device Meeting Transcriber &amp; Diarization.</div>
+        <div class="scene-sub">Splits speakers locally, marks key decisions, and saves summaries to Apple Notes.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCENE 4: PLUGIN 2 — FINVIZ STORAGE HEATMAP (12.6s - 17.0s)
+         ============================================================ -->
+    <section class="clip" id="scene-4" data-start="12.6" data-duration="4.4">
+      <div class="macos-bar">
+        <div class="macos-bar-left">
+          <span class="bold-item">Vela</span>
+          <span>Plugins</span>
+          <span>Mac &amp; Dev Cleaner</span>
+        </div>
+        <div class="macos-bar-right">
+          <span class="vela-star">✦</span>
+          <span class="mono">Storage Heatmap</span>
+        </div>
+      </div>
+
+      <div id="s4-window">
+        <div class="cleaner-topbar">
+          <div class="cleaner-title-group">
+            <span class="cleaner-heading">Finviz-Style Storage Heatmap</span>
+            <span class="cleaner-badge">Safe Move-to-Trash</span>
+          </div>
+          <div class="cleaner-legend">
+            <span class="legend-item"><span class="dot" style="background:#34D399;"></span>Safe Cache</span>
+            <span class="legend-item"><span class="dot" style="background:#FBBF24;"></span>Medium (300 MB–2 GB)</span>
+            <span class="legend-item"><span class="dot" style="background:#F87171;"></span>Space Hog (≥ 2 GB)</span>
+          </div>
+        </div>
+
+        <div class="treemap-grid">
+          <div class="tm-tile tm-green" id="s4-t1">
+            <div class="tm-top">
+              <span class="tm-name mono">Xcode DerivedData</span>
+              <span class="tm-kind mono">Safe Cache</span>
+            </div>
+            <div class="tm-size mono">14.2 GB</div>
+            <div class="tm-note">Regenerated automatically on next build. Source untouched.</div>
+          </div>
+
+          <div class="tm-tile tm-red" id="s4-t2">
+            <div class="tm-top">
+              <span class="tm-name mono">Movies &amp; Exports</span>
+              <span class="tm-kind mono">Review</span>
+            </div>
+            <div class="tm-size mono">18.6 GB</div>
+            <div class="tm-note">42 items · Click tile to inspect in Finder</div>
+          </div>
+
+          <div class="tm-tile tm-amber" id="s4-t3">
+            <div class="tm-top">
+              <span class="tm-name mono">Docker Volumes</span>
+              <span class="tm-kind mono">Developer</span>
+            </div>
+            <div class="tm-size mono">6.4 GB</div>
+            <div class="tm-note">Unused local container layers</div>
+          </div>
+
+          <div class="tm-subgrid">
+            <div class="tm-tile tm-green" id="s4-t4">
+              <div class="tm-top">
+                <span class="tm-name mono">npm Cache</span>
+                <span class="tm-kind mono">Safe</span>
+              </div>
+              <div class="tm-size mono">2.8 GB</div>
+              <div class="tm-note">~/.npm/_cacache</div>
+            </div>
+            <div class="tm-tile tm-green" id="s4-t5">
+              <div class="tm-top">
+                <span class="tm-name mono">SwiftPM</span>
+                <span class="tm-kind mono">Safe</span>
+              </div>
+              <div class="tm-size mono">1.4 GB</div>
+              <div class="tm-note">Package cache</div>
+            </div>
+          </div>
+
+          <div class="tm-tile tm-red" id="s4-t6">
+            <div class="tm-top">
+              <span class="tm-name mono">Old .dmg Installers</span>
+              <span class="tm-kind mono">Review</span>
+            </div>
+            <div class="tm-size mono">4.1 GB</div>
+            <div class="tm-note">19 downloaded installers in ~/Downloads</div>
+          </div>
+
+          <div class="tm-tile tm-green" id="s4-t7">
+            <div class="tm-top">
+              <span class="tm-name mono">App Logs</span>
+              <span class="tm-kind mono">Safe</span>
+            </div>
+            <div class="tm-size mono">640 MB</div>
+            <div class="tm-note">~/Library/Logs</div>
+          </div>
+        </div>
+
+        <div class="cleaner-footer">
+          <span class="reclaim-stat mono">19.0 GB safe caches ready to reclaim</span>
+          <div class="cleaner-cta-row">
+            <span class="cleaner-pill">Ask Apple Intelligence</span>
+            <span class="cleaner-pill primary">Move Selected to Trash</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="scene-caption-bottom" id="s4-caption">
+        <div class="scene-title">Mac &amp; Dev Cleaner with Finviz Heatmap.</div>
+        <div class="scene-sub">Plain-English safety guidance, safe Move-to-Trash, and on-device storage Q&amp;A.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCENE 5: 4 MORE PLUGINS 2x2 LIVE SHOWCASE (17.0s - 21.5s)
+         ============================================================ -->
+    <section class="clip" id="scene-5" data-start="17.0" data-duration="4.5">
+      <div class="macos-bar">
+        <div class="macos-bar-left">
+          <span class="bold-item">Vela</span>
+          <span>Plugins</span>
+          <span>8 Opt-In Modules</span>
+        </div>
+        <div class="macos-bar-right">
+          <span class="vela-star">✦</span>
+          <span class="mono">0% CPU when off</span>
+        </div>
+      </div>
+
+      <div id="s5-grid">
+        <!-- Card 1: Smart Clipboard -->
+        <div class="mega-plugin-card" id="s5-c1">
+          <div class="mp-header">
+            <span class="mp-title">Smart Clipboard</span>
+            <span class="mp-chip">Vision OCR Search</span>
+          </div>
+          <div class="mp-mock">
+            <div class="mp-search">⌕ Search text, source app, or screenshot OCR…</div>
+            <div class="mp-row">
+              <span>📌 swift test --filter VelaCore</span>
+              <span class="mp-muted mono">Ghostty</span>
+            </div>
+            <div class="mp-row">
+              <span>🖼 Screenshot · "API_LIMIT_429"</span>
+              <span class="mp-muted mono">OCR match</span>
+            </div>
+          </div>
+          <div class="mp-muted">Pin snippets · Plain-text copy · Password managers auto-skipped</div>
+        </div>
+
+        <!-- Card 2: Phone Companion -->
+        <div class="mega-plugin-card" id="s5-c2">
+          <div class="mp-header">
+            <span class="mp-title">Phone Companion</span>
+            <span class="mp-chip">AES-256-GCM E2EE</span>
+          </div>
+          <div class="mp-mock">
+            <div class="qr-layout">
+              <div class="qr-box">
+                <span class="qr-cell"></span><span class="qr-cell"></span><span class="qr-cell w"></span><span class="qr-cell"></span><span class="qr-cell"></span>
+                <span class="qr-cell"></span><span class="qr-cell w"></span><span class="qr-cell"></span><span class="qr-cell w"></span><span class="qr-cell"></span>
+                <span class="qr-cell w"></span><span class="qr-cell"></span><span class="qr-cell"></span><span class="qr-cell"></span><span class="qr-cell w"></span>
+                <span class="qr-cell"></span><span class="qr-cell w"></span><span class="qr-cell"></span><span class="qr-cell w"></span><span class="qr-cell"></span>
+                <span class="qr-cell"></span><span class="qr-cell"></span><span class="qr-cell w"></span><span class="qr-cell"></span><span class="qr-cell"></span>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                <div style="font-size:21px; font-weight:700; color:#FFFFFF;">Scan QR for Instant Wi-Fi Dashboard</div>
+                <div class="mp-muted">Approve agent commands from your phone over 5G via ntfy, Telegram, Tailscale, or Vercel.</div>
+              </div>
+            </div>
+          </div>
+          <div class="mp-muted">$0 push alerts · End-to-end encrypted relay</div>
+        </div>
+
+        <!-- Card 3: Local Dev Ports -->
+        <div class="mega-plugin-card" id="s5-c3">
+          <div class="mp-header">
+            <span class="mp-title">Local Dev Ports</span>
+            <span class="mp-chip">Auto-Detect</span>
+          </div>
+          <div class="mp-mock">
+            <div class="mp-row">
+              <span class="mono"><span class="dot" style="background:#34D399; margin-right:10px;"></span>:3000 Node / Next.js</span>
+              <span class="mini-btn-open">Open</span>
+            </div>
+            <div class="mp-row">
+              <span class="mono"><span class="dot" style="background:#34D399; margin-right:10px;"></span>:5173 Bun / Vite</span>
+              <span class="mini-btn-open">Open</span>
+            </div>
+            <div class="mp-row">
+              <span class="mono"><span class="dot" style="background:#34D399; margin-right:10px;"></span>:8000 Python API</span>
+              <span class="mini-btn-open">Open</span>
+            </div>
+          </div>
+          <div class="mp-muted">1-click Open in any browser or Kill runaway localhost ports</div>
+        </div>
+
+        <!-- Card 4: Voice Scratchpad -->
+        <div class="mega-plugin-card" id="s5-c4">
+          <div class="mp-header">
+            <span class="mp-title">Voice Scratchpad</span>
+            <span class="mp-chip">Dictate → Agent</span>
+          </div>
+          <div class="mp-mock">
+            <div class="mp-row">
+              <span style="color:#6EA8FF; font-weight:700;">🎙 Dictating prompt…</span>
+              <span class="mp-muted mono">Pinned</span>
+            </div>
+            <div style="font-size:19px; color:#FFFFFF; line-height:1.35;">
+              "Refactor WebSocket reconnect backoff and add unit tests for offline queue."
+            </div>
+          </div>
+          <div class="mp-muted">Jot or dictate prompts in the notch · Copy to any agent in 1 click</div>
+        </div>
+      </div>
+
+      <div class="scene-caption-bottom" id="s5-caption">
+        <div class="scene-title">8 modular plugins. 0% CPU when uninstalled.</div>
+        <div class="scene-sub">Install or remove any plugin in one click from Menubar ✦ → Plugins.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SCENE 6: NATIVE SPEED OUTRO (21.5s - 25.0s)
+         ============================================================ -->
+    <section class="clip" id="scene-6" data-start="21.5" data-duration="3.5">
+      <div id="s6-wrap">
+        <div id="s6-glow"></div>
+        <img id="s6-logo" src="assets/vela-logo.png" alt="Vela app icon" />
+        <div id="s6-wordmark">Vela</div>
+        <div id="s6-tagline">Your MacBook notch, upgraded for AI workflows.</div>
+        <div id="s6-specs">
+          <span class="spec-pill mono">~1.5 MB</span>
+          <span class="spec-pill mono">8 Opt-In Plugins</span>
+          <span class="spec-pill mono">Swift 6 + Apple Silicon</span>
+          <span class="spec-pill accent mono">⌃⌥Space</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         AUDIO TRACKS (Music + Motion-Matched SFX)
+         ============================================================ -->
+    <audio id="bgm-main" src="assets/music/happy-beats-business-moves-vol-11-by-ende-dot-app.mp3"
+           data-start="0" data-duration="25" data-volume="0.32" data-fade-in="0.4" data-fade-out="1.4"></audio>
+
+    <!-- Scene 1: Hotkey press + thunder wake -->
+    <audio id="sfx-s1-click" src="assets/sfx/interface/click_002.ogg" data-start="1.55" data-duration="0.05" data-volume="0.42"></audio>
+    <audio id="sfx-s1-switch" src="assets/sfx/interface/switch_004.ogg" data-start="1.65" data-duration="0.2" data-volume="0.36"></audio>
+
+    <!-- Scene 2: Agent cards + inline Allow click -->
+    <audio id="sfx-s2-card-1" src="assets/sfx/casino/card-place-1.ogg" data-start="4.10" data-duration="0.25" data-volume="0.30"></audio>
+    <audio id="sfx-s2-card-2" src="assets/sfx/casino/card-place-2.ogg" data-start="4.50" data-duration="0.25" data-volume="0.30"></audio>
+    <audio id="sfx-s2-allow" src="assets/sfx/interface/click_003.ogg" data-start="6.45" data-duration="0.05" data-volume="0.44"></audio>
+
+    <!-- Scene 3: Meeting transcriber lines -->
+    <audio id="sfx-s3-enter" src="assets/sfx/impact/impactSoft_medium_001.ogg" data-start="8.05" data-duration="0.19" data-volume="0.34"></audio>
+    <audio id="sfx-s3-drop" src="assets/sfx/interface/drop_002.ogg" data-start="9.65" data-duration="0.19" data-volume="0.30"></audio>
+
+    <!-- Scene 4: Finviz heatmap reveal -->
+    <audio id="sfx-s4-slide" src="assets/sfx/casino/card-slide-2.ogg" data-start="12.65" data-duration="0.25" data-volume="0.32"></audio>
+    <audio id="sfx-s4-tile" src="assets/sfx/casino/card-place-3.ogg" data-start="13.45" data-duration="0.25" data-volume="0.28"></audio>
+
+    <!-- Scene 5: 2x2 Plugin grid -->
+    <audio id="sfx-s5-slide" src="assets/sfx/casino/card-place-1.ogg" data-start="17.30" data-duration="0.25" data-volume="0.30"></audio>
+    <audio id="sfx-s5-drop" src="assets/sfx/interface/drop_002.ogg" data-start="18.10" data-duration="0.19" data-volume="0.30"></audio>
+
+    <!-- Scene 6: Final logo resonant bell -->
+    <audio id="sfx-s6-bell" src="assets/sfx/impact/impactBell_heavy_000.ogg" data-start="21.85" data-duration="1.48" data-volume="0.24"></audio>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // ============================================================
+    // SCENE 1 (0.0s - 3.7s): Dead Notch -> ⌃⌥Space -> Thunder Wake
+    // ============================================================
+    tl.fromTo("#s1-headline",
+      { opacity: 0, y: 26 },
+      { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" },
+      0.15
+    );
+    tl.fromTo("#s1-keycap-row",
+      { opacity: 0, y: 18, scale: 0.94 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: "power2.out" },
+      1.05
+    );
+    tl.to("#s1-keycap", { scale: 0.92, duration: 0.08, ease: "power2.in" }, 1.52);
+    tl.to("#s1-keycap", { scale: 1.0, duration: 0.18, ease: "back.out(2)" }, 1.60);
+
+    tl.to("#s1-notch", { width: 620, duration: 0.42, ease: "back.out(1.4)" }, 1.60);
+    tl.to("#s1-notch-halo", { opacity: 1, duration: 0.35, ease: "power2.out" }, 1.60);
+    tl.set("#s1-thunder-svg", { opacity: 1 }, 1.60);
+    tl.to(["#s1-bolt-glow", "#s1-bolt-core"], {
+      strokeDashoffset: 0,
+      duration: 0.55,
+      ease: "power2.out"
+    }, 1.60);
+    tl.to("#s1-thunder-svg", { opacity: 0.45, duration: 0.6, ease: "power2.inOut" }, 2.45);
+    tl.fromTo(["#s1-wing-left", "#s1-wing-right"],
+      { opacity: 0, y: 6 },
+      { opacity: 1, y: 0, duration: 0.32, ease: "power2.out" },
+      1.85
+    );
+    tl.fromTo("#s1-until",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      1.95
+    );
+
+    // ============================================================
+    // SCENE 2 (3.7s - 8.0s): Multi-Agent Hub + Inline Allow Click
+    // ============================================================
+    tl.fromTo("#s2-notch",
+      { opacity: 0, y: -32, scale: 0.96 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "power3.out" },
+      3.70
+    );
+    tl.fromTo("#s2-caption",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      3.85
+    );
+    tl.fromTo("#s2-card-1", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.32, ease: "power3.out" }, 4.05);
+    tl.fromTo("#s2-card-2", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.32, ease: "power3.out" }, 4.40);
+    tl.fromTo("#s2-card-3", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.32, ease: "power3.out" }, 4.75);
+
+    // Live click on ✓ Allow ⌘↩ at 6.45s
+    tl.to("#s2-allow-btn", { scale: 0.92, duration: 0.08, ease: "power2.in" }, 6.38);
+    tl.to("#s2-allow-btn", { scale: 1.04, duration: 0.12, ease: "power2.out" }, 6.46);
+    tl.to("#s2-approve-btns", { opacity: 0, duration: 0.14, ease: "power2.in" }, 6.56);
+    tl.set("#s2-approve-btns", { visibility: "hidden" }, 6.70);
+    tl.fromTo("#s2-approved-pill",
+      { opacity: 0, visibility: "hidden" },
+      { opacity: 1, visibility: "visible", duration: 0.22, ease: "power2.out" },
+      6.70
+    );
+
+    // ============================================================
+    // SCENE 3 (8.0s - 12.6s): Meeting Transcriber + Diarization
+    // ============================================================
+    tl.fromTo("#s3-notch",
+      { opacity: 0, y: -32, scale: 0.96 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "power3.out" },
+      8.00
+    );
+    tl.fromTo("#s3-caption",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      8.15
+    );
+    tl.fromTo("#s3-t1", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 8.45);
+    tl.fromTo("#s3-t2", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 9.05);
+    tl.fromTo("#s3-t3", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 9.65);
+
+    // ============================================================
+    // SCENE 4 (12.6s - 17.0s): Finviz-Style Storage Heatmap
+    // ============================================================
+    tl.fromTo("#s4-window",
+      { opacity: 0, y: 24, scale: 0.97 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "power3.out" },
+      12.60
+    );
+    tl.fromTo("#s4-caption",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      12.75
+    );
+    tl.fromTo("#s4-t1", { opacity: 0, scale: 0.95 }, { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }, 12.95);
+    tl.fromTo("#s4-t2", { opacity: 0, scale: 0.95 }, { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }, 13.10);
+    tl.fromTo("#s4-t3", { opacity: 0, scale: 0.95 }, { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }, 13.25);
+    tl.fromTo(["#s4-t4", "#s4-t5"], { opacity: 0, scale: 0.95 }, { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }, 13.40);
+    tl.fromTo(["#s4-t6", "#s4-t7"], { opacity: 0, scale: 0.95 }, { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }, 13.55);
+    // Gentle highlight breath on Xcode DerivedData tile during hold
+    tl.to("#s4-t1", { scale: 1.02, duration: 0.4, ease: "sine.inOut" }, 15.00);
+    tl.to("#s4-t1", { scale: 1.0, duration: 0.4, ease: "sine.inOut" }, 15.40);
+
+    // ============================================================
+    // SCENE 5 (17.0s - 21.5s): 4 More Modular Plugins 2x2 Grid
+    // ============================================================
+    tl.fromTo("#s5-caption",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      17.10
+    );
+    tl.fromTo("#s5-c1", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.34, ease: "power3.out" }, 17.20);
+    tl.fromTo("#s5-c2", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.34, ease: "power3.out" }, 17.48);
+    tl.fromTo("#s5-c3", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.34, ease: "power3.out" }, 17.76);
+    tl.fromTo("#s5-c4", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.34, ease: "power3.out" }, 18.04);
+
+    // ============================================================
+    // SCENE 6 (21.5s - 25.0s): Native Speed Outro
+    // ============================================================
+    tl.fromTo("#s6-glow",
+      { opacity: 0, scale: 0.85 },
+      { opacity: 1, scale: 1, duration: 0.6, ease: "power2.out" },
+      21.55
+    );
+    tl.fromTo("#s6-logo",
+      { opacity: 0, y: 24, scale: 0.9 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.45, ease: "back.out(1.4)" },
+      21.65
+    );
+    tl.fromTo("#s6-wordmark",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      21.85
+    );
+    tl.fromTo("#s6-tagline",
+      { opacity: 0, y: 18 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      22.05
+    );
+    tl.fromTo("#s6-specs",
+      { opacity: 0, y: 18 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      22.25
+    );
+
+    window.__timelines = window.__timelines || {};
+    window.__timelines["root"] = tl;
+  </script>
+</body>
+</html>
