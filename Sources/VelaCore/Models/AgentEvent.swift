@@ -213,6 +213,68 @@ public enum NotchDisplayMode: Equatable, Sendable {
     case expandedHub
 }
 
+public enum NotchShapeStyle: String, CaseIterable, Identifiable, Sendable {
+    case notch = "notch"
+    case square = "square"
+    case pill = "pill"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .notch: return "Notch"
+        case .square: return "Square"
+        case .pill: return "Floating Pill"
+        }
+    }
+
+    public var sfSymbol: String {
+        switch self {
+        case .notch: return "macbook"
+        case .square: return "square"
+        case .pill: return "capsule"
+        }
+    }
+}
+
+public enum NotchSizePreset: String, CaseIterable, Identifiable, Sendable {
+    case compact = "compact"
+    case standard = "default"
+    case wide = "wide"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .compact: return "Compact"
+        case .standard: return "Default"
+        case .wide: return "Wide"
+        }
+    }
+
+    public var widthOffset: Double {
+        switch self {
+        case .compact: return -36
+        case .standard: return 0
+        case .wide: return 110
+        }
+    }
+
+    public var heightOffset: Double {
+        switch self {
+        case .compact: return -20
+        case .standard: return 0
+        case .wide: return 56
+        }
+    }
+}
+
+public enum NotchInlineDrawer: String, Equatable, Sendable {
+    case none
+    case plugins
+    case appearance
+}
+
 public enum HubTab: String, CaseIterable, Identifiable, Sendable {
     case activity = "Activity"
     case browsers = "Browsers"

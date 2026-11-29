@@ -21,6 +21,9 @@ public final class SetupWindowController {
 
         let contentView = SetupPermissionsView(store: store, onDone: { [weak self] in
             self?.window?.close()
+            if let store = self?.store, !store.hasCompletedOnboardingTour {
+                store.startOnboardingTour()
+            }
         })
         let hosting = NSHostingView(rootView: contentView)
 

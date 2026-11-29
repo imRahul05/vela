@@ -36,7 +36,7 @@ struct ActivityTabView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 168)
+                .frame(maxHeight: .infinity)
 
                 HStack {
                     Text(store.activeWorkingCount > 0
@@ -176,9 +176,38 @@ struct ActivityTabView: View {
                 .foregroundStyle(.white.opacity(0.45))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
+
+            HStack(spacing: 8) {
+                Button {
+                    store.sendDemoAlert()
+                } label: {
+                    Label("Try Demo Alert", systemImage: "bell.badge")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#6EA8FF"))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(hex: "#6EA8FF").opacity(0.14), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.startOnboardingTour()
+                } label: {
+                    Label("Quick Guide", systemImage: "book.pages")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 22)
+        .padding(.vertical, 16)
     }
 }
 

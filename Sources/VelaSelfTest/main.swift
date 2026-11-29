@@ -649,6 +649,45 @@ struct VelaSelfTest {
         check("MeetingTranscriberService filters laptop speaker echo bleed & formats starred Speaker labels",
               detectedEcho && allowedUnique && starHTML.contains("⭐ <b>Speaker 1</b>"))
 
+        // 36. Notch shape styles, size presets, drag clamping & reset
+        let notchAppearanceOK = await MainActor.run { () -> Bool in
+            let prevStyle = bounceStore.notchShapeStyle
+            let prevW = bounceStore.notchWidthOffset
+            let prevH = bounceStore.notchHeightOffset
+            defer {
+                bounceStore.notchShapeStyle = prevStyle
+                bounceStore.notchWidthOffset = prevW
+                bounceStore.notchHeightOffset = prevH
+            }
+            bounceStore.notchShapeStyle = .square
+            bounceStore.applyNotchSizePreset(.wide)
+            let isWide = bounceStore.activeNotchSizePreset == .wide
+            bounceStore.adjustNotchSize(widthDelta: 999, heightDelta: 999)
+            let isClamped = bounceStore.notchWidthOffset == 340 && bounceStore.notchHeightOffset == 280 && bounceStore.activeNotchSizePreset == nil
+            bounceStore.resetNotchSize()
+            let isReset = bounceStore.activeNotchSizePreset == .standard && bounceStore.notchWidthOffset == 0 && bounceStore.notchHeightOffset == 0
+            return bounceStore.notchShapeStyle == .square && isWide && isClamped && isReset
+        }
+        check("VelaStore notch shape styles, size presets, drag clamping & reset work cleanly", notchAppearanceOK)
+
+        // 37. 3-step first-run onboarding tour state machine
+        let tourOK = await MainActor.run { () -> Bool in
+            let prevDone = UserDefaults.standard.bool(forKey: "vela.onboarding.completed")
+            defer {
+                UserDefaults.standard.set(prevDone, forKey: "vela.onboarding.completed")
+            }
+            bounceStore.startOnboardingTour()
+            let s0 = bounceStore.isShowingOnboardingTour && bounceStore.onboardingStep == 0 && bounceStore.displayMode == .expandedHub
+            bounceStore.advanceOnboardingTour()
+            let s1 = bounceStore.onboardingStep == 1
+            bounceStore.advanceOnboardingTour()
+            let s2 = bounceStore.onboardingStep == 2
+            bounceStore.advanceOnboardingTour()
+            let sDone = !bounceStore.isShowingOnboardingTour && bounceStore.hasCompletedOnboardingTour
+            return s0 && s1 && s2 && sDone
+        }
+        check("VelaStore 3-step onboarding guided tour advances and completes cleanly", tourOK)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

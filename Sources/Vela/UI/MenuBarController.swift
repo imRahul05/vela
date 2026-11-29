@@ -119,6 +119,41 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         setupItem.target = self
         menu.addItem(setupItem)
 
+        let tourItem = NSMenuItem(title: "Quick Start Guide (3-Step Tour)", action: #selector(startQuickGuide), keyEquivalent: "")
+        tourItem.target = self
+        menu.addItem(tourItem)
+
+        // Notch Appearance Submenu (Shape & Size)
+        let appearanceMenu = NSMenu()
+        let shapeHeader = NSMenuItem(title: "Notch Shape", action: nil, keyEquivalent: "")
+        shapeHeader.isEnabled = false
+        appearanceMenu.addItem(shapeHeader)
+        for style in NotchShapeStyle.allCases {
+            let item = NSMenuItem(title: style.displayName, action: #selector(selectNotchShape(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = style.rawValue
+            item.state = (store.notchShapeStyle == style) ? .on : .off
+            appearanceMenu.addItem(item)
+        }
+        appearanceMenu.addItem(.separator())
+        let sizeHeader = NSMenuItem(title: "Notch Size (or drag bottom-right corner)", action: nil, keyEquivalent: "")
+        sizeHeader.isEnabled = false
+        appearanceMenu.addItem(sizeHeader)
+        for preset in NotchSizePreset.allCases {
+            let item = NSMenuItem(title: preset.displayName, action: #selector(selectNotchSize(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (store.activeNotchSizePreset == preset) ? .on : .off
+            appearanceMenu.addItem(item)
+        }
+        let resetSizeItem = NSMenuItem(title: "Reset to Auto Size", action: #selector(resetNotchSize), keyEquivalent: "")
+        resetSizeItem.target = self
+        appearanceMenu.addItem(resetSizeItem)
+
+        let appearanceRoot = NSMenuItem(title: "Notch Appearance", action: nil, keyEquivalent: "")
+        appearanceRoot.submenu = appearanceMenu
+        menu.addItem(appearanceRoot)
+
         // Shortcuts & Gestures Quick Reference Submenu
         let shortcutsMenu = NSMenu()
         let shortcutRows: [String] = [
@@ -380,6 +415,27 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                 alert.runModal()
             }
         }
+    }
+
+    @objc private func startQuickGuide() {
+        store.startOnboardingTour()
+    }
+
+    @objc private func selectNotchShape(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let style = NotchShapeStyle(rawValue: raw) else { return }
+        store.notchShapeStyle = style
+    }
+
+    @objc private func selectNotchSize(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = NotchSizePreset(rawValue: raw) else { return }
+        store.applyNotchSizePreset(preset)
+        store.expand()
+    }
+
+    @objc private func resetNotchSize() {
+        store.resetNotchSize()
     }
 
     @objc private func quitApp() {
