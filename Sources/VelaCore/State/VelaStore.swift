@@ -114,6 +114,9 @@ public final class VelaStore {
     public private(set) var meetingSegments: [MeetingTranscriptSegment] = []
     public private(set) var liveYouTranscript: String = ""
     public private(set) var liveMeetingTranscript: String = ""
+    public private(set) var meetingAudioLevel: Double = 0
+    public private(set) var meetingRemoteAudioLevel: Double = 0
+    public private(set) var isSystemAudioActive: Bool = false
     public private(set) var isSummarizingMeeting: Bool = false
     public private(set) var meetingStatusMessage: String?
     public private(set) var lastSavedMeetingNote: SavedMeetingNote?
@@ -422,7 +425,7 @@ public final class VelaStore {
         lastSavedMeetingNote = nil
         meetingStatusMessage = "Starting on-device transcription…"
 
-        let started = await meetingService.startRecording(
+        let result = await meetingService.startRecording(
             onTranscript: { [weak self] speaker, text, isFinal in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -441,17 +444,32 @@ public final class VelaStore {
                 Task { @MainActor [weak self] in
                     self?.meetingStatusMessage = status
                 }
+            },
+            onAudioLevel: { [weak self] speaker, level in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if speaker == .you {
+                        self.meetingAudioLevel = level
+                    } else {
+                        self.meetingRemoteAudioLevel = level
+                    }
+                }
             }
         )
 
-        isRecordingMeeting = started
-        meetingStartedAt = started ? Date() : nil
+        isRecordingMeeting = result.started
+        isSystemAudioActive = result.systemAudioActive
+        meetingStartedAt = result.started ? Date() : nil
     }
 
     public func stopMeetingAndSaveToNotes() async {
         guard isRecordingMeeting else { return }
-        meetingService.stopRecording()
+        meetingStatusMessage = "Finishing transcription…"
+        await meetingService.finishRecordingGracefully()
         isRecordingMeeting = false
+        isSystemAudioActive = false
+        meetingAudioLevel = 0
+        meetingRemoteAudioLevel = 0
 
         // Flush any in-progress live lines into final segments
         if !liveYouTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

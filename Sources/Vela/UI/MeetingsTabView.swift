@@ -9,10 +9,8 @@ struct MeetingsTabView: View {
             // Top bar: Detected meeting / Recording state + Start / Stop button
             HStack(spacing: 8) {
                 if store.isRecordingMeeting {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Color(hex: "#EF4444"))
-                            .frame(width: 8, height: 8)
+                    HStack(spacing: 7) {
+                        MeetingRecWaveView(audioLevel: store.meetingAudioLevel)
                         Text(store.detectedMeeting?.appName ?? "Recording")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.white)
@@ -85,6 +83,48 @@ struct MeetingsTabView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isSummarizingMeeting)
+                }
+            }
+
+            if store.isRecordingMeeting {
+                HStack(spacing: 10) {
+                    // Live Mic (You) meter
+                    HStack(spacing: 5) {
+                        Text("You")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color(hex: "#38BDF8"))
+                        ProgressView(value: store.meetingAudioLevel)
+                            .tint(Color(hex: "#38BDF8"))
+                            .frame(width: 54)
+                    }
+
+                    // Live System Audio (Meeting) meter OR 1-click permission button
+                    if store.isSystemAudioActive {
+                        HStack(spacing: 5) {
+                            Text("Meeting")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(Color(hex: "#34D399"))
+                            ProgressView(value: store.meetingRemoteAudioLevel)
+                                .tint(Color(hex: "#34D399"))
+                                .frame(width: 54)
+                        }
+                    } else {
+                        Button {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Text("Enable System Audio →")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#FBBF24"))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color(hex: "#FBBF24").opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Spacer()
                 }
             }
 
