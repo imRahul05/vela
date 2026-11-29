@@ -10,6 +10,35 @@ public final class VelaStore {
     public var selectedTab: HubTab = .activity
     public var isDoNotDisturb: Bool = false
     public var isNotchHidden: Bool = false
+    public var activeInlineDrawer: NotchInlineDrawer = .none
+    public var notchShapeStyle: NotchShapeStyle = .notch {
+        didSet {
+            UserDefaults.standard.set(notchShapeStyle.rawValue, forKey: "vela.notch.shapeStyle")
+        }
+    }
+    public var notchWidthOffset: Double = 0 {
+        didSet {
+            let clamped = min(max(notchWidthOffset, -60), 340)
+            if clamped != notchWidthOffset {
+                notchWidthOffset = clamped
+                return
+            }
+            UserDefaults.standard.set(notchWidthOffset, forKey: "vela.notch.widthOffset")
+        }
+    }
+    public var notchHeightOffset: Double = 0 {
+        didSet {
+            let clamped = min(max(notchHeightOffset, -30), 280)
+            if clamped != notchHeightOffset {
+                notchHeightOffset = clamped
+                return
+            }
+            UserDefaults.standard.set(notchHeightOffset, forKey: "vela.notch.heightOffset")
+        }
+    }
+    public var isShowingOnboardingTour: Bool = false
+    public var onboardingStep: Int = 0
+    public private(set) var hasCompletedOnboardingTour: Bool = false
     public var awayModeEnabled: Bool = false {
         didSet { updateIdleMonitoring() }
     }
@@ -142,6 +171,7 @@ public final class VelaStore {
     public let meetingService: MeetingTranscriberService
     private var phoneServer: PhoneCompanionServer?
     private var gitPollTask: Task<Void, Never>?
+    private var notifiedFailingPRKeys: Set<String> = []
     private var meetingPollTask: Task<Void, Never>?
     private var updatePollTask: Task<Void, Never>?
     private var lastNotifiedMeetingApp: String?
@@ -208,6 +238,7 @@ public final class VelaStore {
 
         refreshBrowsers()
         loadPhoneSettings()
+        loadNotchAppearanceSettings()
         Task {
             self.adapterDescriptors = await registry.allDescriptors()
             self.integrationStatuses = await integrationManager.autoConnectInstalled()
@@ -380,8 +411,38 @@ public final class VelaStore {
     public func refreshOpenPullRequests() async {
         guard isGitPluginInstalled, !isLoadingPullRequests else { return }
         isLoadingPullRequests = true
-        openPullRequests = await gitStatusService.fetchOpenPRs()
+        let fetched = await gitStatusService.fetchOpenPRs()
+        openPullRequests = fetched
         isLoadingPullRequests = false
+        await evaluatePullRequestCIAlerts(for: fetched)
+    }
+
+    /// Surfaces a Notch `.error` alert whenever an open/draft PR's CI checks fail,
+    /// deduplicating repeated polls until the PR recovers and fails again.
+    public func evaluatePullRequestCIAlerts(for prs: [GitPRSummary]) async {
+        let activeFailing = prs.filter { ($0.state == .open || $0.state == .draft) && $0.ciState == .failing }
+        let failingKeys = Set(activeFailing.map { "\($0.repoName)#\($0.number)" })
+
+        // Clear keys for PRs that recovered or were merged/closed so future regressions alert again
+        notifiedFailingPRKeys = notifiedFailingPRKeys.intersection(failingKeys)
+
+        for pr in activeFailing {
+            let key = "\(pr.repoName)#\(pr.number)"
+            guard !notifiedFailingPRKeys.contains(key) else { continue }
+            notifiedFailingPRKeys.insert(key)
+
+            let ciEvent = AgentEvent(
+                sessionId: "github-ci:\(key)",
+                adapterId: "github-ci",
+                sourceName: "GitHub CI",
+                status: .error,
+                title: "CI Failed · \(pr.repoName) #\(pr.number)",
+                message: pr.title,
+                actionURL: pr.url,
+                priority: .urgent
+            )
+            await commitIngestedEvent(ciEvent)
+        }
     }
 
     private func syncOptionalPowerPlugins() async {
@@ -1448,7 +1509,97 @@ public final class VelaStore {
 
     public func collapse() {
         autoDismissTask?.cancel()
+        activeInlineDrawer = .none
         displayMode = .collapsed
+    }
+
+    // MARK: - Notch Appearance, Resizing & First-Run Guided Tour
+
+    private func loadNotchAppearanceSettings() {
+        let defaults = UserDefaults.standard
+        if let rawStyle = defaults.string(forKey: "vela.notch.shapeStyle"),
+           let style = NotchShapeStyle(rawValue: rawStyle) {
+            self.notchShapeStyle = style
+        }
+        if defaults.object(forKey: "vela.notch.widthOffset") != nil {
+            self.notchWidthOffset = defaults.double(forKey: "vela.notch.widthOffset")
+        }
+        if defaults.object(forKey: "vela.notch.heightOffset") != nil {
+            self.notchHeightOffset = defaults.double(forKey: "vela.notch.heightOffset")
+        }
+        self.hasCompletedOnboardingTour = defaults.bool(forKey: "vela.onboarding.completed")
+    }
+
+    public var activeNotchSizePreset: NotchSizePreset? {
+        for preset in NotchSizePreset.allCases {
+            if abs(notchWidthOffset - preset.widthOffset) < 1 && abs(notchHeightOffset - preset.heightOffset) < 1 {
+                return preset
+            }
+        }
+        return nil
+    }
+
+    public func applyNotchSizePreset(_ preset: NotchSizePreset) {
+        notchWidthOffset = preset.widthOffset
+        notchHeightOffset = preset.heightOffset
+    }
+
+    public func adjustNotchSize(widthDelta: Double, heightDelta: Double) {
+        notchWidthOffset = min(max(notchWidthOffset + widthDelta, -60), 340)
+        notchHeightOffset = min(max(notchHeightOffset + heightDelta, -30), 280)
+    }
+
+    public func resetNotchSize() {
+        applyNotchSizePreset(.standard)
+    }
+
+    public func toggleInlineDrawer(_ drawer: NotchInlineDrawer) {
+        if activeInlineDrawer == drawer {
+            activeInlineDrawer = .none
+        } else {
+            activeInlineDrawer = drawer
+            if displayMode != .expandedHub {
+                expand()
+            }
+        }
+    }
+
+    public func startOnboardingTour() {
+        onboardingStep = 0
+        isShowingOnboardingTour = true
+        activeInlineDrawer = .none
+        isNotchHidden = false
+        expand(tab: .activity)
+    }
+
+    public func advanceOnboardingTour() {
+        if onboardingStep < 2 {
+            onboardingStep += 1
+        } else {
+            completeOnboardingTour()
+        }
+    }
+
+    public func completeOnboardingTour() {
+        isShowingOnboardingTour = false
+        hasCompletedOnboardingTour = true
+        UserDefaults.standard.set(true, forKey: "vela.onboarding.completed")
+    }
+
+    public func sendDemoAlert() {
+        let demo = AgentEvent(
+            sessionId: "demo-\(UUID().uuidString.prefix(6))",
+            adapterId: "claude-code",
+            sourceName: "Claude Code",
+            status: .done,
+            title: "Demo: Auth refactor finished",
+            message: "All 24 tests passed. Click the notch anytime to inspect live sessions.",
+            actionURL: URL(string: "https://rhl-ai.com/products/vela"),
+            priority: .normal
+        )
+        Task {
+            await ingest(event: demo)
+        }
     }
 
     public func expand(tab: HubTab? = nil) {

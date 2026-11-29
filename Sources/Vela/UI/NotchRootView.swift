@@ -10,6 +10,9 @@ struct NotchRootView: View {
 
     @State private var isHoveringCollapsed = false
     @State private var isHoveringAlert = false
+    @State private var isHoveringResizeHandle = false
+    @State private var liveDragWidthDelta: CGFloat = 0
+    @State private var liveDragHeightDelta: CGFloat = 0
 
     private var activeDisplay: DisplayOption? {
         displayManager.activeDisplay
@@ -84,38 +87,66 @@ struct NotchRootView: View {
     }
 
     /// Expanded width guarantees generous left & right wings on either side of the physical camera notch
-    /// and ensures all installed plugin tabs fit on a single crisp line with zero text wrapping.
-    private var expandedWidth: CGFloat {
+    /// and ensures all installed plugin tabs + the `+` plugins button fit on a single crisp line.
+    private var baseExpandedWidth: CGFloat {
         let tabCount = store.visibleTabs.count
-        let minForTabs: CGFloat = tabCount >= 7 ? 584 : (tabCount == 6 ? 548 : (tabCount == 5 ? 508 : 484))
-        return hasHardwareNotch ? max(minForTabs, notchWidth + 286) : max(minForTabs - 20, 448)
+        let minForTabs: CGFloat = tabCount >= 7 ? 612 : (tabCount == 6 ? 574 : (tabCount == 5 ? 532 : 504))
+        return hasHardwareNotch ? max(minForTabs, notchWidth + 306) : max(minForTabs - 16, 468)
     }
 
-    private var expandedHeight: CGFloat {
+    private var expandedWidth: CGFloat {
+        let minAllowed = max(440, baseExpandedWidth - 48)
+        let maxAllowed: CGFloat = 880
+        let proposed = baseExpandedWidth + CGFloat(store.notchWidthOffset) + liveDragWidthDelta
+        return min(max(proposed, minAllowed), maxAllowed)
+    }
+
+    private var baseExpandedHeight: CGFloat {
         let updateExtra: CGFloat = store.shouldShowUpdateBanner ? 38 : 0
+        let tourExtra: CGFloat = store.isShowingOnboardingTour ? 88 : 0
+        let drawerExtra: CGFloat
+        switch store.activeInlineDrawer {
+        case .none: drawerExtra = 0
+        case .plugins: drawerExtra = 216
+        case .appearance: drawerExtra = 186
+        }
+        let extra = updateExtra + tourExtra + drawerExtra
         switch store.selectedTab {
         case .activity:
             let count = max(store.orderedSessions.count, store.events.count)
             let gitExtra: CGFloat = store.isGitPluginInstalled ? 44 : 0
             if count == 0 {
-                return 208 + gitExtra + updateExtra
+                return 224 + gitExtra + extra
             }
-            return min(364, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra + updateExtra)
+            return min(364, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra) + extra
         case .browsers:
-            return (store.activeTabPeekEnabled ? 236 : 196) + updateExtra
+            return (store.activeTabPeekEnabled ? 236 : 196) + extra
         case .ask:
-            return 192 + updateExtra
+            return 192 + extra
         case .clipboard:
-            return (store.filteredClipboardItems.isEmpty ? 206 : 302) + updateExtra
+            return (store.filteredClipboardItems.isEmpty ? 206 : 302) + extra
         case .meetings:
-            return ((store.isRecordingMeeting || !store.meetingSegments.isEmpty) ? 286 : 222) + updateExtra
+            return ((store.isRecordingMeeting || !store.meetingSegments.isEmpty) ? 286 : 222) + extra
         case .ports:
-            return (store.listeningPorts.isEmpty ? 204 : 292) + updateExtra
+            return (store.listeningPorts.isEmpty ? 204 : 292) + extra
         case .notes:
-            return (store.scratchpadNotes.isEmpty ? 206 : 292) + updateExtra
+            return (store.scratchpadNotes.isEmpty ? 206 : 292) + extra
         case .clean:
-            return (store.cleanerResults.isEmpty ? 214 : 308) + updateExtra
+            return (store.cleanerResults.isEmpty ? 214 : 308) + extra
         }
+    }
+
+    private var expandedHeight: CGFloat {
+        let proposed = baseExpandedHeight + CGFloat(store.notchHeightOffset) + liveDragHeightDelta
+        return min(max(proposed, 184), 640)
+    }
+
+    private var isFloatingPill: Bool {
+        store.notchShapeStyle == .pill
+    }
+
+    private var floatingTopOffset: CGFloat {
+        isFloatingPill ? 6 : 0
     }
 
     private var compactAlertWidth: CGFloat {
@@ -175,11 +206,34 @@ struct NotchRootView: View {
     }
 
     private var bottomCornerRadius: CGFloat {
-        switch store.displayMode {
-        case .collapsed: return 14
-        case .compactAlert: return 20
-        case .expandedHub: return 24
+        switch store.notchShapeStyle {
+        case .square:
+            switch store.displayMode {
+            case .collapsed: return 4
+            case .compactAlert: return 6
+            case .expandedHub: return 8
+            }
+        case .pill:
+            switch store.displayMode {
+            case .collapsed: return 14
+            case .compactAlert: return 18
+            case .expandedHub: return 20
+            }
+        case .notch:
+            switch store.displayMode {
+            case .collapsed: return 14
+            case .compactAlert: return 20
+            case .expandedHub: return 24
+            }
         }
+    }
+
+    private var topCornerRadius: CGFloat {
+        isFloatingPill ? bottomCornerRadius : 0
+    }
+
+    private var totalPanelHeight: CGFloat {
+        targetHeight + floatingTopOffset
     }
 
     private var morphSpring: Animation {
@@ -188,10 +242,10 @@ struct NotchRootView: View {
 
     var body: some View {
         let shape = UnevenRoundedRectangle(
-            topLeadingRadius: 0,
+            topLeadingRadius: topCornerRadius,
             bottomLeadingRadius: bottomCornerRadius,
             bottomTrailingRadius: bottomCornerRadius,
-            topTrailingRadius: 0,
+            topTrailingRadius: topCornerRadius,
             style: .continuous
         )
 
@@ -212,7 +266,7 @@ struct NotchRootView: View {
 
                 // 3. Expanded hub (fixed inner width prevents text jump/reflow during spring morph)
                 expandedHubContent
-                    .frame(width: expandedWidth, alignment: .top)
+                    .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
                     .opacity(store.displayMode == .expandedHub ? 1 : 0)
                     .scaleEffect(store.displayMode == .expandedHub ? 1 : 0.97, anchor: .top)
                     .allowsHitTesting(store.displayMode == .expandedHub)
@@ -234,6 +288,11 @@ struct NotchRootView: View {
                     surgeTrigger: store.chargingSurgeCount
                 )
             )
+            .overlay(alignment: .bottomTrailing) {
+                if store.displayMode == .expandedHub {
+                    resizeCornerHandle
+                }
+            }
             .shadow(
                 color: store.showsThunderBurst
                     ? Color(hex: "#38BDF8").opacity(store.displayMode == .collapsed ? 0.34 : 0.42)
@@ -241,9 +300,13 @@ struct NotchRootView: View {
                 radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 10 : 6) : 20,
                 y: store.displayMode == .collapsed ? 2 : 10
             )
-            .animation(morphSpring, value: store.displayMode)
-            .animation(morphSpring, value: store.selectedTab)
+            .padding(.top, floatingTopOffset)
+            .animation(liveDragWidthDelta == 0 && liveDragHeightDelta == 0 ? morphSpring : nil, value: store.displayMode)
+            .animation(liveDragWidthDelta == 0 && liveDragHeightDelta == 0 ? morphSpring : nil, value: store.selectedTab)
             .animation(morphSpring, value: store.events.count)
+            .animation(morphSpring, value: store.notchShapeStyle)
+            .animation(morphSpring, value: store.activeInlineDrawer)
+            .animation(morphSpring, value: store.isShowingOnboardingTour)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isHoveringCollapsed)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.overallStatus)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.activeWorkingCount)
@@ -253,12 +316,12 @@ struct NotchRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
-            onPreferredSizeChange(CGSize(width: targetWidth, height: targetHeight))
+            onPreferredSizeChange(CGSize(width: targetWidth, height: totalPanelHeight))
         }
         .onChange(of: targetWidth) { _, newW in
-            onPreferredSizeChange(CGSize(width: newW, height: targetHeight))
+            onPreferredSizeChange(CGSize(width: newW, height: totalPanelHeight))
         }
-        .onChange(of: targetHeight) { _, newH in
+        .onChange(of: totalPanelHeight) { _, newH in
             onPreferredSizeChange(CGSize(width: targetWidth, height: newH))
         }
     }
@@ -579,6 +642,24 @@ struct NotchRootView: View {
                     }
 
                     Button {
+                        withAnimation(morphSpring) {
+                            store.toggleInlineDrawer(.appearance)
+                        }
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF") : .white.opacity(0.62))
+                            .frame(width: 24, height: 24)
+                            .background(
+                                (store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF").opacity(0.18) : Color.white.opacity(0.08)),
+                                in: Circle()
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Notch Size, Shape & Quick Guide")
+
+                    Button {
                         store.isDoNotDisturb.toggle()
                     } label: {
                         Image(systemName: store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill")
@@ -620,6 +701,12 @@ struct NotchRootView: View {
                 .padding(.trailing, 14)
             }
             .frame(height: notchHeight)
+
+            // First-run interactive 3-step guided tour (replayable anytime from Customize & Guide)
+            if store.isShowingOnboardingTour {
+                onboardingTourBanner
+                    .padding(.horizontal, 14)
+            }
 
             // Prominent top update banner whenever a newer GitHub Release is available
             if let update = store.updateInfo, store.shouldShowUpdateBanner {
@@ -678,7 +765,7 @@ struct NotchRootView: View {
                 .padding(.horizontal, 14)
             }
 
-            // Segmented Pill Navigation (Clean / Clip / Ports / Notes tabs appear dynamically when installed)
+            // Segmented Pill Navigation + direct `+` Plugins picker button
             let isDenseTabs = store.visibleTabs.count >= 6
             HStack(spacing: isDenseTabs ? 3 : 4) {
                 ForEach(store.visibleTabs) { tab in
@@ -712,6 +799,24 @@ struct NotchRootView: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                Button {
+                    withAnimation(morphSpring) {
+                        store.toggleInlineDrawer(.plugins)
+                    }
+                } label: {
+                    Image(systemName: store.activeInlineDrawer == .plugins ? "xmark" : "plus")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399") : .white.opacity(0.72))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399").opacity(0.18) : Color.white.opacity(0.06))
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Install or Remove Plugins (\(store.installedPlugins.count) installed)")
             }
             .padding(3)
             .background(
@@ -719,6 +824,17 @@ struct NotchRootView: View {
                     .fill(Color.white.opacity(0.05))
             )
             .padding(.horizontal, 14)
+
+            // Inline Drawers (Plugins or Appearance & Guide) — stay 100% inside the Notch panel
+            if store.activeInlineDrawer == .plugins {
+                pluginsInlineDrawer
+                    .padding(.horizontal, 14)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            } else if store.activeInlineDrawer == .appearance {
+                appearanceInlineDrawer
+                    .padding(.horizontal, 14)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             // Active Tab Content
             Group {
@@ -741,8 +857,396 @@ struct NotchRootView: View {
                     CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, 14)
             .padding(.bottom, 14)
         }
+    }
+
+    // MARK: - First-Run 3-Step Guided Tour Banner
+    private var onboardingTourBanner: some View {
+        let step = min(max(store.onboardingStep, 0), 2)
+        let titles = [
+            "1/3 · Welcome to Your Notch Hub",
+            "2/3 · Live AI Agents & Ask Bar",
+            "3/3 · Plugins & Custom Notch"
+        ]
+        let details = [
+            "Click the notch or press \(shortcutLabel) anytime. Swipe with 2 fingers or press ⌘1–⌘7 to switch tabs.",
+            "Claude Code, Antigravity & Codex appear live with 1-click Allow/Deny. Use Ask for on-device Apple Intelligence.",
+            "Click + in the tab bar to toggle Meeting Transcriber, Clipboard & more — or click the sliders / drag the bottom-right corner to resize."
+        ]
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkle.magnifyingglass")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#6EA8FF"))
+                Text(titles[step])
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    withAnimation(morphSpring) {
+                        store.completeOnboardingTour()
+                    }
+                } label: {
+                    Text("Skip")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(details[step])
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.74))
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                if step == 1 {
+                    Button {
+                        store.sendDemoAlert()
+                    } label: {
+                        Label("Try Demo Alert", systemImage: "bell.badge")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#6EA8FF"))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color(hex: "#6EA8FF").opacity(0.16), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if step == 2 {
+                    Button {
+                        withAnimation(morphSpring) {
+                            store.activeInlineDrawer = .plugins
+                        }
+                    } label: {
+                        Label("Open Plugins", systemImage: "plus.circle")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#34D399"))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color(hex: "#34D399").opacity(0.16), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { idx in
+                        Circle()
+                            .fill(idx == step ? Color(hex: "#6EA8FF") : Color.white.opacity(0.22))
+                            .frame(width: 5, height: 5)
+                    }
+                }
+
+                Button {
+                    withAnimation(morphSpring) {
+                        store.advanceOnboardingTour()
+                    }
+                } label: {
+                    Text(step < 2 ? "Next →" : "Done")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3.5)
+                        .background(Color(hex: "#6EA8FF"), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(Color(hex: "#6EA8FF").opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color(hex: "#6EA8FF").opacity(0.32), lineWidth: 0.75)
+        )
+    }
+
+    // MARK: - Inline Plugins Manager Drawer (`+` Button)
+    private var pluginsInlineDrawer: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("Opt-In Plugins (\(store.installedPlugins.count)/\(BuiltInPluginTemplates.allTemplates.count))", systemImage: "puzzlepiece.extension.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                Spacer()
+                Text("0% CPU until enabled")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.42))
+                Button {
+                    withAnimation(morphSpring) {
+                        store.activeInlineDrawer = .none
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 5) {
+                    ForEach(BuiltInPluginTemplates.allTemplates, id: \.id) { template in
+                        let installed = store.isPluginInstalled(template.id)
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(template.name)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                Text(template.description)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.white.opacity(0.5))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 6)
+                            Button {
+                                Task {
+                                    if installed {
+                                        await store.removePlugin(id: template.id)
+                                    } else {
+                                        if template.id == BuiltInPluginTemplates.diarizationPluginId && !store.isMeetingsPluginInstalled {
+                                            await store.installPlugin(BuiltInPluginTemplates.meetingsManifest)
+                                        }
+                                        await store.installPlugin(template)
+                                    }
+                                }
+                            } label: {
+                                Text(installed ? "Installed" : "Install")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(installed ? Color(hex: "#34D399") : .black)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        installed ? Color(hex: "#34D399").opacity(0.16) : Color.white.opacity(0.9),
+                                        in: Capsule()
+                                    )
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+            .frame(height: 162)
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
+        )
+    }
+
+    // MARK: - Inline Appearance & Quick Guide Drawer (`slider.horizontal.3` Button)
+    private var appearanceInlineDrawer: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("Notch Shape, Size & Guide", systemImage: "slider.horizontal.3")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                Spacer()
+                Button {
+                    withAnimation(morphSpring) {
+                        store.activeInlineDrawer = .none
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Shape Row
+            HStack(spacing: 6) {
+                Text("Shape")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 42, alignment: .leading)
+                ForEach(NotchShapeStyle.allCases) { style in
+                    let active = store.notchShapeStyle == style
+                    Button {
+                        withAnimation(morphSpring) {
+                            store.notchShapeStyle = style
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: style.sfSymbol)
+                                .font(.system(size: 9.5))
+                            Text(style.displayName)
+                                .font(.system(size: 10, weight: active ? .semibold : .medium))
+                        }
+                        .foregroundStyle(active ? .white : .white.opacity(0.65))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+
+            // Size Row
+            HStack(spacing: 6) {
+                Text("Size")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 42, alignment: .leading)
+                ForEach(NotchSizePreset.allCases) { preset in
+                    let active = store.activeNotchSizePreset == preset
+                    Button {
+                        withAnimation(morphSpring) {
+                            store.applyNotchSizePreset(preset)
+                        }
+                    } label: {
+                        Text(preset.displayName)
+                            .font(.system(size: 10, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? .white : .white.opacity(0.65))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if store.activeNotchSizePreset == nil {
+                    Button {
+                        withAnimation(morphSpring) {
+                            store.resetNotchSize()
+                        }
+                    } label: {
+                        Text("Reset Custom")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Color(hex: "#FBBF24"))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(hex: "#FBBF24").opacity(0.14), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text("Tip: Drag the bottom-right corner of the notch to resize freely • Double-click grip to reset.")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.45))
+
+            // Quick Guide Actions
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(morphSpring) {
+                        store.startOnboardingTour()
+                    }
+                } label: {
+                    Label("3-Step Quick Guide", systemImage: "book.pages")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Color.white.opacity(0.09), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.activeInlineDrawer = .none
+                    store.sendDemoAlert()
+                } label: {
+                    Label("Demo Alert", systemImage: "bell.badge")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#6EA8FF"))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Color(hex: "#6EA8FF").opacity(0.14), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Text("\(shortcutLabel) · Swipe · ⌘1–7 · Esc")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.38))
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
+        )
+    }
+
+    // MARK: - Live Bottom-Right Drag-to-Resize Handle
+    private var resizeCornerHandle: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Color.white.opacity(0.001)
+                .frame(width: 24, height: 24)
+            Path { path in
+                path.move(to: CGPoint(x: 10, y: 17))
+                path.addLine(to: CGPoint(x: 17, y: 10))
+                path.move(to: CGPoint(x: 14, y: 17))
+                path.addLine(to: CGPoint(x: 17, y: 14))
+            }
+            .stroke(
+                Color.white.opacity(isHoveringResizeHandle || liveDragWidthDelta != 0 || liveDragHeightDelta != 0 ? 0.72 : 0.24),
+                style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
+            )
+            .frame(width: 20, height: 20)
+            .padding(4)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHoveringResizeHandle = hovering
+        }
+        .gesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { value in
+                    liveDragWidthDelta = value.translation.width * 2
+                    liveDragHeightDelta = value.translation.height
+                }
+                .onEnded { value in
+                    store.adjustNotchSize(
+                        widthDelta: Double(value.translation.width * 2),
+                        heightDelta: Double(value.translation.height)
+                    )
+                    liveDragWidthDelta = 0
+                    liveDragHeightDelta = 0
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(morphSpring) {
+                store.resetNotchSize()
+            }
+        }
+        .help("Drag to resize Notch • Double-click to reset")
     }
 }

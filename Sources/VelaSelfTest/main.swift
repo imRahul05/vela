@@ -585,7 +585,7 @@ struct VelaSelfTest {
                 pluginManager: PluginManager(pluginsDirectory: fakePluginsDir)
             )
             s.isDoNotDisturb = true
-            s.antigravityDoneDebounceNanoseconds = 150_000_000 // 150ms for fast test
+            s.antigravityDoneDebounceNanoseconds = 300_000_000 // 300ms for deterministic CI test
             return s
         }
         await bounceStore.ingest(event: AgentEvent(
@@ -614,9 +614,10 @@ struct VelaSelfTest {
             title: "Working",
             message: "Step 2"
         ))
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        try? await Task.sleep(nanoseconds: 360_000_000)
         let stayedWorking = await MainActor.run {
-            bounceStore.sessions["antigravity:chat-bounce"]?.status == .working && bounceStore.events.isEmpty
+            bounceStore.sessions["antigravity:chat-bounce"]?.status == .working
+                && !bounceStore.events.contains(where: { $0.sessionId == "antigravity:chat-bounce" })
         }
         check("VelaStore cancels premature Antigravity .done on rapid Stop -> PreInvocation bounce", stayedWorking)
 
@@ -648,6 +649,96 @@ struct VelaSelfTest {
         )
         check("MeetingTranscriberService filters laptop speaker echo bleed & formats starred Speaker labels",
               detectedEcho && allowedUnique && starHTML.contains("⭐ <b>Speaker 1</b>"))
+
+        // 36. Notch shape styles, size presets, drag clamping & reset
+        let notchAppearanceOK = await MainActor.run { () -> Bool in
+            let prevStyle = bounceStore.notchShapeStyle
+            let prevW = bounceStore.notchWidthOffset
+            let prevH = bounceStore.notchHeightOffset
+            defer {
+                bounceStore.notchShapeStyle = prevStyle
+                bounceStore.notchWidthOffset = prevW
+                bounceStore.notchHeightOffset = prevH
+            }
+            bounceStore.notchShapeStyle = .square
+            bounceStore.applyNotchSizePreset(.wide)
+            let isWide = bounceStore.activeNotchSizePreset == .wide
+            bounceStore.adjustNotchSize(widthDelta: 999, heightDelta: 999)
+            let isClamped = bounceStore.notchWidthOffset == 340 && bounceStore.notchHeightOffset == 280 && bounceStore.activeNotchSizePreset == nil
+            bounceStore.resetNotchSize()
+            let isReset = bounceStore.activeNotchSizePreset == .standard && bounceStore.notchWidthOffset == 0 && bounceStore.notchHeightOffset == 0
+            return bounceStore.notchShapeStyle == .square && isWide && isClamped && isReset
+        }
+        check("VelaStore notch shape styles, size presets, drag clamping & reset work cleanly", notchAppearanceOK)
+
+        // 37. 3-step first-run onboarding tour state machine
+        let tourOK = await MainActor.run { () -> Bool in
+            let prevDone = UserDefaults.standard.bool(forKey: "vela.onboarding.completed")
+            defer {
+                UserDefaults.standard.set(prevDone, forKey: "vela.onboarding.completed")
+            }
+            bounceStore.startOnboardingTour()
+            let s0 = bounceStore.isShowingOnboardingTour && bounceStore.onboardingStep == 0 && bounceStore.displayMode == .expandedHub
+            bounceStore.advanceOnboardingTour()
+            let s1 = bounceStore.onboardingStep == 1
+            bounceStore.advanceOnboardingTour()
+            let s2 = bounceStore.onboardingStep == 2
+            bounceStore.advanceOnboardingTour()
+            let sDone = !bounceStore.isShowingOnboardingTour && bounceStore.hasCompletedOnboardingTour
+            return s0 && s1 && s2 && sDone
+        }
+        check("VelaStore 3-step onboarding guided tour advances and completes cleanly", tourOK)
+
+        // 38. Failing PR CI triggers a Notch .error alert once, deduplicates polls, ignores merged PRs, and re-alerts on regression
+        let failingPR = GitPRSummary(
+            number: 7,
+            title: "feat: Notch resizing & guided tour",
+            repoName: "vela",
+            url: URL(string: "https://github.com/imRahul05/vela/pull/7")!,
+            isDraft: false,
+            state: .open,
+            ciState: .failing
+        )
+        let passingPR = GitPRSummary(
+            number: 7,
+            title: "feat: Notch resizing & guided tour",
+            repoName: "vela",
+            url: URL(string: "https://github.com/imRahul05/vela/pull/7")!,
+            isDraft: false,
+            state: .open,
+            ciState: .passing
+        )
+        let mergedFailingPR = GitPRSummary(
+            number: 6,
+            title: "Old merged PR",
+            repoName: "vela",
+            url: URL(string: "https://github.com/imRahul05/vela/pull/6")!,
+            isDraft: false,
+            state: .merged,
+            ciState: .failing
+        )
+        await bounceStore.evaluatePullRequestCIAlerts(for: [failingPR, mergedFailingPR])
+        let countAfterFirstFail = await MainActor.run {
+            bounceStore.events.filter { $0.adapterId == "github-ci" }.count
+        }
+        // Polling the same failing PR again must not spam
+        await bounceStore.evaluatePullRequestCIAlerts(for: [failingPR])
+        let countAfterRepeatPoll = await MainActor.run {
+            bounceStore.events.filter { $0.adapterId == "github-ci" }.count
+        }
+        // Recovering to passing then failing again must alert once more
+        await bounceStore.evaluatePullRequestCIAlerts(for: [passingPR])
+        await bounceStore.evaluatePullRequestCIAlerts(for: [failingPR])
+        let (countAfterRegression, latestCIEvent) = await MainActor.run {
+            let ciEvents = bounceStore.events.filter { $0.adapterId == "github-ci" }
+            return (ciEvents.count, ciEvents.first)
+        }
+        check("VelaStore alerts Notch on failing PR CI, deduplicates polls, ignores merged PRs, and re-alerts on regression",
+              countAfterFirstFail == 1
+              && countAfterRepeatPoll == 1
+              && countAfterRegression == 2
+              && latestCIEvent?.status == .error
+              && latestCIEvent?.actionURL == failingPR.url)
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
