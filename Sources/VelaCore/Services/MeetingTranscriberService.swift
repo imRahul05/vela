@@ -1,6 +1,7 @@
 import AppKit
 @preconcurrency import AVFoundation
 import CoreAudio
+import CoreGraphics
 import CoreMedia
 import Foundation
 @preconcurrency import ScreenCaptureKit
@@ -330,7 +331,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         if systemStarted {
             onStatus("Listening: You (Mic) + Meeting (System Audio)…")
         } else {
-            onStatus("Mic only — grant Screen & System Audio Recording to capture remote voices.")
+            onStatus("Mic active. For remote voices: enable Vela in Screen & System Audio Recording (if already ON, remove with ‘–’ and re-add after update), then relaunch.")
         }
         return (true, systemStarted)
     }
@@ -562,6 +563,10 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     }
 
     private func startSystemAudioRecognition(recognizer: SFSpeechRecognizer) async -> Bool {
+        // Check macOS TCC permission BEFORE calling SCShareableContent so macOS never spams the Screen Recording modal repeatedly.
+        guard CGPreflightScreenCaptureAccess() else {
+            return false
+        }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard let display = content.displays.first else { return false }
