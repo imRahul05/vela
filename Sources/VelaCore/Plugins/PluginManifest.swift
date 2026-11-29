@@ -91,10 +91,21 @@ public enum BuiltInPluginTemplates {
     public static let scratchpadPluginId = "vela-scratchpad"
     public static let gitPluginId = "vela-git"
     public static let meetingsPluginId = "vela-meetings"
+    public static let diarizationPluginId = "vela-diarization"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [clipboardManifest, meetingsManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
+
+    public static let diarizationManifest = VelaPluginManifest(
+        id: diarizationPluginId,
+        name: "Speaker Diarization",
+        version: "1.0.0",
+        description: "Splits remote meeting voices into Speaker 1, Speaker 2, Speaker 3 on-device using Apple Accelerate acoustic clustering (0 KB) or an optional local CoreML model.",
+        sfSymbol: "person.2.wave.2",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let meetingsManifest = VelaPluginManifest(
         id: meetingsPluginId,

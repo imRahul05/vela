@@ -620,6 +620,35 @@ struct VelaSelfTest {
         }
         check("VelaStore cancels premature Antigravity .done on rapid Stop -> PreInvocation bounce", stayedWorking)
 
+        // 34. SpeakerDiarizationService clusters distinct remote voiceprints into Speaker 1 / Speaker 2 cleanly
+        let diarizer = SpeakerDiarizationService()
+        let deepVoiceA = SpeakerDiarizationService.VoiceFingerprint(spectralCentroid: 0.22, zeroCrossingRate: 0.18, lowBandRatio: 0.72, midBandRatio: 0.20, highBandRatio: 0.08)
+        let deepVoiceA2 = SpeakerDiarizationService.VoiceFingerprint(spectralCentroid: 0.25, zeroCrossingRate: 0.20, lowBandRatio: 0.69, midBandRatio: 0.22, highBandRatio: 0.09)
+        let brightVoiceB = SpeakerDiarizationService.VoiceFingerprint(spectralCentroid: 0.78, zeroCrossingRate: 0.74, lowBandRatio: 0.15, midBandRatio: 0.40, highBandRatio: 0.45)
+        let sA1 = diarizer.assignSpeaker(for: deepVoiceA)
+        let sB1 = diarizer.assignSpeaker(for: brightVoiceB)
+        let sA2 = diarizer.assignSpeaker(for: deepVoiceA2)
+        check("SpeakerDiarizationService clusters distinct voices into Speaker 1 & Speaker 2 consistently",
+              sA1 == "Speaker 1" && sB1 == "Speaker 2" && sA2 == "Speaker 1")
+
+        // 35. MeetingTranscriberService echo bleed filter & starred highlight formatting
+        let recentRemote = [
+            MeetingTranscriptSegment(speaker: .meeting, speakerLabel: "Speaker 1", text: "Let's deploy the release tomorrow morning", isHighlighted: true)
+        ]
+        let detectedEcho = MeetingTranscriberService.isLikelyEchoBleed(youText: "let's deploy the release tomorrow morning", recentMeetingSegments: recentRemote)
+        let allowedUnique = !MeetingTranscriberService.isLikelyEchoBleed(youText: "Sounds great I will update the changelog", recentMeetingSegments: recentRemote)
+        let starHTML = MeetingTranscriberService.formatAppleNotesHTML(
+            title: "Standup",
+            meetingApp: "Google Meet",
+            date: Date(),
+            summary: "Daily sync",
+            decisions: [],
+            actionItems: [],
+            segments: recentRemote
+        )
+        check("MeetingTranscriberService filters laptop speaker echo bleed & formats starred Speaker labels",
+              detectedEcho && allowedUnique && starHTML.contains("⭐ <b>Speaker 1</b>"))
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

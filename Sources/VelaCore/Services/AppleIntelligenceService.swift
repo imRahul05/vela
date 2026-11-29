@@ -85,10 +85,14 @@ public actor AppleIntelligenceService {
     /// Automatically switches to map-reduce chunked summarization for long (10–60+ minute) meetings so nothing is dropped.
     public func summarizeMeeting(
         segments: [MeetingTranscriptSegment],
-        meetingApp: String
+        meetingApp: String,
+        template: MeetingNoteTemplate = .general
     ) async -> MeetingSummaryResult {
-        let fallbackTitle = "\(meetingApp) Notes"
-        let transcript = segments.map { "\($0.speaker.rawValue): \($0.text)" }.joined(separator: "\n")
+        let fallbackTitle = "\(meetingApp) \(template == .general ? "Notes" : template.rawValue)"
+        let transcript = segments.map { seg in
+            let star = seg.isHighlighted ? "[★ HIGHLIGHT] " : ""
+            return "\(star)\(seg.displaySpeaker): \(seg.text)"
+        }.joined(separator: "\n")
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmed.isEmpty else {
@@ -135,6 +139,8 @@ public actor AppleIntelligenceService {
         let session = LanguageModelSession(
             instructions: """
             You are Vela, an on-device macOS meeting assistant.
+            Meeting template: \(template.rawValue). \(template.aiGuidance)
+            Prioritize any lines marked [★ HIGHLIGHT] in decisions and actionItems.
             Summarize the meeting notes into ONLY valid JSON (no markdown fences):
             {"title":"<crisp 3-7 word meeting title>","summary":"<2-4 sentence executive summary>","decisions":["<decision>"],"actionItems":["<owner + action item>"]}
             Keep arrays empty if none were mentioned.
