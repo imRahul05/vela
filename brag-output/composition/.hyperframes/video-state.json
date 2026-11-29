@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "historyId": "49aa116a-0ce2-4c38-b325-70f191cfd85d",
+  "currentRevision": "c6c40295-c942-4410-bb76-6890a849c525",
+  "pendingChanges": false,
+  "files": {
+    "assets/fonts/RobotoMono-Medium.ttf": {
+      "hash": "9c0842c2df23beb4b0e22d3152393127fb737d5315713776be66154f009d4266",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/9c/9c0842c2df23beb4b0e22d3152393127fb737d5315713776be66154f009d4266"
+    },
+    "assets/fonts/RobotoMono-Regular.ttf": {
+      "hash": "329949c551e04130eeb43580e149a2d548090e71359d05d925329ae123fac5c9",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/32/329949c551e04130eeb43580e149a2d548090e71359d05d925329ae123fac5c9"
+    },
+    "assets/sfx/casino/card-place-1.ogg": {
+      "hash": "d8f26c33a665dcbdcc6f632f6050bc9dd548feb0d4942d4547615926d3926810",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/d8/d8f26c33a665dcbdcc6f632f6050bc9dd548feb0d4942d4547615926d3926810"
+    },
+    "assets/sfx/casino/card-place-2.ogg": {
+      "hash": "903d5050718595e87864dd755643b476ab1a5533080dcc2dddc72570d33ba9f8",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/90/903d5050718595e87864dd755643b476ab1a5533080dcc2dddc72570d33ba9f8"
+    },
+    "assets/sfx/casino/card-place-3.ogg": {
+      "hash": "1d988631a6e5201ed1bb0d728f2e43a3ec79401258426858793598044ac95841",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/1d/1d988631a6e5201ed1bb0d728f2e43a3ec79401258426858793598044ac95841"
+    },
+    "assets/sfx/casino/card-slide-2.ogg": {
+      "hash": "e674a1679ec87b507047fe012d068ad2c412125f56186f0e732684705c2a6888",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/e6/e674a1679ec87b507047fe012d068ad2c412125f56186f0e732684705c2a6888"
+    },
+    "assets/sfx/impact/impactBell_heavy_000.ogg": {
+      "hash": "94b8bb5f2d43ab65e4bcc32b28562416e9bc2c51d9fd4be1e333660ee52f977f",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/94/94b8bb5f2d43ab65e4bcc32b28562416e9bc2c51d9fd4be1e333660ee52f977f"
+    },
+    "assets/sfx/impact/impactSoft_medium_001.ogg": {
+      "hash": "7642a4fd43e547afe4f7adfadb3dabb681c0ff512f52c1674bae30a726841faf",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/76/7642a4fd43e547afe4f7adfadb3dabb681c0ff512f52c1674bae30a726841faf"
+    },
+    "assets/sfx/interface/click_002.ogg": {
+      "hash": "adcd1f4adc35f1b41bc1b5bbefeff7aa44f2f3f0d96d3199b544140c7c1e761c",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/ad/adcd1f4adc35f1b41bc1b5bbefeff7aa44f2f3f0d96d3199b544140c7c1e761c"
+    },
+    "assets/sfx/interface/click_003.ogg": {
+      "hash": "2fa929138bc3a0f432696588f66eac94b8f6d463905ec8808c6461ce4b054292",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/2f/2fa929138bc3a0f432696588f66eac94b8f6d463905ec8808c6461ce4b054292"
+    },
+    "assets/sfx/interface/drop_002.ogg": {
+      "hash": "4ac4d1cef7e936965cbf795852ca2020300b9e2ba7daa59f2bf4f1f7bf416218",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/4a/4ac4d1cef7e936965cbf795852ca2020300b9e2ba7daa59f2bf4f1f7bf416218"
+    },
+    "assets/sfx/interface/switch_004.ogg": {
+      "hash": "541c19cc1ab712a9efc5765df602e7d0da09d9cafdd297ce1e19b092289fd62f",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/54/541c19cc1ab712a9efc5765df602e7d0da09d9cafdd297ce1e19b092289fd62f"
+    },
+    "index.html": {
+      "hash": "96b398e32c26463946f337dcfa5018d4821c23d4ffc6054c3db6907a639cdf16",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/96/96b398e32c26463946f337dcfa5018d4821c23d4ffc6054c3db6907a639cdf16"
+    },
+    "assets/music/happy-beats-business-moves-vol-11-by-ende-dot-app.mp3": {
+      "hash": "364a546834db4c0c2e3b3240eb6df03e98b7362230154b04c5c614442f6660d7",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/36/364a546834db4c0c2e3b3240eb6df03e98b7362230154b04c5c614442f6660d7"
+    },
+    "assets/vela-logo.png": {
+      "hash": "3afe730ec1f3d0ac95f9db3e588a8c151c3a0b12cb156e139ab10f34a48487e2",
+      "content": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/3a/3afe730ec1f3d0ac95f9db3e588a8c151c3a0b12cb156e139ab10f34a48487e2"
+    }
+  },
+  "revisions": {
+    "17224015-e96b-4b1f-99af-b9e7c94fffd1": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1795924764045,
+      "endedAt": 1795924764046,
+      "files": {
+        "index.html": {
+          "before": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/7a/7a38ea2e8a880b77c7b6b61a155f5e054294724686c6ecac92a596377cc008ce",
+          "after": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/db/db2291adaa65a000ab43c9d63da1ee20f78712d212e7095a1820ae1f8c5e3183"
+        }
+      }
+    },
+    "cb8bcd0f-9c94-46db-9d93-60a1fba5538d": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1795924810680,
+      "endedAt": 1795924810680,
+      "files": {
+        "index.html": {
+          "before": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/db/db2291adaa65a000ab43c9d63da1ee20f78712d212e7095a1820ae1f8c5e3183",
+          "after": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/88/884171bec9048fbaa7cc51b6a337bb8e848dad5803ea362ee8ff36dcd53dc20e"
+        }
+      }
+    },
+    "c6c40295-c942-4410-bb76-6890a849c525": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1795925167142,
+      "endedAt": 1795925167142,
+      "files": {
+        "index.html": {
+          "before": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/88/884171bec9048fbaa7cc51b6a337bb8e848dad5803ea362ee8ff36dcd53dc20e",
+          "after": "/Users/amananku/.cache/hyperframes/history/49aa116a-0ce2-4c38-b325-70f191cfd85d/blobs/96/96b398e32c26463946f337dcfa5018d4821c23d4ffc6054c3db6907a639cdf16"
+        }
+      }
+    }
+  },
+  "checks": {
+    "latest": {
+      "revision": "c6c40295-c942-4410-bb76-6890a849c525",
+      "id": "ec2c35b8-b4e7-4c93-9293-f6e27315449b"
+    },
+    "revisions": {
+      "17224015-e96b-4b1f-99af-b9e7c94fffd1": [
+        {
+          "id": "6152ec14-8a04-4bbe-b93f-12bf7d4e8dc0",
+          "scope": "project",
+          "metadata": {
+            "ok": false,
+            "browserSkipped": false,
+            "options": {
+              "samples": 9,
+              "atTransitions": false,
+              "maxIssues": 80,
+              "collapseStatic": true,
+              "tolerance": 2,
+              "timeout": 45000,
+              "cache": true,
+              "contrast": true,
+              "craft": true,
+              "strict": false,
+              "snapshots": false,
+              "safeZones": [
+                "tiktok",
+                "reels",
+                "shorts"
+              ],
+              "browserGpuMode": "auto",
+              "includeUnmounted": false
+            }
+          },
+          "createdAt": 1795924767230,
+          "contentHash": "de3e46c339a242add6d699e7e4775f693901a708f3583f5d6e4be87ea12340d6",
+          "revision": "17224015-e96b-4b1f-99af-b9e7c94fffd1",
+          "inputFingerprint": "fb24aafe772026aa5ffd933cffdc9be2098b627979a19a0ce2cc9714c165201d",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision",
+          "status": "cleaned",
+          "cleanedAfterRender": "be91b42a-cf1b-4df9-9026-9a4752183e2a"
+        }
+      ],
+      "cb8bcd0f-9c94-46db-9d93-60a1fba5538d": [
+        {
+          "id": "7a8bf6ca-777b-4852-af3a-12cd9b74b3df",
+          "scope": "project",
+          "report": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/.hyperframes/artifacts/checks/7a8bf6ca-777b-4852-af3a-12cd9b74b3df.json",
+          "metadata": {
+            "ok": true,
+            "browserSkipped": false,
+            "options": {
+              "samples": 9,
+              "atTransitions": false,
+              "maxIssues": 80,
+              "collapseStatic": true,
+              "tolerance": 2,
+              "timeout": 45000,
+              "cache": true,
+              "contrast": true,
+              "craft": true,
+              "strict": false,
+              "snapshots": false,
+              "safeZones": [
+                "tiktok",
+                "reels",
+                "shorts"
+              ],
+              "browserGpuMode": "auto",
+              "includeUnmounted": false
+            }
+          },
+          "createdAt": 1795924813754,
+          "contentHash": "89ddac874605787d092281e9cc0143c01b5fdff4cad2f13ef7b0cd31290ff2c4",
+          "revision": "cb8bcd0f-9c94-46db-9d93-60a1fba5538d",
+          "inputFingerprint": "7fe4757e4eca14a114eeeb550c865a41615c24ca54001b52adfb08ca5e8513b6",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        }
+      ],
+      "c6c40295-c942-4410-bb76-6890a849c525": [
+        {
+          "id": "ec2c35b8-b4e7-4c93-9293-f6e27315449b",
+          "scope": "project",
+          "report": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/.hyperframes/artifacts/checks/ec2c35b8-b4e7-4c93-9293-f6e27315449b.json",
+          "metadata": {
+            "ok": true,
+            "browserSkipped": false,
+            "options": {
+              "samples": 9,
+              "atTransitions": false,
+              "maxIssues": 80,
+              "collapseStatic": true,
+              "tolerance": 2,
+              "timeout": 45000,
+              "cache": true,
+              "contrast": true,
+              "craft": true,
+              "strict": false,
+              "snapshots": false,
+              "safeZones": [
+                "tiktok",
+                "reels",
+                "shorts"
+              ],
+              "browserGpuMode": "auto",
+              "includeUnmounted": false
+            }
+          },
+          "createdAt": 1795925171609,
+          "contentHash": "b530bd5f1e2a40facc60d04b70d0cef827082a3a5f920b63224949078a65607a",
+          "revision": "c6c40295-c942-4410-bb76-6890a849c525",
+          "inputFingerprint": "991070b1db266c6ac8aee6a552971c00c8b81507a2401837ff2f10ea95f7b3db",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        }
+      ]
+    },
+    "unversioned": [
+      {
+        "id": "399607da-f721-46bf-a300-da98196b11ec",
+        "scope": "project",
+        "report": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/.hyperframes/artifacts/checks/399607da-f721-46bf-a300-da98196b11ec.json",
+        "metadata": {
+          "ok": false,
+          "browserSkipped": false,
+          "options": {
+            "samples": 9,
+            "atTransitions": false,
+            "maxIssues": 80,
+            "collapseStatic": true,
+            "tolerance": 2,
+            "timeout": 45000,
+            "cache": true,
+            "contrast": true,
+            "craft": true,
+            "strict": false,
+            "snapshots": false,
+            "safeZones": [
+              "tiktok",
+              "reels",
+              "shorts"
+            ],
+            "browserGpuMode": "auto",
+            "includeUnmounted": false
+          }
+        },
+        "createdAt": 1795924731389,
+        "contentHash": "fa4068be069d5df239e5cb4815149e1004ba8fdf94aefed6606666ee3564703b",
+        "revision": null,
+        "inputFingerprint": "dfef307d352d0edb9f19e904398d0614a9a741dd5e62747d201f3f968aaf9ba2",
+        "inputScope": "local-project-files",
+        "attribution": "unversioned"
+      }
+    ]
+  },
+  "snapshots": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "renders": {
+    "latest": {
+      "id": "c0810404-f313-41b0-a311-a3a0ba6b8130",
+      "completedAt": 1795925203006,
+      "output": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/brag.mp4",
+      "status": "completed",
+      "revision": "c6c40295-c942-4410-bb76-6890a849c525"
+    },
+    "retainedRevisions": [
+      "c6c40295-c942-4410-bb76-6890a849c525",
+      "cb8bcd0f-9c94-46db-9d93-60a1fba5538d"
+    ]
+  },
+  "pendingArtifactCleanup": []
+}

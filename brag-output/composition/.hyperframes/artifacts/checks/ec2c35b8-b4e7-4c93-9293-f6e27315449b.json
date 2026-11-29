@@ -1,0 +1,1275 @@
+{
+  "ok": true,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 8,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "composition_file_too_large",
+        "severity": "warning",
+        "message": "This HTML composition file has 660 lines. Smaller sub-compositions are easier to read, iterate on, and diff.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Split coherent scenes or layers into separate .html files under compositions/, then mount them from the parent with data-composition-src so each file stays small enough to inspect, revise, and validate independently."
+      },
+      {
+        "code": "timeline_track_too_dense",
+        "severity": "warning",
+        "message": "This HTML file has 6 timed elements. Smaller sub-compositions keep timelines easier to read, iterate on, and diff.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move coherent scene groups into separate .html files under compositions/ and mount them from the parent with data-composition-src so the timeline stays easier to inspect, revise, and validate."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"scene-1\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#scene-1",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"scene-1\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"scene-2\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#scene-2",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"scene-2\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"scene-3\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#scene-3",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"scene-3\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"scene-4\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#scene-4",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"scene-4\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"scene-5\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#scene-5",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"scene-5\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"scene-6\"> is a timeline element that contains nested <div id=\"s6-wrap\">. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#scene-6",
+        "dataAttributes": {},
+        "sourceFile": "/Users/amananku/.gemini/antigravity/scratch/Vela/brag-output/composition/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"scene-6\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      }
+    ],
+    "filesScanned": 1
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 1,
+    "findings": [
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 6.944,
+        "selector": "#s2-approved-pill",
+        "message": "Nowrap text is wider than its container.",
+        "rect": {
+          "left": 1217.92,
+          "top": 173.5,
+          "right": 1492,
+          "bottom": 222.5,
+          "width": 274.08,
+          "height": 49
+        },
+        "containerSelector": "div.inline-approve-wrap",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 1227.95,
+          "top": 173,
+          "right": 1492,
+          "bottom": 223,
+          "width": 264.05,
+          "height": 50
+        },
+        "overflow": {
+          "left": 10.03
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1217.92,
+          "y": 173.5,
+          "width": 274.08,
+          "height": 49
+        },
+        "firstSeen": 6.944,
+        "lastSeen": 6.944,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          6.944
+        ]
+      }
+    ],
+    "duration": 25,
+    "samples": [
+      1.389,
+      4.167,
+      6.944,
+      9.722,
+      12.5,
+      15.278,
+      18.056,
+      20.833,
+      23.611
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 1,
+    "truncated": false,
+    "faceCheck": {
+      "ran": true,
+      "candidates": 0,
+      "faces": 0
+    }
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": false,
+    "samples": 0
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "samples": [
+      1.389,
+      6.944,
+      12.5,
+      18.056,
+      23.611
+    ],
+    "checked": 92,
+    "passed": 92
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 1,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "text_below_floor",
+        "severity": "warning",
+        "message": "Type floor is 28 px (2.6% of the 1080 px short side, what a phone can read) and 122 text elements stay under it for 0.5 s or more, the smallest \"Safe\" at 14 px: set reading text to at least 28 px, or put data-layout-ignore on text that is texture rather than reading; see references/look.md.",
+        "text": "Safe",
+        "selector": "#s4-t4 > div:nth-of-type(1) > span:nth-of-type(2)",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 461.49,
+          "y": 417.92,
+          "width": 33.16,
+          "height": 18.75
+        },
+        "time": 13.5,
+        "times": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          2,
+          2,
+          3.75,
+          3.75,
+          3.75,
+          3.75,
+          3.875,
+          3.875,
+          3.875,
+          3.875,
+          3.875,
+          3.875,
+          4,
+          4.25,
+          4.25,
+          4.25,
+          4.25,
+          4.25,
+          4.5,
+          4.5,
+          4.5,
+          4.5,
+          4.875,
+          4.875,
+          4.875,
+          4.875,
+          6.875,
+          8,
+          8,
+          8,
+          8,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.125,
+          8.25,
+          8.625,
+          8.625,
+          9.25,
+          9.25,
+          9.75,
+          9.75,
+          12.625,
+          12.625,
+          12.625,
+          12.625,
+          12.75,
+          12.75,
+          12.75,
+          12.75,
+          12.75,
+          12.75,
+          12.75,
+          12.75,
+          12.875,
+          13.125,
+          13.125,
+          13.125,
+          13.25,
+          13.25,
+          13.25,
+          13.375,
+          13.375,
+          13.375,
+          13.5,
+          13.5,
+          13.5,
+          13.5,
+          13.5,
+          13.5,
+          13.75,
+          13.75,
+          13.75,
+          13.75,
+          13.75,
+          13.75,
+          17,
+          17,
+          17,
+          17,
+          17.25,
+          17.375,
+          17.375,
+          17.375,
+          17.375,
+          17.375,
+          17.375,
+          17.375,
+          17.625,
+          17.625,
+          17.625,
+          17.625,
+          17.875,
+          17.875,
+          17.875,
+          17.875,
+          17.875,
+          17.875,
+          17.875,
+          17.875,
+          18.125,
+          18.125,
+          18.125,
+          18.125,
+          18.125,
+          22.375,
+          22.375,
+          22.375,
+          22.375
+        ],
+        "fontPx": 13.81,
+        "floorPx": 28,
+        "seconds": 3.5,
+        "elements": [
+          {
+            "selector": "#s4-t4 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Safe",
+            "fontPx": 13.81,
+            "time": 13.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s4-t5 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Safe",
+            "fontPx": 13.81,
+            "time": 13.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s4-t3 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Developer",
+            "fontPx": 13.86,
+            "time": 13.375,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s4-t2 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Review",
+            "fontPx": 13.9,
+            "time": 13.25,
+            "seconds": 3.75
+          },
+          {
+            "selector": "#s4-t1 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Safe Cache",
+            "fontPx": 13.93,
+            "time": 13.125,
+            "seconds": 3.875
+          },
+          {
+            "selector": "#s4-t6 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Review",
+            "fontPx": 13.97,
+            "time": 13.75,
+            "seconds": 3.25
+          },
+          {
+            "selector": "#s4-t7 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Safe",
+            "fontPx": 13.97,
+            "time": 13.75,
+            "seconds": 3.25
+          },
+          {
+            "selector": "span.token-pill.mono",
+            "text": "12.4k tok · $0.04",
+            "fontPx": 15,
+            "time": 4.25,
+            "seconds": 3.75
+          },
+          {
+            "selector": "#s4-t4 > div:nth-of-type(3)",
+            "text": "~/.npm/_cacache",
+            "fontPx": 15.79,
+            "time": 13.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s4-t5 > div:nth-of-type(3)",
+            "text": "Package cache",
+            "fontPx": 15.79,
+            "time": 13.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s4-t3 > div:nth-of-type(3)",
+            "text": "Unused local container layers",
+            "fontPx": 15.84,
+            "time": 13.375,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s4-t2 > div:nth-of-type(3)",
+            "text": "42 items · Click tile to inspect in Finder",
+            "fontPx": 15.88,
+            "time": 13.25,
+            "seconds": 3.75
+          },
+          {
+            "selector": "span.cleaner-badge",
+            "text": "Safe Move-to-Trash",
+            "fontPx": 15.9,
+            "time": 12.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "#s4-t1 > div:nth-of-type(3)",
+            "text": "Regenerated automatically on next build. Source untouched.",
+            "fontPx": 15.92,
+            "time": 13.125,
+            "seconds": 3.875
+          },
+          {
+            "selector": "#s4-t6 > div:nth-of-type(3)",
+            "text": "19 downloaded installers in ~/Downloads",
+            "fontPx": 15.97,
+            "time": 13.75,
+            "seconds": 3.25
+          },
+          {
+            "selector": "#s4-t7 > div:nth-of-type(3)",
+            "text": "~/Library/Logs",
+            "fontPx": 15.97,
+            "time": 13.75,
+            "seconds": 3.25
+          },
+          {
+            "selector": "#s1-wing-left > span:nth-of-type(1)",
+            "text": "Claude Code",
+            "fontPx": 16,
+            "time": 2,
+            "seconds": 1.75
+          },
+          {
+            "selector": "#s1-wing-right > span:nth-of-type(1)",
+            "text": "Antigravity",
+            "fontPx": 16,
+            "time": 2,
+            "seconds": 1.75
+          },
+          {
+            "selector": "#s1-wing-right > span:nth-of-type(2)",
+            "text": "Codex",
+            "fontPx": 16,
+            "time": 2,
+            "seconds": 1.75
+          },
+          {
+            "selector": "#s5-c1 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Vision OCR Search",
+            "fontPx": 16,
+            "time": 17.375,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s5-c2 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "AES-256-GCM E2EE",
+            "fontPx": 16,
+            "time": 17.625,
+            "seconds": 3.875
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Auto-Detect",
+            "fontPx": 16,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(2) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Open",
+            "fontPx": 16,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(2) > div:nth-of-type(2) > span:nth-of-type(2)",
+            "text": "Open",
+            "fontPx": 16,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(2) > div:nth-of-type(3) > span:nth-of-type(2)",
+            "text": "Open",
+            "fontPx": 16,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c4 > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Dictate → Agent",
+            "fontPx": 16,
+            "time": 18.125,
+            "seconds": 3.375
+          },
+          {
+            "selector": "div.template-pills > span:nth-of-type(1)",
+            "text": "General",
+            "fontPx": 16.77,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "span.tpl-pill.active",
+            "text": "Standup",
+            "fontPx": 16.77,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "div.template-pills > span:nth-of-type(3)",
+            "text": "1:1",
+            "fontPx": 16.77,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "div.template-pills > span:nth-of-type(4)",
+            "text": "Interview",
+            "fontPx": 16.77,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "span.diarize-chip",
+            "text": "Speaker Diarization · Apple Accelerate (0 KB)",
+            "fontPx": 16.77,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "div.cleaner-legend > span:nth-of-type(1)",
+            "text": "Safe Cache",
+            "fontPx": 16.89,
+            "time": 12.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "div.cleaner-legend > span:nth-of-type(2)",
+            "text": "Medium (300 MB–2 GB)",
+            "fontPx": 16.89,
+            "time": 12.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "div.cleaner-legend > span:nth-of-type(3)",
+            "text": "Space Hog (≥ 2 GB)",
+            "fontPx": 16.89,
+            "time": 12.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "span.hotkey-badge.mono",
+            "text": "2 active · 3 chats",
+            "fontPx": 16.91,
+            "time": 3.875,
+            "seconds": 4.125
+          },
+          {
+            "selector": "div.git-pills > span:nth-of-type(2)",
+            "text": "#142 notch-plugins · CI ✓",
+            "fontPx": 16.91,
+            "time": 3.875,
+            "seconds": 4.125
+          },
+          {
+            "selector": "div.git-pills > span:nth-of-type(3)",
+            "text": "#139 swift6-diarization · Merged",
+            "fontPx": 16.91,
+            "time": 3.875,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s3-t1 > span:nth-of-type(1)",
+            "text": "You",
+            "fontPx": 17,
+            "time": 8.625,
+            "seconds": 4
+          },
+          {
+            "selector": "#s3-t2 > span:nth-of-type(1)",
+            "text": "Speaker 1",
+            "fontPx": 17,
+            "time": 9.25,
+            "seconds": 3.375
+          },
+          {
+            "selector": "#s3-t3 > span:nth-of-type(1)",
+            "text": "★ Marked",
+            "fontPx": 17,
+            "time": 9.75,
+            "seconds": 2.875
+          },
+          {
+            "selector": "div.mp-search",
+            "text": "⌕ Search text, source app, or screenshot OCR…",
+            "fontPx": 17,
+            "time": 17.375,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s5-c1 > div:nth-of-type(2) > div:nth-of-type(2) > span:nth-of-type(2)",
+            "text": "Ghostty",
+            "fontPx": 17,
+            "time": 17.375,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s5-c1 > div:nth-of-type(2) > div:nth-of-type(3) > span:nth-of-type(2)",
+            "text": "OCR match",
+            "fontPx": 17,
+            "time": 17.375,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s5-c1 > div:nth-of-type(3)",
+            "text": "Pin snippets · Plain-text copy · Password managers auto-skipped",
+            "fontPx": 17,
+            "time": 17.375,
+            "seconds": 4.125
+          },
+          {
+            "selector": "div.qr-layout > div:nth-of-type(2) > div:nth-of-type(2)",
+            "text": "Approve agent commands from your phone over 5G via ntfy, Telegram, Tailscale, or Vercel.",
+            "fontPx": 17,
+            "time": 17.625,
+            "seconds": 3.875
+          },
+          {
+            "selector": "#s5-c2 > div:nth-of-type(3)",
+            "text": "$0 push alerts · End-to-end encrypted relay",
+            "fontPx": 17,
+            "time": 17.625,
+            "seconds": 3.875
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(3)",
+            "text": "1-click Open in any browser or Kill runaway localhost ports",
+            "fontPx": 17,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c4 > div:nth-of-type(2) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Pinned",
+            "fontPx": 17,
+            "time": 18.125,
+            "seconds": 3.375
+          },
+          {
+            "selector": "#s5-c4 > div:nth-of-type(3)",
+            "text": "Jot or dictate prompts in the notch · Copy to any agent in 1 click",
+            "fontPx": 17,
+            "time": 18.125,
+            "seconds": 3.375
+          },
+          {
+            "selector": "div.notes-footer > span:nth-of-type(1)",
+            "text": "Auto-detects Zoom, Google Meet, Teams, FaceTime & Slack Huddles",
+            "fontPx": 17.76,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "div.notes-footer > span:nth-of-type(2)",
+            "text": "100% On-Device Audio",
+            "fontPx": 17.76,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "div.cleaner-cta-row > span:nth-of-type(1)",
+            "text": "Ask Apple Intelligence",
+            "fontPx": 17.88,
+            "time": 12.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "span.cleaner-pill.primary",
+            "text": "Move Selected to Trash",
+            "fontPx": 17.88,
+            "time": 12.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "div.git-pills > span:nth-of-type(1)",
+            "text": "Git & PRs",
+            "fontPx": 17.9,
+            "time": 3.875,
+            "seconds": 4.125
+          },
+          {
+            "selector": "div.git-strip > span:nth-of-type(1)",
+            "text": "gh CLI live",
+            "fontPx": 17.9,
+            "time": 3.875,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#scene-1 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Finder",
+            "fontPx": 18,
+            "time": 0,
+            "seconds": 3.75
+          },
+          {
+            "selector": "#scene-1 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "File",
+            "fontPx": 18,
+            "time": 0,
+            "seconds": 3.75
+          },
+          {
+            "selector": "#scene-1 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "text": "Edit",
+            "fontPx": 18,
+            "time": 0,
+            "seconds": 3.75
+          },
+          {
+            "selector": "div.macos-bar-left > span:nth-of-type(4)",
+            "text": "View",
+            "fontPx": 18,
+            "time": 0,
+            "seconds": 3.75
+          },
+          {
+            "selector": "#scene-1 > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(2)",
+            "text": "9:41 AM",
+            "fontPx": 18,
+            "time": 0,
+            "seconds": 3.75
+          },
+          {
+            "selector": "#scene-2 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Vela",
+            "fontPx": 18,
+            "time": 3.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "#scene-2 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Activity",
+            "fontPx": 18,
+            "time": 3.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "#scene-2 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "text": "Plugins",
+            "fontPx": 18,
+            "time": 3.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "#scene-2 > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(2)",
+            "text": "⌃⌥Space",
+            "fontPx": 18,
+            "time": 3.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "#s2-card-2 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3)",
+            "text": "Updating SwiftUI views in Vela",
+            "fontPx": 18,
+            "time": 4.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s2-card-3 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3)",
+            "text": "All 42 Swift 6 concurrency checks green",
+            "fontPx": 18,
+            "time": 4.875,
+            "seconds": 3.125
+          },
+          {
+            "selector": "#scene-3 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Vela",
+            "fontPx": 18,
+            "time": 8,
+            "seconds": 4.625
+          },
+          {
+            "selector": "#scene-3 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Plugins",
+            "fontPx": 18,
+            "time": 8,
+            "seconds": 4.625
+          },
+          {
+            "selector": "#scene-3 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "text": "Meeting Transcriber",
+            "fontPx": 18,
+            "time": 8,
+            "seconds": 4.625
+          },
+          {
+            "selector": "#scene-3 > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(2)",
+            "text": "On-Device",
+            "fontPx": 18,
+            "time": 8,
+            "seconds": 4.625
+          },
+          {
+            "selector": "#scene-4 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Vela",
+            "fontPx": 18,
+            "time": 12.625,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#scene-4 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Plugins",
+            "fontPx": 18,
+            "time": 12.625,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#scene-4 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "text": "Mac & Dev Cleaner",
+            "fontPx": 18,
+            "time": 12.625,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#scene-4 > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(2)",
+            "text": "Storage Heatmap",
+            "fontPx": 18,
+            "time": 12.625,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#scene-5 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Vela",
+            "fontPx": 18,
+            "time": 17,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#scene-5 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Plugins",
+            "fontPx": 18,
+            "time": 17,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#scene-5 > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "text": "8 Opt-In Modules",
+            "fontPx": 18,
+            "time": 17,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#scene-5 > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(2)",
+            "text": "0% CPU when off",
+            "fontPx": 18,
+            "time": 17,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#s5-c1 > div:nth-of-type(2) > div:nth-of-type(2) > span:nth-of-type(1)",
+            "text": "📌 swift test --filter VelaCore",
+            "fontPx": 18,
+            "time": 17.375,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s5-c1 > div:nth-of-type(2) > div:nth-of-type(3) > span:nth-of-type(1)",
+            "text": "🖼 Screenshot · \"API_LIMIT_429\"",
+            "fontPx": 18,
+            "time": 17.375,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(2) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": ":3000 Node / Next.js",
+            "fontPx": 18,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(2) > div:nth-of-type(2) > span:nth-of-type(1)",
+            "text": ":5173 Bun / Vite",
+            "fontPx": 18,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c3 > div:nth-of-type(2) > div:nth-of-type(3) > span:nth-of-type(1)",
+            "text": ":8000 Python API",
+            "fontPx": 18,
+            "time": 17.875,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s5-c4 > div:nth-of-type(2) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "🎙 Dictating prompt…",
+            "fontPx": 18,
+            "time": 18.125,
+            "seconds": 3.375
+          },
+          {
+            "selector": "span.btn-mark",
+            "text": "★ Mark Decision",
+            "fontPx": 18.74,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "span.btn-stop",
+            "text": "■ Stop & Save",
+            "fontPx": 18.74,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#s2-card-1 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Claude Code",
+            "fontPx": 19,
+            "time": 4.25,
+            "seconds": 3.75
+          },
+          {
+            "selector": "span.btn-deny-sm",
+            "text": "Deny",
+            "fontPx": 19,
+            "time": 4.25,
+            "seconds": 2.5
+          },
+          {
+            "selector": "#s2-allow-btn",
+            "text": "✓ Allow",
+            "fontPx": 19,
+            "time": 4.25,
+            "seconds": 2.5
+          },
+          {
+            "selector": "#s2-card-2 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Antigravity",
+            "fontPx": 19,
+            "time": 4.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s2-card-3 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Codex",
+            "fontPx": 19,
+            "time": 4.875,
+            "seconds": 3.125
+          },
+          {
+            "selector": "#s2-approved-pill",
+            "text": "✓ Approved · Running",
+            "fontPx": 19,
+            "time": 6.875,
+            "seconds": 1.125
+          },
+          {
+            "selector": "#s5-c4 > div:nth-of-type(2) > div:nth-of-type(2)",
+            "text": "\"Refactor WebSocket reconnect backoff and add unit tests for offline queue.\"",
+            "fontPx": 19,
+            "time": 18.125,
+            "seconds": 3.375
+          },
+          {
+            "selector": "#s2-card-2 > div:nth-of-type(2)",
+            "text": "00:47",
+            "fontPx": 20,
+            "time": 4.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s2-card-3 > div:nth-of-type(2)",
+            "text": "18 secs",
+            "fontPx": 20,
+            "time": 4.875,
+            "seconds": 3.125
+          },
+          {
+            "selector": "div.qr-layout > div:nth-of-type(2) > div:nth-of-type(1)",
+            "text": "Scan QR for Instant Wi-Fi Dashboard",
+            "fontPx": 21,
+            "time": 17.625,
+            "seconds": 3.875
+          },
+          {
+            "selector": "#s6-specs > span:nth-of-type(1)",
+            "text": "~1.5 MB",
+            "fontPx": 21,
+            "time": 22.375,
+            "seconds": 2.625
+          },
+          {
+            "selector": "#s6-specs > span:nth-of-type(2)",
+            "text": "8 Opt-In Plugins",
+            "fontPx": 21,
+            "time": 22.375,
+            "seconds": 2.625
+          },
+          {
+            "selector": "#s6-specs > span:nth-of-type(3)",
+            "text": "Swift 6 + Apple Silicon",
+            "fontPx": 21,
+            "time": 22.375,
+            "seconds": 2.625
+          },
+          {
+            "selector": "span.spec-pill.accent",
+            "text": "⌃⌥Space",
+            "fontPx": 21,
+            "time": 22.375,
+            "seconds": 2.625
+          },
+          {
+            "selector": "span.meeting-timer.mono",
+            "text": "14:28",
+            "fontPx": 21.7,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#s4-t4 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "npm Cache",
+            "fontPx": 21.71,
+            "time": 13.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s4-t5 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "SwiftPM",
+            "fontPx": 21.71,
+            "time": 13.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s4-t3 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Docker Volumes",
+            "fontPx": 21.78,
+            "time": 13.375,
+            "seconds": 3.625
+          },
+          {
+            "selector": "#s4-t2 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Movies & Exports",
+            "fontPx": 21.84,
+            "time": 13.25,
+            "seconds": 3.75
+          },
+          {
+            "selector": "span.reclaim-stat.mono",
+            "text": "19.0 GB safe caches ready to reclaim",
+            "fontPx": 21.86,
+            "time": 12.75,
+            "seconds": 4.25
+          },
+          {
+            "selector": "#s4-t1 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Xcode DerivedData",
+            "fontPx": 21.89,
+            "time": 13.125,
+            "seconds": 3.875
+          },
+          {
+            "selector": "#s4-t6 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Old .dmg Installers",
+            "fontPx": 21.95,
+            "time": 13.75,
+            "seconds": 3.25
+          },
+          {
+            "selector": "#s4-t7 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "App Logs",
+            "fontPx": 21.95,
+            "time": 13.75,
+            "seconds": 3.25
+          },
+          {
+            "selector": "#s3-t1 > div:nth-of-type(1)",
+            "text": "Shipping the modular Swift 6 plugin loader in today's release.",
+            "fontPx": 22,
+            "time": 8.625,
+            "seconds": 4
+          },
+          {
+            "selector": "#s3-t2 > div:nth-of-type(1)",
+            "text": "Great — keep every plugin at 0% CPU when uninstalled.",
+            "fontPx": 22,
+            "time": 9.25,
+            "seconds": 3.375
+          },
+          {
+            "selector": "#s3-t3 > div:nth-of-type(1)",
+            "text": "Summarized with Apple Intelligence → Saved straight to Apple Notes.",
+            "fontPx": 22,
+            "time": 9.75,
+            "seconds": 2.875
+          },
+          {
+            "selector": "#s2-card-1 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2)",
+            "text": "Approve Bash? · git push origin feat/plugins",
+            "fontPx": 23,
+            "time": 4.25,
+            "seconds": 3.75
+          },
+          {
+            "selector": "#s2-card-2 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2)",
+            "text": "Building Notch UI",
+            "fontPx": 23,
+            "time": 4.5,
+            "seconds": 3.5
+          },
+          {
+            "selector": "#s2-card-3 > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2)",
+            "text": "Test suite passed in Vela",
+            "fontPx": 23,
+            "time": 4.875,
+            "seconds": 3.125
+          },
+          {
+            "selector": "div.notch-brand > span:nth-of-type(2)",
+            "text": "Vela · Multi-Agent Hub",
+            "fontPx": 23.87,
+            "time": 3.875,
+            "seconds": 4.125
+          },
+          {
+            "selector": "span.meeting-app-name",
+            "text": "Google Meet",
+            "fontPx": 24.66,
+            "time": 8.125,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#s2-caption > div:nth-of-type(2)",
+            "text": "Claude Code, Antigravity, Codex, Cursor, and live Git PRs — never steals focus.",
+            "fontPx": 25,
+            "time": 4,
+            "seconds": 4
+          },
+          {
+            "selector": "#s3-caption > div:nth-of-type(2)",
+            "text": "Splits speakers locally, marks key decisions, and saves summaries to Apple Notes.",
+            "fontPx": 25,
+            "time": 8.25,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#s4-caption > div:nth-of-type(2)",
+            "text": "Plain-English safety guidance, safe Move-to-Trash, and on-device storage Q&A.",
+            "fontPx": 25,
+            "time": 12.875,
+            "seconds": 4.125
+          },
+          {
+            "selector": "#s5-caption > div:nth-of-type(2)",
+            "text": "Install or remove any plugin in one click from Menubar ✦ → Plugins.",
+            "fontPx": 25,
+            "time": 17.25,
+            "seconds": 4.25
+          },
+          {
+            "selector": "span.cleaner-heading",
+            "text": "Finviz-Style Storage Heatmap",
+            "fontPx": 25.83,
+            "time": 12.75,
+            "seconds": 4.25
+          }
+        ]
+      }
+    ],
+    "enabled": true,
+    "step": 0.125,
+    "samples": 200
+  },
+  "audio": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": false,
+    "files": [],
+    "times": [],
+    "findingFiles": []
+  }
+}
