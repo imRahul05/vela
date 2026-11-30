@@ -113,7 +113,7 @@ private struct SetupPermissionsView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 10))
                 }
             }
 
@@ -211,7 +211,7 @@ private struct SetupPermissionsView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .glassEffect(.regular, in: .rect(cornerRadius: 10))
             }
 
             Spacer(minLength: 0)
@@ -224,7 +224,7 @@ private struct SetupPermissionsView: View {
                 Button("Done") {
                     onDone()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(Color(hex: "#6EA8FF"))
             }
         }
@@ -304,6 +304,6 @@ private struct PermissionGuideRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 10))
     }
 }

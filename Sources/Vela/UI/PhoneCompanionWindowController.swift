@@ -138,34 +138,28 @@ private struct PhoneCompanionView: View {
                             Button("Copy URL") {
                                 copy(urlString, label: "Copied Wi-Fi URL")
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.glassProminent)
+                            .controlSize(.small)
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Color.white, in: Capsule())
 
                             Button("New Token") {
                                 store.regeneratePhoneToken()
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
                             .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.08), in: Capsule())
                         }
                     }
                 }
                 .padding(14)
-                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .glassEffect(.regular, in: .rect(cornerRadius: 14))
             } else {
                 Text("Connect your Mac to Wi-Fi to generate a local QR code.")
                     .font(.system(size: 11.5, weight: .regular, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
             }
 
             // Free Tailscale 5G Bonus
