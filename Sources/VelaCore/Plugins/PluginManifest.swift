@@ -95,9 +95,10 @@ public enum BuiltInPluginTemplates {
     public static let handoffPluginId = "vela-handoff"
     public static let focusPluginId = "vela-focus"
     public static let dictationPluginId = "vela-dictation"
+    public static let nowPlayingPluginId = "vela-now-playing"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [dictationManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
 
     public static let dictationManifest = VelaPluginManifest(
@@ -106,6 +107,16 @@ public enum BuiltInPluginTemplates {
         version: "1.0.0",
         description: "Press ⌥D in any app (Notes, WhatsApp, Claude Code, browser) to speak & type using macOS 26 Neural Speech (auto-fallback to Dictation) + optional on-device Apple Intelligence polish.",
         sfSymbol: "mic.badge.plus",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let nowPlayingManifest = VelaPluginManifest(
+        id: nowPlayingPluginId,
+        name: "Now Playing",
+        version: "1.0.0",
+        description: "Shows what's playing in any app or browser tab in the notch, with play, pause and skip controls.",
+        sfSymbol: "music.note",
         sourceURL: nil,
         cleanerRules: nil
     )

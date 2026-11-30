@@ -47,6 +47,30 @@ public final class VelaStore {
             UserDefaults.standard.set(dictationAIPolishEnabled, forKey: "vela.dictation.aiPolishEnabled")
         }
     }
+    public private(set) var nowPlaying: NowPlayingInfo?
+    public private(set) var nowPlayingStatus: NowPlayingServiceStatus = .stopped
+    /// UI state: whether the Liquid Glass Now Playing card is open below the notch.
+    public var isNowPlayingCardOpen = false {
+        didSet { if !isNowPlayingCardOpen { selectedNowPlayingBundleID = nil } }
+    }
+    public private(set) var nowPlayingPlayers: [NowPlayingPlayer] = []
+    /// User pick in the card's switcher; nil = automatic (the active player).
+    public var selectedNowPlayingBundleID: String?
+    public var selectedNowPlayingPlayer: NowPlayingPlayer? {
+        NowPlayingPresentation.selectedPlayer(in: nowPlayingPlayers, preferredBundleID: selectedNowPlayingBundleID)
+    }
+    public var nowPlayingWingLayout: NowPlayingWingLayout = .artAndBars {
+        didSet { UserDefaults.standard.set(nowPlayingWingLayout.rawValue, forKey: "vela.nowPlaying.wingLayout") }
+    }
+    public var nowPlayingStyle: NowPlayingStyle = .inNotch {
+        didSet { UserDefaults.standard.set(nowPlayingStyle.rawValue, forKey: "vela.nowPlaying.style") }
+    }
+    public var approvalPromptStyle: ApprovalPromptStyle = .default {
+        didSet { UserDefaults.standard.set(approvalPromptStyle.rawValue, forKey: ApprovalPromptStyle.defaultsKey) }
+    }
+    public var nowPlayingIndicator: NowPlayingIndicator = .stillBars {
+        didSet { UserDefaults.standard.set(nowPlayingIndicator.rawValue, forKey: "vela.nowPlaying.indicator") }
+    }
     public private(set) var dictationPhase: DictationPhase = .idle
     public private(set) var dictationLiveText: String = ""
     public private(set) var dictationAudioLevel: Double = 0
@@ -204,6 +228,7 @@ public final class VelaStore {
     public let idleMonitor: IdleMonitor
     public let powerMonitor: PowerMonitor
     public let dictationService = UniversalDictationService()
+    public let nowPlayingService = NowPlayingService()
     private var dictationResetTask: Task<Void, Never>?
     public let relayDispatcher: RelayDispatcher
     public let approvalBroker: PendingApprovalBroker
@@ -221,6 +246,8 @@ public final class VelaStore {
     private var lastNotifiedMeetingApp: String?
 
     private var autoDismissTask: Task<Void, Never>?
+    /// Latest unrelated alert received while an approval prompt was pending; shown once it resolves.
+    private var deferredAlert: AgentEvent?
     private var thunderBurstTask: Task<Void, Never>?
     private var alertedLowBatteryThresholds: Set<Int> = []
     private var sessionIngestSeq: [String: UInt64] = [:]
@@ -354,6 +381,10 @@ public final class VelaStore {
 
     public var isFocusPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.focusPluginId })
+    }
+
+    public var isNowPlayingPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.nowPlayingPluginId })
     }
 
     public var isDictationPluginInstalled: Bool {
@@ -659,6 +690,8 @@ public final class VelaStore {
             stopFocusTimer()
         }
 
+        syncNowPlayingService()
+
         meetingPollTask?.cancel()
         meetingPollTask = nil
         if isMeetingsPluginInstalled {
@@ -687,6 +720,62 @@ public final class VelaStore {
             liveMeetingTranscript = ""
             meetingStatusMessage = nil
         }
+    }
+
+    // MARK: - Now Playing (opt-in plugin; push-based, no polling)
+
+    private func syncNowPlayingService() {
+        if isNowPlayingPluginInstalled {
+            nowPlayingService.onUpdate = { [weak self] info in self?.nowPlaying = info }
+            nowPlayingService.onStatusChange = { [weak self] status in self?.nowPlayingStatus = status }
+            nowPlayingService.onPlayersUpdate = { [weak self] players in
+                guard let self else { return }
+                self.nowPlayingPlayers = players
+                self.selectedNowPlayingBundleID = NowPlayingPresentation.reconciledSelection(self.selectedNowPlayingBundleID, in: players)
+            }
+            nowPlayingService.start()
+        } else {
+            nowPlayingService.stop()
+            nowPlayingService.onUpdate = nil
+            nowPlayingService.onStatusChange = nil
+            nowPlayingService.onPlayersUpdate = nil
+            nowPlayingPlayers = []
+            selectedNowPlayingBundleID = nil
+            nowPlaying = nil
+            nowPlayingStatus = .stopped
+        }
+    }
+
+    public func nowPlayingCommand(_ command: NowPlayingCommand) {
+        guard isNowPlayingPluginInstalled else { return }
+        // Optimistic update; the MediaRemote stream corrects it.
+        if var info = nowPlaying {
+            switch command {
+            case .toggle, .play, .pause:
+                let target: Bool
+                switch command {
+                case .play: target = true
+                case .pause: target = false
+                default: target = !info.isPlaying
+                }
+                info.elapsedAtSample = info.elapsed(at: Date())
+                info.sampleDate = Date()
+                info.isPlaying = target
+                if target && info.rate == 0 { info.rate = 1 }
+                nowPlaying = info
+            case .next, .previous:
+                info.isPlaying = true
+                info.elapsedAtSample = 0
+                info.sampleDate = Date()
+                if info.rate == 0 { info.rate = 1 }
+                nowPlaying = info
+            case .seek(let t):
+                info.elapsedAtSample = t
+                info.sampleDate = Date()
+                nowPlaying = info
+            }
+        }
+        nowPlayingService.send(command)
     }
 
     // MARK: - Meeting Transcriber Actions
@@ -1582,8 +1671,16 @@ public final class VelaStore {
 
         // Working updates silently animate the bot doodle in the notch;
         // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
-        if !isDoNotDisturb && !isNotchHidden && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle {
+        let shouldAlert = !isDoNotDisturb && !isNotchHidden && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle
+        // A pending Allow/Deny prompt must never be replaced or collapsed by another event.
+        let disposition = shouldAlert
+            ? ApprovalAlertGuard.disposition(incoming: finalEvent, active: activeAlert)
+            : ApprovalAlertGuard.Disposition.show
+        if shouldAlert && disposition == .deferAlert {
+            deferredAlert = finalEvent
+        } else if shouldAlert && disposition == .show {
             activeAlert = finalEvent
+            if finalEvent.approvalId != nil { autoDismissTask?.cancel() }
             if displayMode != .expandedHub {
                 displayMode = .compactAlert
                 scheduleAutoDismiss(for: finalEvent)
@@ -1658,7 +1755,29 @@ public final class VelaStore {
             if displayMode == .compactAlert {
                 displayMode = .collapsed
             }
+            presentNextAfterApproval()
         }
+    }
+
+    /// After an approval resolves: surface the next queued approval, else an alert held back meanwhile.
+    private func presentNextAfterApproval() {
+        let held = deferredAlert
+        deferredAlert = nil
+        let next = events.last(where: { ApprovalAlertGuard.isPending($0) }) ?? held
+        guard let next, !isDoNotDisturb, !isNotchHidden else { return }
+        activeAlert = next
+        if displayMode != .expandedHub {
+            displayMode = .compactAlert
+            scheduleAutoDismiss(for: next)
+        }
+        if let held, held.id != next.id { deferredAlert = held }
+    }
+
+    /// Number of agent permission requests still waiting for a decision (the notch acts on the first).
+    public var pendingApprovalCount: Int {
+        var ids = Set(events.filter { ApprovalAlertGuard.isPending($0) }.compactMap(\.approvalId))
+        if ApprovalAlertGuard.isPending(activeAlert), let id = activeAlert?.approvalId { ids.insert(id) }
+        return ids.count
     }
 
     public func dismissActiveAlert() {
@@ -1674,6 +1793,7 @@ public final class VelaStore {
     }
 
     public func clearHistory() {
+        deferredAlert = nil
         events.removeAll()
         sessions.removeAll()
         dismissActiveAlert()
@@ -1746,6 +1866,16 @@ public final class VelaStore {
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")
         }
+        if let raw = defaults.string(forKey: "vela.nowPlaying.wingLayout"), let v = NowPlayingWingLayout(rawValue: raw) {
+            self.nowPlayingWingLayout = v
+        }
+        if let raw = defaults.string(forKey: "vela.nowPlaying.style"), let v = NowPlayingStyle(rawValue: raw) {
+            self.nowPlayingStyle = v
+        }
+        if let raw = defaults.string(forKey: "vela.nowPlaying.indicator"), let v = NowPlayingIndicator(rawValue: raw) {
+            self.nowPlayingIndicator = v
+        }
+        self.approvalPromptStyle = ApprovalPromptStyle.load(from: defaults)
         self.hasCompletedOnboardingTour = defaults.bool(forKey: "vela.onboarding.completed")
     }
 
@@ -2366,9 +2496,12 @@ public final class VelaStore {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.displayMode == .compactAlert else { return }
-                if self.activeAlert?.approvalId == nil {
-                    self.activeAlert = nil
+                if self.activeAlert?.approvalId != nil {
+                    // Approval timed out unanswered: release the waiting hook and move on.
+                    self.dismissActiveAlert()
+                    return
                 }
+                self.activeAlert = nil
                 self.displayMode = .collapsed
             }
         }
