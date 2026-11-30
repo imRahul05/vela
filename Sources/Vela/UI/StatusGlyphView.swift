@@ -107,11 +107,21 @@ public struct LiveBotBadge: Identifiable, Equatable, Sendable {
 public struct MultiAgentNotchBotsView: View {
     public let bots: [LiveBotBadge]
     public var overflowCount: Int = 0
+    public var isCharging: Bool = false
+    public var animateMotion: Bool = true
     public var onTapBot: ((LiveBotBadge) -> Void)? = nil
 
-    public init(bots: [LiveBotBadge], overflowCount: Int = 0, onTapBot: ((LiveBotBadge) -> Void)? = nil) {
+    public init(
+        bots: [LiveBotBadge],
+        overflowCount: Int = 0,
+        isCharging: Bool = false,
+        animateMotion: Bool = true,
+        onTapBot: ((LiveBotBadge) -> Void)? = nil
+    ) {
         self.bots = bots
         self.overflowCount = overflowCount
+        self.isCharging = isCharging
+        self.animateMotion = animateMotion
         self.onTapBot = onTapBot
     }
 
@@ -135,7 +145,9 @@ public struct MultiAgentNotchBotsView: View {
                             status: bot.status,
                             accentHex: bot.accentHex,
                             compact: bots.count > 1,
-                            phaseDelay: bot.phaseDelay
+                            phaseDelay: bot.phaseDelay,
+                            isCharging: isCharging,
+                            animateMotion: animateMotion
                         )
                     }
 
@@ -210,25 +222,40 @@ public struct MeetingRecWaveView: View {
     }
 }
 
-/// Cute, minimalist glowing bot doodle that lives in the notch wing while any agent is working or alerting.
-/// Zero CPU when idle (only animates during active `working` / `needsAttention` states).
+/// Cute, minimalist glowing bot doodle that lives in the notch wing while any agent is working, charging, or alerting.
+/// Zero CPU when idle (only animates during active `working`, `needsAttention`, or `isCharging` states).
 public struct NotchBotDoodleView: View {
     public let status: AgentStatus
     public var accentHex: String? = nil
     public var compact: Bool = false
     public var phaseDelay: Double = 0
+    public var isCharging: Bool = false
+    public var animateMotion: Bool = true
 
     @State private var lookShift: CGFloat = -1.5
     @State private var bob: CGFloat = 0
+    @State private var chargeGlow: Bool = false
 
-    public init(status: AgentStatus, accentHex: String? = nil, compact: Bool = false, phaseDelay: Double = 0) {
+    public init(
+        status: AgentStatus,
+        accentHex: String? = nil,
+        compact: Bool = false,
+        phaseDelay: Double = 0,
+        isCharging: Bool = false,
+        animateMotion: Bool = true
+    ) {
         self.status = status
         self.accentHex = accentHex
         self.compact = compact
         self.phaseDelay = phaseDelay
+        self.isCharging = isCharging
+        self.animateMotion = animateMotion
     }
 
     private var eyeColor: Color {
+        if isCharging {
+            return Color(hex: "#34D399")
+        }
         switch status {
         case .working:
             return accentHex.map(Color.init(hex:)) ?? Color(hex: "#6EA8FF")
@@ -244,6 +271,9 @@ public struct NotchBotDoodleView: View {
     }
 
     private var borderColor: Color {
+        if isCharging {
+            return Color(hex: "#34D399")
+        }
         // Keep the agent's signature accent visible even when waiting for input
         if status == .needsAttention, let hex = accentHex {
             return Color(hex: hex)
@@ -254,22 +284,38 @@ public struct NotchBotDoodleView: View {
     public var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: compact ? 4.5 : 5.5, style: .continuous)
-                .fill(borderColor.opacity(status == .idle ? 0.12 : 0.22))
+                .fill(borderColor.opacity(isCharging ? (chargeGlow ? 0.36 : 0.20) : (status == .idle ? 0.12 : 0.22)))
                 .overlay(
                     RoundedRectangle(cornerRadius: compact ? 4.5 : 5.5, style: .continuous)
-                        .strokeBorder(borderColor.opacity(status == .idle ? 0.35 : 0.85), lineWidth: 0.9)
+                        .strokeBorder(borderColor.opacity(isCharging ? 0.95 : (status == .idle ? 0.35 : 0.85)), lineWidth: isCharging ? 1.1 : 0.9)
                 )
+                .shadow(color: isCharging ? Color(hex: "#34D399").opacity(chargeGlow ? 0.85 : 0.35) : .clear, radius: chargeGlow ? 5 : 2)
                 .frame(width: compact ? 18 : 22, height: compact ? 12 : 14)
 
-            HStack(spacing: compact ? 3 : 4) {
-                eyeView
-                eyeView
+            if isCharging {
+                // Supercharged electric green lightning eyes!
+                HStack(spacing: compact ? 2 : 3) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: compact ? 6.5 : 7.5, weight: .black))
+                        .foregroundStyle(Color(hex: "#6EE7B7"))
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: compact ? 6.5 : 7.5, weight: .black))
+                        .foregroundStyle(Color(hex: "#6EE7B7"))
+                }
+                .scaleEffect(chargeGlow ? 1.12 : 0.94)
+            } else {
+                HStack(spacing: compact ? 3 : 4) {
+                    eyeView
+                    eyeView
+                }
+                .offset(x: (status == .working && animateMotion) ? lookShift : 0)
             }
-            .offset(x: status == .working ? lookShift : 0)
         }
-        .offset(y: status == .working ? bob : 0)
+        .offset(y: (animateMotion && (status == .working || isCharging)) ? bob : 0)
         .onAppear { syncAnimation() }
         .onChange(of: status) { _, _ in syncAnimation() }
+        .onChange(of: isCharging) { _, _ in syncAnimation() }
+        .onChange(of: animateMotion) { _, _ in syncAnimation() }
     }
 
     @ViewBuilder
@@ -296,17 +342,32 @@ public struct NotchBotDoodleView: View {
     }
 
     private func syncAnimation() {
-        if status == .working {
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true).delay(phaseDelay)) {
-                lookShift = 1.8
+        if isCharging {
+            withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
+                chargeGlow = true
             }
-            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true).delay(phaseDelay)) {
-                bob = -1.1
-            }
-        } else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                lookShift = 0
+            if animateMotion {
+                withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
+                    bob = -1.2
+                }
+            } else {
                 bob = 0
+            }
+            lookShift = 0
+        } else {
+            chargeGlow = false
+            if status == .working && animateMotion {
+                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true).delay(phaseDelay)) {
+                    lookShift = 1.8
+                }
+                withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true).delay(phaseDelay)) {
+                    bob = -1.1
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    lookShift = 0
+                    bob = 0
+                }
             }
         }
     }

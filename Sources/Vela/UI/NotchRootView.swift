@@ -31,7 +31,7 @@ struct NotchRootView: View {
     }
 
     private var hasActiveStatus: Bool {
-        store.overallStatus != .idle || store.isRecordingMeeting || store.isFocusTimerRunning
+        store.overallStatus != .idle || store.isRecordingMeeting || store.isFocusTimerRunning || store.showsThunderBurst
     }
 
     /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
@@ -385,6 +385,8 @@ struct NotchRootView: View {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
+                        isCharging: store.showsThunderBurst,
+                        animateMotion: store.botMotionEnabled,
                         onTapBot: { _ in
                             store.expand(tab: .activity)
                         }
@@ -430,6 +432,17 @@ struct NotchRootView: View {
                     .onTapGesture {
                         store.expand(tab: .activity)
                     }
+                } else if store.showsThunderBurst {
+                    HStack(spacing: 3) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 9, weight: .black))
+                            .foregroundStyle(Color(hex: "#34D399"))
+                        Text(store.powerState.batteryLevel.map { "\($0)%" } ?? "Charging")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(hex: "#6EE7B7"))
+                            .lineLimit(1)
+                    }
+                    .padding(.trailing, 11)
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 } else if hasActiveStatus || isHoveringCollapsed {
                     Text(collapsedRightLabel)
@@ -1227,14 +1240,31 @@ struct NotchRootView: View {
                 .font(.system(size: 9.5))
                 .foregroundStyle(.white.opacity(0.45))
 
-            // Quick Guide Actions
+            // Quick Guide & Motion Actions
             HStack(spacing: 8) {
+                Button {
+                    store.botMotionEnabled.toggle()
+                } label: {
+                    Label(store.botMotionEnabled ? "Bot Motion: On" : "Bot Motion: Still", systemImage: store.botMotionEnabled ? "figure.walk" : "pause.circle")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(store.botMotionEnabled ? Color(hex: "#34D399") : .white.opacity(0.65))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            (store.botMotionEnabled ? Color(hex: "#34D399").opacity(0.14) : Color.white.opacity(0.08)),
+                            in: Capsule()
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Toggle the robot eye pendulum & bounce animation")
+
                 Button {
                     withAnimation(morphSpring) {
                         store.startOnboardingTour()
                     }
                 } label: {
-                    Label("3-Step Quick Guide", systemImage: "book.pages")
+                    Label("3-Step Guide", systemImage: "book.pages")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 9)

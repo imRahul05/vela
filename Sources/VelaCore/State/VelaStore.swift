@@ -36,6 +36,11 @@ public final class VelaStore {
             UserDefaults.standard.set(notchHeightOffset, forKey: "vela.notch.heightOffset")
         }
     }
+    public var botMotionEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(botMotionEnabled, forKey: "vela.notch.botMotionEnabled")
+        }
+    }
     public var isShowingOnboardingTour: Bool = false
     public var onboardingStep: Int = 0
     public private(set) var hasCompletedOnboardingTour: Bool = false
@@ -1594,6 +1599,9 @@ public final class VelaStore {
         }
         if defaults.object(forKey: "vela.notch.heightOffset") != nil {
             self.notchHeightOffset = defaults.double(forKey: "vela.notch.heightOffset")
+        }
+        if defaults.object(forKey: "vela.notch.botMotionEnabled") != nil {
+            self.botMotionEnabled = defaults.bool(forKey: "vela.notch.botMotionEnabled")
         }
         self.hasCompletedOnboardingTour = defaults.bool(forKey: "vela.onboarding.completed")
     }
