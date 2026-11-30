@@ -58,6 +58,8 @@ public struct GenericEventPayload: Codable, Sendable {
     public let url: String?
     public let appBundleId: String?
     public let priority: String?
+    public let workspacePath: String?
+    public let cwd: String?
 
     public init(
         adapter: String? = nil,
@@ -69,7 +71,9 @@ public struct GenericEventPayload: Codable, Sendable {
         rawOutput: String? = nil,
         url: String? = nil,
         appBundleId: String? = nil,
-        priority: String? = nil
+        priority: String? = nil,
+        workspacePath: String? = nil,
+        cwd: String? = nil
     ) {
         self.adapter = adapter
         self.source = source
@@ -81,6 +85,8 @@ public struct GenericEventPayload: Codable, Sendable {
         self.url = url
         self.appBundleId = appBundleId
         self.priority = priority
+        self.workspacePath = workspacePath
+        self.cwd = cwd
     }
 }
 

@@ -115,15 +115,13 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         store?.powerMonitor.stop()
         store?.clipboardService.stop()
         store?.stopMeetingRecordingImmediately()
+        store?.cancelAllHandoffs()
         store?.stopPhoneCompanionServer()
     }
 
     private func installAppIcon() {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let image = NSImage(contentsOf: icnsURL) {
-            NSApp.applicationIconImage = image
-        } else if let pngURL = Bundle.main.url(forResource: "VelaIcon", withExtension: "png"),
-                  let image = NSImage(contentsOf: pngURL) {
             NSApp.applicationIconImage = image
         }
     }

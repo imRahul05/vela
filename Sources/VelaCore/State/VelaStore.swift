@@ -152,6 +152,15 @@ public final class VelaStore {
     public private(set) var meetingStatusMessage: String?
     public private(set) var lastSavedMeetingNote: SavedMeetingNote?
 
+    // MARK: - Opt-In Agent Handoff Plugin State (0% CPU until installed)
+    public private(set) var availableHandoffTargets: [HandoffTarget] = []
+    public private(set) var activeHandoffRunId: UUID?
+    public private(set) var activeHandoffSessionId: String?
+    public private(set) var handoffStatusMessage: String?
+    public private(set) var handoffResultsBySessionId: [String: HandoffDispatchResult] = [:]
+    public private(set) var lastWorkspacePath: String?
+    private var activeHandoffTask: Task<Void, Never>?
+
     // MARK: - Dependencies
     public let registry: AdapterRegistry
     public let integrationManager: IntegrationManager
@@ -169,6 +178,7 @@ public final class VelaStore {
     public let scratchpadService: ScratchpadService
     public let gitStatusService: GitStatusService
     public let meetingService: MeetingTranscriberService
+    public let handoffService: AgentHandoffService
     private var phoneServer: PhoneCompanionServer?
     private var gitPollTask: Task<Void, Never>?
     private var notifiedFailingPRKeys: Set<String> = []
@@ -200,7 +210,8 @@ public final class VelaStore {
         portWatcherService: PortWatcherService = PortWatcherService(),
         scratchpadService: ScratchpadService = ScratchpadService(),
         gitStatusService: GitStatusService = GitStatusService(),
-        meetingService: MeetingTranscriberService = MeetingTranscriberService()
+        meetingService: MeetingTranscriberService = MeetingTranscriberService(),
+        handoffService: AgentHandoffService = AgentHandoffService()
     ) {
         self.registry = registry
         self.integrationManager = integrationManager
@@ -218,6 +229,7 @@ public final class VelaStore {
         self.scratchpadService = scratchpadService
         self.gitStatusService = gitStatusService
         self.meetingService = meetingService
+        self.handoffService = handoffService
         self.aiAvailable = aiService.isAvailable
         self.powerState = powerMonitor.currentState
         self.isLaunchAtLoginEnabled = lifecycleService.isLaunchAtLoginEnabled
@@ -283,6 +295,10 @@ public final class VelaStore {
 
     public var isDiarizationPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.diarizationPluginId })
+    }
+
+    public var isHandoffPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.handoffPluginId })
     }
 
     public var visibleTabs: [HubTab] {
@@ -469,6 +485,13 @@ public final class VelaStore {
             }
         } else {
             openPullRequests.removeAll()
+        }
+
+        if isHandoffPluginInstalled {
+            refreshAvailableHandoffTargets()
+        } else {
+            availableHandoffTargets.removeAll()
+            cancelAllHandoffs()
         }
 
         meetingPollTask?.cancel()
@@ -745,6 +768,11 @@ public final class VelaStore {
             } else if id == BuiltInPluginTemplates.meetingsPluginId {
                 stopMeetingRecordingImmediately()
                 if selectedTab == .meetings { selectedTab = .activity }
+            } else if id == BuiltInPluginTemplates.handoffPluginId {
+                cancelAllHandoffs()
+                availableHandoffTargets.removeAll()
+                handoffResultsBySessionId.removeAll()
+                handoffStatusMessage = nil
             }
             syncClipboardWatcher()
             syncPhoneCompanionServer()
@@ -1305,9 +1333,13 @@ public final class VelaStore {
 
         // Refresh adapters list in case a new adapter was auto-registered
         adapterDescriptors = await registry.allDescriptors()
+        if let ws = incoming.workspacePath, !ws.isEmpty {
+            lastWorkspacePath = ws
+        }
 
         var finalEvent = incoming
-        if let summary = await aiService.summarizeIfNeeded(event: incoming) {
+        if !incoming.sessionId.hasPrefix("handoff:"),
+           let summary = await aiService.summarizeIfNeeded(event: incoming) {
             let priority = AlertPriority(rawValue: summary.priority.lowercased()) ?? incoming.priority
             finalEvent = incoming.withAISummary(
                 title: summary.headline,
@@ -1431,7 +1463,12 @@ public final class VelaStore {
             priority: event.priority,
             timestamp: Date(),
             summarizedByAI: event.summarizedByAI,
-            approvalId: nil
+            approvalId: nil,
+            parentSessionId: event.parentSessionId,
+            isSubagent: event.isSubagent,
+            suppressAlert: event.suppressAlert,
+            workspacePath: event.workspacePath,
+            transcriptPath: event.transcriptPath
         )
 
         sessions[event.sessionId] = updatedEvent
@@ -1584,6 +1621,161 @@ public final class VelaStore {
         isShowingOnboardingTour = false
         hasCompletedOnboardingTour = true
         UserDefaults.standard.set(true, forKey: "vela.onboarding.completed")
+    }
+
+    // MARK: - Opt-In Agent Handoff Actions (`vela-handoff`)
+
+    public func refreshAvailableHandoffTargets() {
+        availableHandoffTargets = handoffService.detectAvailableTargets()
+    }
+
+    public func isRateLimitEvent(_ event: AgentEvent) -> Bool {
+        AgentHandoffService.isRateLimitEvent(event)
+    }
+
+    public func hasActivePeerWorkingInWorkspace(_ workspacePath: String?, excludingSessionId: String? = nil) -> Bool {
+        guard let workspacePath, !workspacePath.isEmpty else { return false }
+        return sessions.values.contains { session in
+            session.status == .working
+                && session.workspacePath == workspacePath
+                && session.sessionId != excludingSessionId
+                && !session.sessionId.hasPrefix("handoff:")
+        }
+    }
+
+    public func triggerHandoff(
+        from sourceEvent: AgentEvent?,
+        mode: HandoffMode,
+        target: HandoffTarget,
+        workspaceOverride: String? = nil,
+        customInstruction: String? = nil
+    ) {
+        guard isHandoffPluginInstalled else { return }
+
+        let runId = UUID()
+        let sessionId = "handoff:\(target.rawValue):\(runId.uuidString.prefix(6))"
+        let workspace = workspaceOverride ?? sourceEvent?.workspacePath ?? lastWorkspacePath
+        if let workspaceOverride, !workspaceOverride.isEmpty {
+            lastWorkspacePath = workspaceOverride
+        }
+        activeHandoffTask?.cancel()
+        activeHandoffRunId = runId
+        activeHandoffSessionId = sessionId
+        handoffStatusMessage = "\(mode.displayName) via \(target.displayName)…"
+
+        // Collapse Notch immediately on GUI or interactive Terminal launches so the target window isn't covered
+        if !target.isCLI || mode == .continueWork {
+            collapse()
+        }
+
+        let workingEvent = AgentEvent(
+            sessionId: sessionId,
+            adapterId: target.rawValue,
+            sourceName: "\(target.displayName) Handoff",
+            status: .working,
+            title: "\(mode.displayName) · \(sourceEvent?.sourceName ?? "Workspace") → \(target.displayName)",
+            message: mode.isReadOnly && target.isCLI
+                ? "Running read-only \(mode.displayName.lowercased()) in \(target.displayName)…"
+                : "Preparing interactive handoff brief…",
+            priority: .normal,
+            suppressAlert: true,
+            workspacePath: workspace
+        )
+
+        activeHandoffTask = Task { [weak self] in
+            guard let self else { return }
+            await self.ingest(event: workingEvent)
+            let context = await self.handoffService.collectContext(
+                for: sourceEvent,
+                fallbackWorkspace: self.lastWorkspacePath,
+                workspaceOverride: workspaceOverride
+            )
+            if let detected = context.workspacePath, !detected.isEmpty {
+                self.lastWorkspacePath = detected
+            }
+            guard !Task.isCancelled else { return }
+
+            let result = await self.handoffService.dispatch(
+                runId: runId,
+                context: context,
+                mode: mode,
+                target: target,
+                customInstruction: customInstruction
+            )
+            guard !Task.isCancelled else { return }
+
+            self.handoffResultsBySessionId[sessionId] = result
+            if self.activeHandoffRunId == runId {
+                self.activeHandoffRunId = nil
+                self.activeHandoffSessionId = nil
+                self.handoffStatusMessage = nil
+            }
+
+            let previewLine = result.output
+                .split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? result.output
+
+            let finalEvent = AgentEvent(
+                sessionId: sessionId,
+                adapterId: target.rawValue,
+                sourceName: "\(target.displayName) Handoff",
+                status: result.succeeded ? .done : .error,
+                title: result.succeeded
+                    ? "\(mode.displayName) ready · \(target.displayName)"
+                    : "\(mode.displayName) failed · \(target.displayName)",
+                message: String(previewLine.prefix(160)),
+                rawOutput: result.output,
+                priority: result.succeeded ? .normal : .urgent,
+                suppressAlert: result.isInteractiveLaunch && result.succeeded,
+                workspacePath: workspace
+            )
+            await self.ingest(event: finalEvent)
+        }
+    }
+
+    public func cancelActiveHandoff() {
+        let runId = activeHandoffRunId
+        let sessionId = activeHandoffSessionId
+        activeHandoffTask?.cancel()
+        activeHandoffTask = nil
+        activeHandoffRunId = nil
+        activeHandoffSessionId = nil
+        handoffStatusMessage = nil
+        if let runId {
+            Task { [handoffService] in
+                await handoffService.cancel(runId: runId)
+            }
+        }
+        if let sessionId {
+            sessions.removeValue(forKey: sessionId)
+        }
+    }
+
+    public func cancelAllHandoffs() {
+        activeHandoffTask?.cancel()
+        activeHandoffTask = nil
+        activeHandoffRunId = nil
+        activeHandoffSessionId = nil
+        handoffStatusMessage = nil
+        Task { [handoffService] in
+            await handoffService.cancelAll()
+        }
+    }
+
+    public func copyHandoffResult(for sessionId: String) {
+        guard let result = handoffResultsBySessionId[sessionId] else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(result.output, forType: .string)
+    }
+
+    public func resumeHandoffInTerminal(for sessionId: String) {
+        guard let result = handoffResultsBySessionId[sessionId] else { return }
+        collapse()
+        Task { [handoffService] in
+            await handoffService.resumeInTerminal(result: result)
+        }
     }
 
     public func sendDemoAlert() {

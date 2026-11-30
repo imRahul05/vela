@@ -47,8 +47,8 @@ public struct ClaudeCodeIntegration: AgentIntegration {
     private let claudeDirURL: URL
 
     private static let marker = "X-Vela-Adapter: claude-code"
-    private static let eventCommand = "curl -s --max-time 1 -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
-    private static let approvalCommand = "curl -s --max-time 58 -X POST http://127.0.0.1:7878/approval -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- 2>/dev/null || echo '{}'"
+    private static let eventCommand = "[ -n \"${VELA_HANDOFF:-}\" ] && exit 0; curl -s --max-time 1 -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
+    private static let approvalCommand = "[ -n \"${VELA_HANDOFF:-}\" ] && echo '{}' && exit 0; curl -s --max-time 58 -X POST http://127.0.0.1:7878/approval -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- 2>/dev/null || echo '{}'"
     private static let hookEvents = ["UserPromptSubmit", "Stop", "Notification", "PermissionRequest"]
 
     public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -72,7 +72,7 @@ public struct ClaudeCodeIntegration: AgentIntegration {
               let text = String(data: data, encoding: .utf8) else {
             return false
         }
-        return text.contains(Self.marker) && text.contains("/approval")
+        return text.contains(Self.marker) && text.contains("/approval") && text.contains("VELA_HANDOFF")
     }
 
     public func connect() throws {
@@ -234,10 +234,11 @@ public struct CodexIntegration: AgentIntegration {
     }
 
     public func isConnected() -> Bool {
-        guard let text = try? String(contentsOf: configFileURL, encoding: .utf8) else {
+        guard let text = try? String(contentsOf: configFileURL, encoding: .utf8),
+              let script = try? String(contentsOf: helperScriptURL, encoding: .utf8) else {
             return false
         }
-        return text.contains(Self.marker)
+        return text.contains(Self.marker) && script.contains("VELA_HANDOFF")
     }
 
     public func connect() throws {
@@ -248,6 +249,7 @@ public struct CodexIntegration: AgentIntegration {
         let script = """
         #!/usr/bin/env bash
         # \(Self.marker)
+        [ -n "${VELA_HANDOFF:-}" ] && exit 0
         PAYLOAD="${1:-}"
         if [ -n "$PAYLOAD" ]; then
           printf '%s' "$PAYLOAD" | curl -s --max-time 1 -X POST http://127.0.0.1:7878/event \

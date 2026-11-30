@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import VelaCore
 
@@ -27,10 +28,38 @@ struct ActivityTabView: View {
                             EventRowCard(
                                 event: event,
                                 descriptor: store.descriptor(for: event.adapterId),
+                                isHandoffEnabled: store.isHandoffPluginInstalled,
+                                availableTargets: store.availableHandoffTargets,
+                                defaultWorkspacePath: event.workspacePath ?? store.lastWorkspacePath,
+                                isRateLimited: store.isRateLimitEvent(event),
+                                isActiveHandoff: store.activeHandoffSessionId == event.sessionId,
+                                hasPeerWorkingInWorkspace: store.hasActivePeerWorkingInWorkspace(
+                                    event.workspacePath ?? store.lastWorkspacePath,
+                                    excludingSessionId: event.sessionId
+                                ),
+                                handoffResult: store.handoffResultsBySessionId[event.sessionId],
                                 onFocus: { store.focusSource(of: event) },
                                 onOpenURL: { url in store.openEventURL(url) },
                                 onApprove: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .allow) } : nil,
-                                onDeny: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .deny) } : nil
+                                onDeny: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .deny) } : nil,
+                                onHandoff: { mode, target, workspaceOverride, customNote in
+                                    store.triggerHandoff(
+                                        from: event,
+                                        mode: mode,
+                                        target: target,
+                                        workspaceOverride: workspaceOverride,
+                                        customInstruction: customNote
+                                    )
+                                },
+                                onCancelHandoff: {
+                                    store.cancelActiveHandoff()
+                                },
+                                onCopyHandoffResult: {
+                                    store.copyHandoffResult(for: event.sessionId)
+                                },
+                                onResumeHandoffInTerminal: {
+                                    store.resumeHandoffInTerminal(for: event.sessionId)
+                                }
                             )
                         }
                     }
@@ -214,18 +243,68 @@ struct ActivityTabView: View {
 private struct EventRowCard: View {
     let event: AgentEvent
     let descriptor: AdapterDescriptor?
+    let isHandoffEnabled: Bool
+    let availableTargets: [HandoffTarget]
+    let defaultWorkspacePath: String?
+    let isRateLimited: Bool
+    let isActiveHandoff: Bool
+    let hasPeerWorkingInWorkspace: Bool
+    let handoffResult: HandoffDispatchResult?
     let onFocus: () -> Void
     let onOpenURL: (URL) -> Void
     let onApprove: (() -> Void)?
     let onDeny: (() -> Void)?
+    let onHandoff: (HandoffMode, HandoffTarget, String?, String?) -> Void
+    let onCancelHandoff: () -> Void
+    let onCopyHandoffResult: () -> Void
+    let onResumeHandoffInTerminal: () -> Void
 
     @State private var isHovered = false
+    @State private var isShowingHandoffPicker = false
+    @State private var selectedHandoffMode: HandoffMode = .verify
+    @State private var selectedWorkspaceOverride: String? = nil
+    @State private var customHandoffNote: String = ""
+    @State private var isShowingFullResult = false
+    @State private var didCopyResult = false
 
     private var accentColor: Color {
         Color(hex: descriptor?.accentHex ?? "#6EA8FF")
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            headerRow
+            if let result = handoffResult, !result.isInteractiveLaunch {
+                handoffOutputSection(result)
+            }
+            if isHandoffEnabled && isShowingHandoffPicker {
+                handoffPickerSection
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.white.opacity(isHovered ? 0.09 : 0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.white.opacity(isHovered ? 0.14 : 0.06), lineWidth: 0.75)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture {
+            if !isShowingHandoffPicker && !isShowingFullResult {
+                if let result = handoffResult, !result.isInteractiveLaunch, result.target.isCLI {
+                    onResumeHandoffInTerminal()
+                } else {
+                    onFocus()
+                }
+            }
+        }
+    }
+
+    private var headerRow: some View {
         HStack(alignment: .center, spacing: 10) {
             StatusGlyphView(status: event.status, accentHex: descriptor?.accentHex, size: 12)
 
@@ -277,56 +356,289 @@ private struct EventRowCard: View {
                     .lineLimit(1)
             }
 
-            if let onApprove, let onDeny {
-                HStack(spacing: 5) {
-                    Button {
-                        onDeny()
-                    } label: {
-                        Text("Deny")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#FCA5A5"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+            trailingActionControls
+        }
+    }
 
-                    Button {
-                        onApprove()
-                    } label: {
-                        Text("Allow")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color(hex: "#34D399"), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            } else if let url = event.actionURL {
+    @ViewBuilder
+    private var trailingActionControls: some View {
+        if let onApprove, let onDeny {
+            HStack(spacing: 5) {
                 Button {
-                    onOpenURL(url)
+                    onDeny()
                 } label: {
-                    Image(systemName: "arrow.up.right.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.75))
+                    Text("Deny")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#FCA5A5"))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Open \(url.absoluteString)")
+
+                Button {
+                    onApprove()
+                } label: {
+                    Text("Allow")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: "#34D399"), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        } else if isActiveHandoff {
+            Button {
+                onCancelHandoff()
+            } label: {
+                Text("Cancel")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#FCA5A5"))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(spacing: 5) {
+                if isHandoffEnabled && event.status != .working {
+                    let pillFG: Color = isRateLimited
+                        ? Color(hex: "#FBBF24")
+                        : (isShowingHandoffPicker ? Color(hex: "#6EA8FF") : .white.opacity(0.76))
+                    let pillBG: Color = isRateLimited
+                        ? Color(hex: "#FBBF24").opacity(0.16)
+                        : (isShowingHandoffPicker ? Color(hex: "#6EA8FF").opacity(0.18) : Color.white.opacity(0.08))
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            if isRateLimited {
+                                selectedHandoffMode = .continueWork
+                            }
+                            isShowingHandoffPicker.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.swap")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text(isRateLimited ? "Continue ↗" : "Hand Off")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundStyle(pillFG)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(pillBG, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hand off context (Verify, Explain, or Continue) to another AI agent")
+                }
+
+                if let url = event.actionURL {
+                    Button {
+                        onOpenURL(url)
+                    } label: {
+                        Image(systemName: "arrow.up.right.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open \(url.absoluteString)")
+                }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white.opacity(isHovered ? 0.09 : 0.045))
-        )
+    }
+
+    private func handoffOutputSection(_ result: HandoffDispatchResult) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        isShowingFullResult.toggle()
+                    }
+                } label: {
+                    Label(
+                        isShowingFullResult ? "Hide Output" : "View Full Output",
+                        systemImage: isShowingFullResult ? "chevron.up" : "chevron.down"
+                    )
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#6EA8FF"))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                if result.target.isCLI {
+                    Button {
+                        onResumeHandoffInTerminal()
+                    } label: {
+                        Label(
+                            (result.targetSessionId != nil || result.target == .codex) ? "Resume in \(result.target.displayName) ↗" : "Open \(result.target.displayName) ↗",
+                            systemImage: "terminal"
+                        )
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#34D399"))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color(hex: "#34D399").opacity(0.14), in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Resume this exact conversation interactively in Terminal")
+                }
+
+                Button {
+                    onCopyHandoffResult()
+                    didCopyResult = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        didCopyResult = false
+                    }
+                } label: {
+                    Label(didCopyResult ? "Copied" : "Copy", systemImage: didCopyResult ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(didCopyResult ? Color(hex: "#34D399") : .white.opacity(0.65))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isShowingFullResult {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(result.output)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 130)
+                .padding(7)
+                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private var handoffPickerSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                ForEach(HandoffMode.allCases) { mode in
+                    let active = selectedHandoffMode == mode
+                    Button {
+                        selectedHandoffMode = mode
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: mode.sfSymbol)
+                                .font(.system(size: 9))
+                            Text(mode.displayName)
+                                .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+                        }
+                        .foregroundStyle(active ? .white : .white.opacity(0.62))
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
+                            in: Capsule()
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+                Text(selectedHandoffMode.isReadOnly ? "Read-only" : "Interactive")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+
+            if selectedHandoffMode == .continueWork && hasPeerWorkingInWorkspace {
+                Text("⚠ Another agent is still working in this repo — finish or pause it before editing.")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(Color(hex: "#FBBF24"))
+            }
+
+            // Repo / Workspace selector + optional steering note
+            HStack(spacing: 6) {
+                let activePath = selectedWorkspaceOverride ?? defaultWorkspacePath
+                let folderLabel = activePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Auto / Pick Repo…"
+                Button {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.allowsMultipleSelection = false
+                    panel.prompt = "Select Repo"
+                    if let activePath {
+                        panel.directoryURL = URL(fileURLWithPath: activePath)
+                    }
+                    if panel.runModal() == .OK, let url = panel.url {
+                        selectedWorkspaceOverride = url.path
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(activePath != nil ? Color(hex: "#6EA8FF") : Color(hex: "#FBBF24"))
+                        Text(folderLabel)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(activePath ?? "Auto-detects repo from transcript, or click to pick a folder")
+
+                TextField("Optional focus (e.g. check edge cases)…", text: $customHandoffNote)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+
+            if availableTargets.isEmpty {
+                Text("No target CLIs (claude, codex, opencode) or apps (Antigravity, Cursor) detected.")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.5))
+            } else {
+                HStack(spacing: 5) {
+                    Text("Send to:")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.45))
+                    ForEach(availableTargets) { target in
+                        Button {
+                            let note = customHandoffNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                            isShowingHandoffPicker = false
+                            customHandoffNote = ""
+                            onHandoff(selectedHandoffMode, target, selectedWorkspaceOverride, note.isEmpty ? nil : note)
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Circle()
+                                    .fill(Color(hex: target.accentHex))
+                                    .frame(width: 5, height: 5)
+                                Text(target.displayName)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3.5)
+                            .background(Color.white.opacity(0.09), in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(isHovered ? 0.14 : 0.06), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
         )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
-        .onTapGesture(perform: onFocus)
     }
 }

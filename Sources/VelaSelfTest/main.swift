@@ -740,6 +740,66 @@ struct VelaSelfTest {
               && latestCIEvent?.status == .error
               && latestCIEvent?.actionURL == failingPR.url)
 
+        // 39. AgentHandoffService.redactSecrets scrubs API keys, GitHub/AWS/Bearer/JWT/PEM/URL secrets without breaking code
+        let secretSample = """
+        OPENAI_API_KEY=sk-proj-1234567890abcdefghijklmnop
+        ANTHROPIC_KEY=sk-ant-api03-abcdefghijklmnopqrstuv
+        token: ghp_1234567890abcdefghij1234567890ab
+        aws: AKIAIOSFODNN7EXAMPLE
+        auth: Bearer superSecretTokenValue123456
+        db: postgres://admin:s3cr3tPass@db.internal:5432/prod
+        let sk_short = "safeIdentifier"
+        """
+        let redacted = AgentHandoffService.redactSecrets(secretSample)
+        check("AgentHandoffService.redactSecrets strips API keys, tokens & DB passwords while preserving code",
+              !redacted.contains("sk-proj-1234567890")
+              && !redacted.contains("sk-ant-api03")
+              && !redacted.contains("ghp_1234567890")
+              && !redacted.contains("AKIAIOSFODNN7EXAMPLE")
+              && !redacted.contains("superSecretTokenValue123456")
+              && !redacted.contains("s3cr3tPass")
+              && redacted.contains("let sk_short = \"safeIdentifier\""))
+
+        // 40. AgentHandoffService.buildReadOnlyCLICommand constructs safe Day-1 flags for Claude, Codex & OpenCode
+        let claudeCmd = AgentHandoffService.buildReadOnlyCLICommand(
+            target: .claudeCode,
+            executablePath: "/opt/homebrew/bin/claude",
+            workspacePath: "/tmp/repo",
+            brief: "Verify diff"
+        )
+        let codexCmd = AgentHandoffService.buildReadOnlyCLICommand(
+            target: .codex,
+            executablePath: "/opt/homebrew/bin/codex",
+            workspacePath: "/tmp/repo",
+            brief: "Verify diff",
+            tempOutputURL: URL(fileURLWithPath: "/tmp/out.txt")
+        )
+        let openCodeCmd = AgentHandoffService.buildReadOnlyCLICommand(
+            target: .openCode,
+            executablePath: "/Users/dev/.opencode/bin/opencode",
+            workspacePath: "/tmp/repo",
+            brief: "Verify diff"
+        )
+        let parsedClaudeJSON = AgentHandoffService.parseClaudeJSONOutput(#"{"result":"Looks clean.","session_id":"sess-abc-123"}"#)
+        check("AgentHandoffService builds safe read-only CLI commands for Claude, Codex (-a never before exec) & OpenCode",
+              claudeCmd.arguments.contains("dontAsk") && claudeCmd.arguments.contains("json") && claudeCmd.stdinPayload == "Verify diff"
+              && parsedClaudeJSON.result == "Looks clean." && parsedClaudeJSON.sessionId == "sess-abc-123"
+              && codexCmd.arguments.prefix(3) == ["-a", "never", "exec"] && codexCmd.arguments.contains("read-only")
+              && openCodeCmd.arguments == ["run", "--", "Verify diff"])
+
+        // 41. AgentHandoffService.isRateLimitEvent catches real quota errors without false positives
+        let realLimit = AgentEvent(adapterId: "claude-code", sourceName: "Claude Code", status: .error, title: "Request failed", message: "HTTP 429 Too Many Requests: usage limit reached")
+        let falsePositive = AgentEvent(adapterId: "claude-code", sourceName: "Claude Code", status: .done, title: "Tests finished", message: "429 tests passed in 2.1s")
+        check("AgentHandoffService.isRateLimitEvent detects real quota errors and ignores normal test counts",
+              AgentHandoffService.isRateLimitEvent(realLimit) && !AgentHandoffService.isRateLimitEvent(falsePositive))
+
+        // 42. Adapters preserve workspacePath and BuiltInAdapters includes OpenCode
+        let claudeWithCwd = #"{"hook_event_name":"Stop","session_id":"s1","cwd":"/Users/dev/MyRepo","last_assistant_message":"Done"}"#.data(using: .utf8)!
+        let normalizedWithCwd = try? await registry.normalizeEvent(rawData: claudeWithCwd)
+        let hasOpenCode = BuiltInAdapters.all().contains { $0.descriptor.id == "opencode" }
+        check("Adapters preserve workspacePath on AgentEvent and BuiltInAdapters includes OpenCode",
+              normalizedWithCwd?.workspacePath == "/Users/dev/MyRepo" && hasOpenCode)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)
