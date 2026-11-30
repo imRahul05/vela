@@ -34,6 +34,10 @@ struct NotchRootView: View {
         store.overallStatus != .idle || store.isRecordingMeeting || store.isFocusTimerRunning || store.showsThunderBurst
     }
 
+    private var isShowingChargingDropDown: Bool {
+        store.displayMode == .collapsed && store.showsThunderBurst
+    }
+
     /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
     private var collapsedAgentSummary: (badges: [LiveBotBadge], overflowAgents: Int) {
         let live = store.activeLiveSessions
@@ -168,6 +172,9 @@ struct NotchRootView: View {
     private var targetWidth: CGFloat {
         switch store.displayMode {
         case .collapsed:
+            if isShowingChargingDropDown {
+                return max(notchWidth + 136, 336)
+            }
             if hasActiveStatus || isHoveringCollapsed {
                 // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
                 let badgeCount = collapsedLiveBots.count
@@ -183,9 +190,9 @@ struct NotchRootView: View {
                 } else if store.isRecordingMeeting {
                     extraWing = store.activeLiveSessions.isEmpty ? 128 : 164
                 } else {
-                    extraWing = 96
+                    extraWing = 112
                 }
-                return max(notchWidth + extraWing, 292)
+                return max(notchWidth + extraWing, 308)
             }
             return max(notchWidth, 188)
         case .compactAlert:
@@ -198,7 +205,7 @@ struct NotchRootView: View {
     private var targetHeight: CGFloat {
         switch store.displayMode {
         case .collapsed:
-            return notchHeight
+            return isShowingChargingDropDown ? notchHeight + 42 : notchHeight
         case .compactAlert:
             return compactAlertHeight
         case .expandedHub:
@@ -210,19 +217,19 @@ struct NotchRootView: View {
         switch store.notchShapeStyle {
         case .square:
             switch store.displayMode {
-            case .collapsed: return 4
+            case .collapsed: return isShowingChargingDropDown ? 6 : 4
             case .compactAlert: return 6
             case .expandedHub: return 8
             }
         case .pill:
             switch store.displayMode {
-            case .collapsed: return 14
+            case .collapsed: return isShowingChargingDropDown ? 16 : 14
             case .compactAlert: return 18
             case .expandedHub: return 20
             }
         case .notch:
             switch store.displayMode {
-            case .collapsed: return 14
+            case .collapsed: return isShowingChargingDropDown ? 18 : 14
             case .compactAlert: return 20
             case .expandedHub: return 24
             }
@@ -283,6 +290,23 @@ struct NotchRootView: View {
                     .opacity(store.displayMode == .collapsed ? 1 : 0)
                     .allowsHitTesting(store.displayMode == .collapsed)
 
+                // 1b. Dynamic Charging Drop-Down (briefly extends below hardware notch on plug-in)
+                if isShowingChargingDropDown {
+                    ChargingDropDownView(
+                        batteryLevel: store.powerState.batteryLevel,
+                        timeToFullMinutes: store.powerState.timeToFullMinutes,
+                        surgeTrigger: store.chargingSurgeCount,
+                        animateMotion: store.botMotionEnabled
+                    )
+                    .frame(width: targetWidth, height: 42, alignment: .top)
+                    .padding(.top, notchHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        store.expand(tab: store.isRecordingMeeting ? .meetings : .activity)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 // 2. Compact toast alert (fixed inner width prevents text reflow during spring morph)
                 compactAlertContent
                     .frame(width: compactAlertWidth, alignment: .top)
@@ -326,7 +350,8 @@ struct NotchRootView: View {
                     bottomCornerRadius: bottomCornerRadius,
                     isThunderActive: store.showsThunderBurst,
                     chargeProgress: store.chargingEdgeProgress,
-                    surgeTrigger: store.chargingSurgeCount
+                    surgeTrigger: store.chargingSurgeCount,
+                    isFullyCharged: (store.powerState.batteryLevel ?? 0) >= 100
                 )
             )
             .overlay(alignment: .bottomTrailing) {
@@ -337,7 +362,9 @@ struct NotchRootView: View {
             }
             .shadow(
                 color: store.showsThunderBurst
-                    ? Color(hex: "#38BDF8").opacity(store.displayMode == .collapsed ? 0.28 : 0.34)
+                    ? ((store.powerState.batteryLevel ?? 0) >= 100
+                        ? Color(hex: "#34D399").opacity(store.displayMode == .collapsed ? 0.34 : 0.34)
+                        : Color(hex: "#38BDF8").opacity(store.displayMode == .collapsed ? 0.28 : 0.34))
                     : Color.black.opacity(store.displayMode == .collapsed ? 0.14 : 0.26),
                 radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 6 : 3) : 6,
                 y: store.displayMode == .collapsed ? 1 : 3
@@ -349,6 +376,7 @@ struct NotchRootView: View {
             .animation(morphSpring, value: store.notchShapeStyle)
             .animation(morphSpring, value: store.activeInlineDrawer)
             .animation(morphSpring, value: store.isShowingOnboardingTour)
+            .animation(morphSpring, value: isShowingChargingDropDown)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isHoveringCollapsed)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.overallStatus)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.activeWorkingCount)
@@ -381,7 +409,8 @@ struct NotchRootView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
 
-                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || isHoveringCollapsed)) {
+                if !isShowingChargingDropDown,
+                   (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || isHoveringCollapsed)) {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
@@ -395,7 +424,7 @@ struct NotchRootView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 10)
+            .padding(.leading, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // Explicit physical camera notch dead-zone so wings never touch the hardware cutout
@@ -415,7 +444,7 @@ struct NotchRootView: View {
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(Color(hex: "#FCA5A5"))
                             .lineLimit(1)
-                            .padding(.trailing, 11)
+                            .padding(.trailing, 12)
                     }
                 } else if store.isFocusTimerRunning {
                     HStack(spacing: 4) {
@@ -427,29 +456,17 @@ struct NotchRootView: View {
                             .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
                             .lineLimit(1)
                     }
-                    .padding(.trailing, 11)
+                    .padding(.trailing, 12)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         store.expand(tab: .activity)
                     }
-                } else if store.showsThunderBurst {
-                    HStack(spacing: 3) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 9, weight: .black))
-                            .foregroundStyle(Color(hex: "#34D399"))
-                        Text(store.powerState.batteryLevel.map { "\($0)%" } ?? "Charging")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "#6EE7B7"))
-                            .lineLimit(1)
-                    }
-                    .padding(.trailing, 11)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                } else if hasActiveStatus || isHoveringCollapsed {
+                } else if !isShowingChargingDropDown && (hasActiveStatus || isHoveringCollapsed) {
                     Text(collapsedRightLabel)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(1)
-                        .padding(.trailing, 11)
+                        .padding(.trailing, 12)
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
