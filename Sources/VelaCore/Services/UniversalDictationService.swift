@@ -83,12 +83,12 @@ public final class UniversalDictationService {
     ) async throws -> DictationEngineKind {
         await stopAudioCaptureOnly()
 
-        let micGranted = await requestMicrophonePermission()
+        let micGranted = await Self.requestMicrophonePermission()
         guard micGranted else {
             throw DictationError.microphonePermissionDenied
         }
 
-        let speechAuthorized = await requestSpeechPermission()
+        let speechAuthorized = await Self.requestSpeechPermission()
         guard speechAuthorized else {
             throw DictationError.speechPermissionDenied
         }
@@ -285,17 +285,15 @@ public final class UniversalDictationService {
             }
         }
 
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
-            let level = Self.computeRMSLevel(buffer: buffer)
+        Self.installNeuralTap(
+            on: inputNode,
+            inputFormat: inputFormat,
+            analyzerFormat: analyzerFormat,
+            converter: converter,
+            continuation: continuation
+        ) { [weak self] level in
             Task { @MainActor [weak self] in
                 self?.onAudioLevelUpdate?(level)
-            }
-
-            if let converted = Self.convert(buffer: buffer, using: converter, to: analyzerFormat) {
-                continuation.yield(AnalyzerInput(buffer: converted))
-            } else if inputFormat == analyzerFormat {
-                continuation.yield(AnalyzerInput(buffer: buffer))
             }
         }
 
@@ -343,10 +341,11 @@ public final class UniversalDictationService {
             throw DictationError.audioInputUnavailable
         }
 
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            request.append(buffer)
-            let level = Self.computeRMSLevel(buffer: buffer)
+        Self.installLegacyTap(
+            on: inputNode,
+            inputFormat: inputFormat,
+            request: request
+        ) { [weak self] level in
             Task { @MainActor [weak self] in
                 self?.onAudioLevelUpdate?(level)
             }
@@ -357,9 +356,10 @@ public final class UniversalDictationService {
 
         self.audioEngine = engine
         self.legacyRequest = request
-        self.legacyTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-            guard let result else { return }
-            let text = result.bestTranscription.formattedString
+        self.legacyTask = Self.startLegacyRecognitionTask(
+            recognizer: recognizer,
+            request: request
+        ) { [weak self] text in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.latestLegacyText = text
@@ -394,7 +394,8 @@ public final class UniversalDictationService {
         }
     }
 
-    private func requestMicrophonePermission() async -> Bool {
+    /// Nonisolated so TCC's background XPC callback never triggers a Swift 6 MainActor assertion crash.
+    private nonisolated static func requestMicrophonePermission() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return true
@@ -409,7 +410,8 @@ public final class UniversalDictationService {
         }
     }
 
-    private func requestSpeechPermission() async -> Bool {
+    /// Nonisolated so TCC's background callback never triggers a Swift 6 MainActor assertion crash.
+    private nonisolated static func requestSpeechPermission() async -> Bool {
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized:
             return true
@@ -421,6 +423,52 @@ public final class UniversalDictationService {
             }
         default:
             return false
+        }
+    }
+
+    /// Nonisolated tap installer so AVAudioEngine's realtime audio callback is never MainActor-asserted.
+    private nonisolated static func installNeuralTap(
+        on inputNode: AVAudioInputNode,
+        inputFormat: AVAudioFormat,
+        analyzerFormat: AVAudioFormat,
+        converter: AVAudioConverter?,
+        continuation: AsyncStream<AnalyzerInput>.Continuation,
+        onLevel: @escaping @Sendable (Double) -> Void
+    ) {
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { buffer, _ in
+            let level = Self.computeRMSLevel(buffer: buffer)
+            onLevel(level)
+            if let converted = Self.convert(buffer: buffer, using: converter, to: analyzerFormat) {
+                continuation.yield(AnalyzerInput(buffer: converted))
+            } else if inputFormat == analyzerFormat {
+                continuation.yield(AnalyzerInput(buffer: buffer))
+            }
+        }
+    }
+
+    private nonisolated static func installLegacyTap(
+        on inputNode: AVAudioInputNode,
+        inputFormat: AVAudioFormat,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onLevel: @escaping @Sendable (Double) -> Void
+    ) {
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
+            request.append(buffer)
+            let level = Self.computeRMSLevel(buffer: buffer)
+            onLevel(level)
+        }
+    }
+
+    private nonisolated static func startLegacyRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onText: @escaping @Sendable (String) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, _ in
+            guard let result else { return }
+            onText(result.bestTranscription.formattedString)
         }
     }
 
