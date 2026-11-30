@@ -316,12 +316,13 @@ struct NotchRootView: View {
             )
             .overlay(
                 ChargingBorderOverlay(
+                    topEarRadius: notchEarRadius,
+                    topCornerRadius: topCornerRadius,
                     bottomCornerRadius: bottomCornerRadius,
                     isThunderActive: store.showsThunderBurst,
                     chargeProgress: store.displayMode == .collapsed ? nil : store.chargingEdgeProgress,
                     surgeTrigger: store.chargingSurgeCount
                 )
-                .padding(.horizontal, notchEarRadius)
             )
             .overlay(alignment: .bottomTrailing) {
                 if store.displayMode == .expandedHub {
