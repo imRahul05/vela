@@ -149,6 +149,7 @@ public struct MultiAgentNotchBotsView: View {
                             isCharging: isCharging,
                             animateMotion: animateMotion
                         )
+                        .id("\(bot.id)-\(animateMotion)")
                     }
 
                     if bot.count > 1 {
@@ -232,7 +233,7 @@ public struct NotchBotDoodleView: View {
     public var isCharging: Bool = false
     public var animateMotion: Bool = true
 
-    @State private var lookShift: CGFloat = -1.5
+    @State private var lookShift: CGFloat = 0
     @State private var bob: CGFloat = 0
     @State private var chargeGlow: Bool = false
 
@@ -342,21 +343,35 @@ public struct NotchBotDoodleView: View {
     }
 
     private func syncAnimation() {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+
+        guard animateMotion else {
+            withTransaction(instant) {
+                lookShift = 0
+                bob = 0
+                chargeGlow = false
+            }
+            return
+        }
+
         if isCharging {
+            withTransaction(instant) {
+                lookShift = 0
+            }
             withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
                 chargeGlow = true
             }
-            if animateMotion {
-                withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
-                    bob = -1.2
-                }
-            } else {
-                bob = 0
+            withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
+                bob = -1.2
             }
-            lookShift = 0
         } else {
             chargeGlow = false
-            if status == .working && animateMotion {
+            if status == .working {
+                withTransaction(instant) {
+                    lookShift = -1.5
+                    bob = 0
+                }
                 withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true).delay(phaseDelay)) {
                     lookShift = 1.8
                 }
@@ -364,7 +379,7 @@ public struct NotchBotDoodleView: View {
                     bob = -1.1
                 }
             } else {
-                withAnimation(.easeOut(duration: 0.2)) {
+                withTransaction(instant) {
                     lookShift = 0
                     bob = 0
                 }

@@ -122,70 +122,124 @@ struct NotchChargeTrackShape: Shape {
     }
 }
 
-/// Compact, steady full-width dotted progress strip shown briefly (~4.5s) in the subtle bottom
-/// extension below the collapsed hardware notch when the charger is plugged in.
-/// Lights up sequentially left-to-right across the entire notch width with dynamic percentage colors.
-struct ChargingDropDownView: View {
+/// Full-Notch Liquid Battery Fill (Concept 1): transforms the entire collapsed Notch into a clean,
+/// native-feeling left-to-right liquid battery meter for ~4.5s on charger plug-in or low battery (<=20%).
+/// Pure SwiftUI shapes — ~0 KB size impact and 0% CPU once dismissed.
+struct FullNotchBatteryFillView: View {
     let batteryLevel: Int?
+    let isPluggedIn: Bool
+    let notchHeight: CGFloat
+    var earInset: CGFloat = 0
     let surgeTrigger: Int
 
-    @State private var litDotCount: Int = 0
-
-    private let totalDots = 24
+    @State private var animatedFraction: CGFloat = 0
+    @State private var lowPulse: Bool = false
 
     private var clampedPercent: Int {
         min(100, max(0, batteryLevel ?? 100))
     }
 
-    private var targetDots: Int {
-        max(1, Int(round((Double(clampedPercent) / 100.0) * Double(totalDots))))
+    private var targetFraction: CGFloat {
+        CGFloat(clampedPercent) / 100.0
     }
 
-    private var activeDotColor: Color {
+    private var isLowBatteryAlert: Bool {
+        !isPluggedIn && clampedPercent <= 20
+    }
+
+    private var gradientColors: [Color] {
+        if isLowBatteryAlert || clampedPercent <= 20 {
+            return [Color(hex: "#991B1B"), Color(hex: "#DC2626"), Color(hex: "#F87171")]
+        }
         if clampedPercent >= 50 {
-            return Color(hex: "#34D399") // Crisp emerald green (full green at 100%)
+            return [Color(hex: "#047857"), Color(hex: "#10B981"), Color(hex: "#34D399")]
         }
-        if clampedPercent > 20 {
-            return Color(hex: "#FBBF24") // Warm amber
+        return [Color(hex: "#B45309"), Color(hex: "#D97706"), Color(hex: "#FBBF24")]
+    }
+
+    private var captionText: String {
+        if isLowBatteryAlert {
+            return "Low Battery · Connect Charger"
         }
-        return Color(hex: "#F87171") // Low-battery coral red
+        if clampedPercent >= 100 {
+            return "Fully Charged"
+        }
+        if clampedPercent <= 20 {
+            return "Charging · Low"
+        }
+        return "Charging"
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<totalDots, id: \.self) { index in
-                let isLit = index < litDotCount
-                Circle()
-                    .fill(isLit ? activeDotColor : Color.white.opacity(0.14))
-                    .frame(width: 4.5, height: 4.5)
-                    .shadow(color: isLit ? activeDotColor.opacity(0.65) : .clear, radius: 2.5)
-                    .animation(
-                        .easeOut(duration: 0.18).delay(Double(index) * 0.025),
-                        value: litDotCount
+        ZStack(alignment: .leading) {
+            // Full-area left-to-right liquid fill across the entire Notch width & height
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: gradientColors,
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
                     )
+                    .frame(width: max(0, geo.size.width * animatedFraction), height: geo.size.height)
+                    .opacity(isLowBatteryAlert ? (lowPulse ? 0.62 : 0.92) : 1.0)
+            }
 
-                if index < totalDots - 1 {
-                    Spacer(minLength: 2)
+            // Crisp text overlay (no lightning logo — clean % in right wing + status caption below camera)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Text("\(clampedPercent)%")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 0.5)
+                        .fixedSize()
+                        .padding(.trailing, 12 + earInset)
                 }
+                .frame(height: notchHeight)
+
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(captionText)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 0.5)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 16)
             }
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .onAppear {
-            animateDots()
+            triggerFill()
         }
         .onChange(of: surgeTrigger) { _, _ in
-            animateDots()
+            triggerFill()
         }
         .onChange(of: clampedPercent) { _, _ in
-            litDotCount = targetDots
+            withAnimation(.easeOut(duration: 0.45)) {
+                animatedFraction = targetFraction
+            }
         }
     }
 
-    private func animateDots() {
-        litDotCount = 0
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            litDotCount = targetDots
+    private func triggerFill() {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            animatedFraction = 0
+            lowPulse = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.85)) {
+                animatedFraction = targetFraction
+            }
+            if isLowBatteryAlert {
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                    lowPulse = true
+                }
+            }
         }
     }
 }

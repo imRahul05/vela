@@ -226,7 +226,7 @@ struct NotchRootView: View {
             }
         case .notch:
             switch store.displayMode {
-            case .collapsed: return 14
+            case .collapsed: return isShowingChargingDropDown ? 16 : 14
             case .compactAlert: return 20
             case .expandedHub: return 24
             }
@@ -269,6 +269,34 @@ struct NotchRootView: View {
         .spring(response: 0.36, dampingFraction: 0.86, blendDuration: 0.08)
     }
 
+    private var panelShadowColor: Color {
+        if store.showsThunderBurst {
+            let pct = store.powerState.batteryLevel ?? 100
+            if pct >= 50 { return Color(hex: "#34D399").opacity(0.28) }
+            if pct > 20 { return Color(hex: "#FBBF24").opacity(0.26) }
+            return Color(hex: "#F87171").opacity(0.28)
+        }
+        return Color.black.opacity(store.displayMode == .collapsed ? 0.14 : 0.26)
+    }
+
+    @ViewBuilder
+    private var batteryFillOverlay: some View {
+        if isShowingChargingDropDown {
+            FullNotchBatteryFillView(
+                batteryLevel: store.powerState.batteryLevel,
+                isPluggedIn: store.powerState.isPluggedIn,
+                notchHeight: notchHeight,
+                earInset: notchEarRadius,
+                surgeTrigger: store.chargingSurgeCount
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                store.expand(tab: store.isRecordingMeeting ? .meetings : .activity)
+            }
+            .transition(.opacity)
+        }
+    }
+
     var body: some View {
         let shape = NotchEarShape(
             topEarRadius: notchEarRadius,
@@ -281,26 +309,11 @@ struct NotchRootView: View {
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                // 1. Collapsed micro-wings (visible only in collapsed mode)
+                // 1. Collapsed micro-wings (fades out cleanly while Full-Notch Battery Fill is active)
                 collapsedOverlay
                     .frame(width: targetWidth, height: notchHeight)
-                    .opacity(store.displayMode == .collapsed ? 1 : 0)
-                    .allowsHitTesting(store.displayMode == .collapsed)
-
-                // 1b. Subtle bottom dotted charging progress strip (extends +16pt below hardware notch on plug-in)
-                if isShowingChargingDropDown {
-                    ChargingDropDownView(
-                        batteryLevel: store.powerState.batteryLevel,
-                        surgeTrigger: store.chargingSurgeCount
-                    )
-                    .frame(width: targetWidth, height: 16, alignment: .center)
-                    .padding(.top, notchHeight)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        store.expand(tab: store.isRecordingMeeting ? .meetings : .activity)
-                    }
-                    .transition(.opacity)
-                }
+                    .opacity(store.displayMode == .collapsed && !isShowingChargingDropDown ? 1 : 0)
+                    .allowsHitTesting(store.displayMode == .collapsed && !isShowingChargingDropDown)
 
                 // 2. Compact toast alert (fixed inner width prevents text reflow during spring morph)
                 compactAlertContent
@@ -319,6 +332,7 @@ struct NotchRootView: View {
             .padding(.horizontal, notchEarRadius)
             .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
             .background(shape.fill(Color.black))
+            .overlay(batteryFillOverlay)
             .clipShape(shape)
             .overlay(
                 NotchChargeTrackShape(
@@ -356,13 +370,7 @@ struct NotchRootView: View {
                 }
             }
             .shadow(
-                color: store.showsThunderBurst
-                    ? ((store.powerState.batteryLevel ?? 100) >= 50
-                        ? Color(hex: "#34D399").opacity(0.28)
-                        : ((store.powerState.batteryLevel ?? 100) > 20
-                            ? Color(hex: "#FBBF24").opacity(0.26)
-                            : Color(hex: "#F87171").opacity(0.28)))
-                    : Color.black.opacity(store.displayMode == .collapsed ? 0.14 : 0.26),
+                color: panelShadowColor,
                 radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 5 : 3) : 6,
                 y: store.displayMode == .collapsed ? 1 : 3
             )

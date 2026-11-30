@@ -205,6 +205,7 @@ public final class VelaStore {
 
     private var autoDismissTask: Task<Void, Never>?
     private var thunderBurstTask: Task<Void, Never>?
+    private var alertedLowBatteryThresholds: Set<Int> = []
     private var sessionIngestSeq: [String: UInt64] = [:]
     private var activeSubagentsByRoot: [String: Set<String>] = [:]
     private var pendingDoneTasks: [String: Task<Void, Never>] = [:]
@@ -257,14 +258,26 @@ public final class VelaStore {
             let wasCharging = self.powerState.isCharging
             self.powerState = newState
 
-            // Trigger 4.5s plug-in thunder burst on fresh plug-in (at any battery %, including 100%)
+            if newState.isPluggedIn || (newState.batteryLevel ?? 100) > 25 {
+                self.alertedLowBatteryThresholds.removeAll()
+            }
+
+            // Trigger 4.5s full-notch battery fill on fresh plug-in (at any %, including 100%)
             // OR when USB-C/MagSafe finishes negotiating and active charging begins.
             let freshPlugIn = !wasPluggedIn && newState.isPluggedIn
             let startedCharging = !wasCharging && newState.isCharging
             if (freshPlugIn || startedCharging) && self.chargingBorderEnabled {
                 self.triggerThunderBurst(durationSeconds: 4.5)
             } else if !newState.isPluggedIn {
-                self.stopThunderBurst()
+                if self.chargingBorderEnabled, let level = newState.batteryLevel, level <= 20 {
+                    let bucket = level <= 10 ? 10 : 20
+                    if !self.alertedLowBatteryThresholds.contains(bucket) {
+                        self.alertedLowBatteryThresholds.insert(bucket)
+                        self.triggerThunderBurst(durationSeconds: 4.5)
+                    }
+                } else if wasPluggedIn {
+                    self.stopThunderBurst()
+                }
             }
         }
 
