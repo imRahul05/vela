@@ -54,15 +54,15 @@ public final class CleanerWindowController {
     }
 }
 
-// MARK: - Bundled Roboto Mono Typography & Semantic Storage Colors
+// MARK: - Native SF Mono Typography & Semantic Storage Colors
 
 private enum VelaFont {
     static func regular(_ size: CGFloat) -> Font {
-        .custom("RobotoMono-Regular", size: size)
+        .system(size: size, weight: .regular, design: .monospaced)
     }
 
     static func medium(_ size: CGFloat) -> Font {
-        .custom("RobotoMono-Medium", size: size)
+        .system(size: size, weight: .medium, design: .monospaced)
     }
 }
 

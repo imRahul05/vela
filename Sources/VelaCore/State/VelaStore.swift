@@ -36,6 +36,45 @@ public final class VelaStore {
             UserDefaults.standard.set(notchHeightOffset, forKey: "vela.notch.heightOffset")
         }
     }
+    public var botMotionEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(botMotionEnabled, forKey: "vela.notch.botMotionEnabled")
+        }
+    }
+    /// Strictly opt-in: when true, Universal Voice Dictation runs a local Apple Intelligence polish pass before pasting.
+    public var dictationAIPolishEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(dictationAIPolishEnabled, forKey: "vela.dictation.aiPolishEnabled")
+        }
+    }
+    public private(set) var nowPlaying: NowPlayingInfo?
+    public private(set) var nowPlayingStatus: NowPlayingServiceStatus = .stopped
+    /// UI state: whether the Liquid Glass Now Playing card is open below the notch.
+    public var isNowPlayingCardOpen = false {
+        didSet { if !isNowPlayingCardOpen { selectedNowPlayingBundleID = nil } }
+    }
+    public private(set) var nowPlayingPlayers: [NowPlayingPlayer] = []
+    /// User pick in the card's switcher; nil = automatic (the active player).
+    public var selectedNowPlayingBundleID: String?
+    public var selectedNowPlayingPlayer: NowPlayingPlayer? {
+        NowPlayingPresentation.selectedPlayer(in: nowPlayingPlayers, preferredBundleID: selectedNowPlayingBundleID)
+    }
+    public var nowPlayingWingLayout: NowPlayingWingLayout = .artAndBars {
+        didSet { UserDefaults.standard.set(nowPlayingWingLayout.rawValue, forKey: "vela.nowPlaying.wingLayout") }
+    }
+    public var nowPlayingStyle: NowPlayingStyle = .inNotch {
+        didSet { UserDefaults.standard.set(nowPlayingStyle.rawValue, forKey: "vela.nowPlaying.style") }
+    }
+    public var approvalPromptStyle: ApprovalPromptStyle = .default {
+        didSet { UserDefaults.standard.set(approvalPromptStyle.rawValue, forKey: ApprovalPromptStyle.defaultsKey) }
+    }
+    public var nowPlayingIndicator: NowPlayingIndicator = .stillBars {
+        didSet { UserDefaults.standard.set(nowPlayingIndicator.rawValue, forKey: "vela.nowPlaying.indicator") }
+    }
+    public private(set) var dictationPhase: DictationPhase = .idle
+    public private(set) var dictationLiveText: String = ""
+    public private(set) var dictationAudioLevel: Double = 0
+    public var onDictationPluginStateChanged: ((Bool) -> Void)?
     public var isShowingOnboardingTour: Bool = false
     public var onboardingStep: Int = 0
     public private(set) var hasCompletedOnboardingTour: Bool = false
@@ -72,7 +111,11 @@ public final class VelaStore {
     public private(set) var aiAvailable: Bool = false
 
     // MARK: - Optional Plugins & Cleaner State
-    public private(set) var installedPlugins: [VelaPluginManifest] = []
+    public private(set) var installedPlugins: [VelaPluginManifest] = [] {
+        didSet {
+            onDictationPluginStateChanged?(isDictationPluginInstalled)
+        }
+    }
     public private(set) var diskSpace: DiskSpaceSummary?
     public private(set) var velaFootprint: VelaFootprint?
     public private(set) var cleanerResults: [CleanerScanItem] = []
@@ -122,13 +165,18 @@ public final class VelaStore {
     public private(set) var powerState: PowerState = PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)
     public private(set) var isThunderBurstActive: Bool = false
     public private(set) var chargingSurgeCount: Int = 0
+    public private(set) var previewBatteryOverride: (level: Int, isPluggedIn: Bool)? = nil
 
     // MARK: - Lifecycle, Updates & Optional Power Plugins (Ports, Scratchpad, Git PRs)
     public private(set) var isLaunchAtLoginEnabled: Bool = false
     public private(set) var updateInfo: VelaUpdateInfo?
     public private(set) var updateStatusMessage: String?
+    public private(set) var isInstallingUpdate: Bool = false
+    public private(set) var updateInstallProgressMessage: String?
     public private(set) var dismissedUpdateVersion: String?
     public private(set) var isCheckingUpdates: Bool = false
+    public private(set) var isDisplayAsleep: Bool = false
+    public private(set) var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     public private(set) var listeningPorts: [ListeningPort] = []
     public private(set) var isScanningPorts: Bool = false
     public private(set) var scratchpadNotes: [ScratchpadNote] = []
@@ -158,8 +206,16 @@ public final class VelaStore {
     public private(set) var activeHandoffSessionId: String?
     public private(set) var handoffStatusMessage: String?
     public private(set) var handoffResultsBySessionId: [String: HandoffDispatchResult] = [:]
+    public private(set) var liveHandoffOutputBySessionId: [String: String] = [:]
     public private(set) var lastWorkspacePath: String?
     private var activeHandoffTask: Task<Void, Never>?
+
+    // MARK: - Opt-In Focus / Pomodoro Timer Plugin State (`vela-focus`, 0% CPU when idle)
+    public private(set) var focusRemainingSeconds: Int = 25 * 60
+    public private(set) var focusTotalSeconds: Int = 25 * 60
+    public private(set) var isFocusTimerRunning: Bool = false
+    public private(set) var isFocusBreakMode: Bool = false
+    private var focusTimerTask: Task<Void, Never>?
 
     // MARK: - Dependencies
     public let registry: AdapterRegistry
@@ -171,6 +227,9 @@ public final class VelaStore {
     public let aiService: AppleIntelligenceService
     public let idleMonitor: IdleMonitor
     public let powerMonitor: PowerMonitor
+    public let dictationService = UniversalDictationService()
+    public let nowPlayingService = NowPlayingService()
+    private var dictationResetTask: Task<Void, Never>?
     public let relayDispatcher: RelayDispatcher
     public let approvalBroker: PendingApprovalBroker
     public let lifecycleService: AppLifecycleService
@@ -187,7 +246,10 @@ public final class VelaStore {
     private var lastNotifiedMeetingApp: String?
 
     private var autoDismissTask: Task<Void, Never>?
+    /// Latest unrelated alert received while an approval prompt was pending; shown once it resolves.
+    private var deferredAlert: AgentEvent?
     private var thunderBurstTask: Task<Void, Never>?
+    private var alertedLowBatteryThresholds: Set<Int> = []
     private var sessionIngestSeq: [String: UInt64] = [:]
     private var activeSubagentsByRoot: [String: Set<String>] = [:]
     private var pendingDoneTasks: [String: Task<Void, Never>] = [:]
@@ -237,20 +299,36 @@ public final class VelaStore {
         powerMonitor.start { [weak self] newState in
             guard let self else { return }
             let wasPluggedIn = self.powerState.isPluggedIn
+            let wasCharging = self.powerState.isCharging
             self.powerState = newState
 
-            // Trigger thunder burst ONLY on fresh plug-in when not already at 100%
-            let isFull = (newState.batteryLevel ?? 0) >= 100
-            if !wasPluggedIn && newState.isPluggedIn && !isFull && self.chargingBorderEnabled {
+            if newState.isPluggedIn || (newState.batteryLevel ?? 100) > 25 {
+                self.alertedLowBatteryThresholds.removeAll()
+            }
+
+            // Trigger 4.5s full-notch battery fill on fresh plug-in (at any %, including 100%)
+            // OR when USB-C/MagSafe finishes negotiating and active charging begins.
+            let freshPlugIn = !wasPluggedIn && newState.isPluggedIn
+            let startedCharging = !wasCharging && newState.isCharging
+            if (freshPlugIn || startedCharging) && self.chargingBorderEnabled {
                 self.triggerThunderBurst(durationSeconds: 4.5)
-            } else if !newState.isPluggedIn || isFull {
-                self.stopThunderBurst()
+            } else if !newState.isPluggedIn {
+                if self.chargingBorderEnabled, let level = newState.batteryLevel, level <= 20 {
+                    let bucket = level <= 10 ? 10 : 20
+                    if !self.alertedLowBatteryThresholds.contains(bucket) {
+                        self.alertedLowBatteryThresholds.insert(bucket)
+                        self.triggerThunderBurst(durationSeconds: 4.5)
+                    }
+                } else if wasPluggedIn {
+                    self.stopThunderBurst()
+                }
             }
         }
 
         refreshBrowsers()
         loadPhoneSettings()
         loadNotchAppearanceSettings()
+        installPowerAndSleepObservers()
         Task {
             self.adapterDescriptors = await registry.allDescriptors()
             self.integrationStatuses = await integrationManager.autoConnectInstalled()
@@ -299,6 +377,118 @@ public final class VelaStore {
 
     public var isHandoffPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.handoffPluginId })
+    }
+
+    public var isFocusPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.focusPluginId })
+    }
+
+    public var isNowPlayingPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.nowPlayingPluginId })
+    }
+
+    public var isDictationPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.dictationPluginId })
+    }
+
+    // MARK: - Universal On-Device Voice Dictation (⌥D)
+
+    public func toggleUniversalDictation() {
+        dictationResetTask?.cancel()
+
+        if case .listening = dictationPhase {
+            Task { [weak self] in
+                await self?.finishUniversalDictation()
+            }
+            return
+        }
+
+        if case .polishing = dictationPhase {
+            return
+        }
+
+        // Collapse hub if open so the user's target app stays in focus while dictating
+        if displayMode != .collapsed {
+            collapse()
+        }
+        if isNotchHidden {
+            isNotchHidden = false
+        }
+
+        dictationLiveText = ""
+        dictationAudioLevel = 0
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let engine = try await self.dictationService.startListening(
+                    onTranscript: { [weak self] text in
+                        self?.dictationLiveText = text
+                    },
+                    onAudioLevel: { [weak self] level in
+                        self?.dictationAudioLevel = level
+                    }
+                )
+                self.dictationPhase = .listening(engine: engine)
+            } catch {
+                self.dictationPhase = .error(error.localizedDescription)
+                self.scheduleDictationReset(afterSeconds: 3.2)
+            }
+        }
+    }
+
+    public func cancelUniversalDictation() {
+        dictationResetTask?.cancel()
+        Task { [weak self] in
+            await self?.dictationService.cancel()
+            await MainActor.run { [weak self] in
+                self?.dictationLiveText = ""
+                self?.dictationAudioLevel = 0
+                self?.dictationPhase = .idle
+            }
+        }
+    }
+
+    public func requestDictationAccessibility() {
+        UniversalDictationService.requestAccessibilityPermissionPrompt()
+    }
+
+    private func finishUniversalDictation() async {
+        let rawText = await dictationService.stopAndFinalize()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        dictationAudioLevel = 0
+
+        guard !rawText.isEmpty else {
+            dictationPhase = .idle
+            dictationLiveText = ""
+            return
+        }
+
+        let finalText: String
+        if dictationAIPolishEnabled && aiAvailable {
+            dictationPhase = .polishing
+            finalText = await aiService.polishDictatedText(rawText)
+        } else {
+            finalText = rawText
+        }
+
+        dictationLiveText = finalText
+        let autoPasted = dictationService.insertIntoFocusedApp(finalText)
+        let preview = finalText.count > 44 ? String(finalText.prefix(44)) + "…" : finalText
+        dictationPhase = .inserted(preview: preview, autoPasted: autoPasted)
+        scheduleDictationReset(afterSeconds: autoPasted ? 1.8 : 2.8)
+    }
+
+    private func scheduleDictationReset(afterSeconds seconds: Double) {
+        dictationResetTask?.cancel()
+        let nanos = UInt64(seconds * 1_000_000_000)
+        dictationResetTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.dictationPhase = .idle
+                self?.dictationLiveText = ""
+            }
+        }
     }
 
     public var visibleTabs: [HubTab] {
@@ -478,8 +668,10 @@ public final class VelaStore {
             await refreshOpenPullRequests()
             gitPollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 90_000_000_000)
+                    let sleepNs: UInt64 = (self?.isLowPowerMode == true) ? 180_000_000_000 : 90_000_000_000
+                    try? await Task.sleep(nanoseconds: sleepNs)
                     guard !Task.isCancelled else { break }
+                    if self?.isDisplayAsleep == true { continue }
                     await self?.refreshOpenPullRequests()
                 }
             }
@@ -494,6 +686,12 @@ public final class VelaStore {
             cancelAllHandoffs()
         }
 
+        if !isFocusPluginInstalled {
+            stopFocusTimer()
+        }
+
+        syncNowPlayingService()
+
         meetingPollTask?.cancel()
         meetingPollTask = nil
         if isMeetingsPluginInstalled {
@@ -505,8 +703,10 @@ public final class VelaStore {
             scanForActiveMeeting()
             meetingPollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 12_000_000_000)
+                    let sleepNs: UInt64 = (self?.isLowPowerMode == true) ? 24_000_000_000 : 12_000_000_000
+                    try? await Task.sleep(nanoseconds: sleepNs)
                     guard !Task.isCancelled else { break }
+                    if self?.isDisplayAsleep == true { continue }
                     await MainActor.run {
                         self?.scanForActiveMeeting()
                     }
@@ -520,6 +720,62 @@ public final class VelaStore {
             liveMeetingTranscript = ""
             meetingStatusMessage = nil
         }
+    }
+
+    // MARK: - Now Playing (opt-in plugin; push-based, no polling)
+
+    private func syncNowPlayingService() {
+        if isNowPlayingPluginInstalled {
+            nowPlayingService.onUpdate = { [weak self] info in self?.nowPlaying = info }
+            nowPlayingService.onStatusChange = { [weak self] status in self?.nowPlayingStatus = status }
+            nowPlayingService.onPlayersUpdate = { [weak self] players in
+                guard let self else { return }
+                self.nowPlayingPlayers = players
+                self.selectedNowPlayingBundleID = NowPlayingPresentation.reconciledSelection(self.selectedNowPlayingBundleID, in: players)
+            }
+            nowPlayingService.start()
+        } else {
+            nowPlayingService.stop()
+            nowPlayingService.onUpdate = nil
+            nowPlayingService.onStatusChange = nil
+            nowPlayingService.onPlayersUpdate = nil
+            nowPlayingPlayers = []
+            selectedNowPlayingBundleID = nil
+            nowPlaying = nil
+            nowPlayingStatus = .stopped
+        }
+    }
+
+    public func nowPlayingCommand(_ command: NowPlayingCommand) {
+        guard isNowPlayingPluginInstalled else { return }
+        // Optimistic update; the MediaRemote stream corrects it.
+        if var info = nowPlaying {
+            switch command {
+            case .toggle, .play, .pause:
+                let target: Bool
+                switch command {
+                case .play: target = true
+                case .pause: target = false
+                default: target = !info.isPlaying
+                }
+                info.elapsedAtSample = info.elapsed(at: Date())
+                info.sampleDate = Date()
+                info.isPlaying = target
+                if target && info.rate == 0 { info.rate = 1 }
+                nowPlaying = info
+            case .next, .previous:
+                info.isPlaying = true
+                info.elapsedAtSample = 0
+                info.sampleDate = Date()
+                if info.rate == 0 { info.rate = 1 }
+                nowPlaying = info
+            case .seek(let t):
+                info.elapsedAtSample = t
+                info.sampleDate = Date()
+                nowPlaying = info
+            }
+        }
+        nowPlayingService.send(command)
     }
 
     // MARK: - Meeting Transcriber Actions
@@ -772,7 +1028,10 @@ public final class VelaStore {
                 cancelAllHandoffs()
                 availableHandoffTargets.removeAll()
                 handoffResultsBySessionId.removeAll()
+                liveHandoffOutputBySessionId.removeAll()
                 handoffStatusMessage = nil
+            } else if id == BuiltInPluginTemplates.focusPluginId {
+                stopFocusTimer()
             }
             syncClipboardWatcher()
             syncPhoneCompanionServer()
@@ -1210,8 +1469,12 @@ public final class VelaStore {
         return max(0.04, min(0.99, Double(level) / 100.0))
     }
 
-    public func triggerThunderBurst(durationSeconds: Double = 4.5) {
+    public func triggerThunderBurst(
+        durationSeconds: Double = 4.5,
+        previewOverride: (level: Int, isPluggedIn: Bool)? = nil
+    ) {
         thunderBurstTask?.cancel()
+        previewBatteryOverride = previewOverride
         isThunderBurstActive = true
         chargingSurgeCount += 1
         let nanos = UInt64(durationSeconds * 1_000_000_000)
@@ -1220,6 +1483,7 @@ public final class VelaStore {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 self?.isThunderBurstActive = false
+                self?.previewBatteryOverride = nil
             }
         }
     }
@@ -1227,6 +1491,7 @@ public final class VelaStore {
     public func stopThunderBurst() {
         thunderBurstTask?.cancel()
         isThunderBurstActive = false
+        previewBatteryOverride = nil
     }
 
     // MARK: - Derived Status & Multi-Chat Sessions
@@ -1406,8 +1671,16 @@ public final class VelaStore {
 
         // Working updates silently animate the bot doodle in the notch;
         // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
-        if !isDoNotDisturb && !isNotchHidden && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle {
+        let shouldAlert = !isDoNotDisturb && !isNotchHidden && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle
+        // A pending Allow/Deny prompt must never be replaced or collapsed by another event.
+        let disposition = shouldAlert
+            ? ApprovalAlertGuard.disposition(incoming: finalEvent, active: activeAlert)
+            : ApprovalAlertGuard.Disposition.show
+        if shouldAlert && disposition == .deferAlert {
+            deferredAlert = finalEvent
+        } else if shouldAlert && disposition == .show {
             activeAlert = finalEvent
+            if finalEvent.approvalId != nil { autoDismissTask?.cancel() }
             if displayMode != .expandedHub {
                 displayMode = .compactAlert
                 scheduleAutoDismiss(for: finalEvent)
@@ -1482,7 +1755,29 @@ public final class VelaStore {
             if displayMode == .compactAlert {
                 displayMode = .collapsed
             }
+            presentNextAfterApproval()
         }
+    }
+
+    /// After an approval resolves: surface the next queued approval, else an alert held back meanwhile.
+    private func presentNextAfterApproval() {
+        let held = deferredAlert
+        deferredAlert = nil
+        let next = events.last(where: { ApprovalAlertGuard.isPending($0) }) ?? held
+        guard let next, !isDoNotDisturb, !isNotchHidden else { return }
+        activeAlert = next
+        if displayMode != .expandedHub {
+            displayMode = .compactAlert
+            scheduleAutoDismiss(for: next)
+        }
+        if let held, held.id != next.id { deferredAlert = held }
+    }
+
+    /// Number of agent permission requests still waiting for a decision (the notch acts on the first).
+    public var pendingApprovalCount: Int {
+        var ids = Set(events.filter { ApprovalAlertGuard.isPending($0) }.compactMap(\.approvalId))
+        if ApprovalAlertGuard.isPending(activeAlert), let id = activeAlert?.approvalId { ids.insert(id) }
+        return ids.count
     }
 
     public func dismissActiveAlert() {
@@ -1498,6 +1793,7 @@ public final class VelaStore {
     }
 
     public func clearHistory() {
+        deferredAlert = nil
         events.removeAll()
         sessions.removeAll()
         dismissActiveAlert()
@@ -1564,6 +1860,22 @@ public final class VelaStore {
         if defaults.object(forKey: "vela.notch.heightOffset") != nil {
             self.notchHeightOffset = defaults.double(forKey: "vela.notch.heightOffset")
         }
+        if defaults.object(forKey: "vela.notch.botMotionEnabled") != nil {
+            self.botMotionEnabled = defaults.bool(forKey: "vela.notch.botMotionEnabled")
+        }
+        if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
+            self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")
+        }
+        if let raw = defaults.string(forKey: "vela.nowPlaying.wingLayout"), let v = NowPlayingWingLayout(rawValue: raw) {
+            self.nowPlayingWingLayout = v
+        }
+        if let raw = defaults.string(forKey: "vela.nowPlaying.style"), let v = NowPlayingStyle(rawValue: raw) {
+            self.nowPlayingStyle = v
+        }
+        if let raw = defaults.string(forKey: "vela.nowPlaying.indicator"), let v = NowPlayingIndicator(rawValue: raw) {
+            self.nowPlayingIndicator = v
+        }
+        self.approvalPromptStyle = ApprovalPromptStyle.load(from: defaults)
         self.hasCompletedOnboardingTour = defaults.bool(forKey: "vela.onboarding.completed")
     }
 
@@ -1700,10 +2012,16 @@ public final class VelaStore {
                 context: context,
                 mode: mode,
                 target: target,
-                customInstruction: customInstruction
+                customInstruction: customInstruction,
+                onOutputChunk: { [weak self] chunk in
+                    Task { @MainActor [weak self] in
+                        self?.liveHandoffOutputBySessionId[sessionId] = chunk
+                    }
+                }
             )
             guard !Task.isCancelled else { return }
 
+            self.liveHandoffOutputBySessionId.removeValue(forKey: sessionId)
             self.handoffResultsBySessionId[sessionId] = result
             if self.activeHandoffRunId == runId {
                 self.activeHandoffRunId = nil
@@ -1775,6 +2093,210 @@ public final class VelaStore {
         collapse()
         Task { [handoffService] in
             await handoffService.resumeInTerminal(result: result)
+        }
+    }
+
+    /// Direct Prompt Dispatch from the Notch Ask/Dispatch bar (supports Auto-Mode when `target == nil`).
+    @discardableResult
+    public func dispatchDirectPrompt(
+        _ prompt: String,
+        target: HandoffTarget?,
+        workspaceOverride: String? = nil
+    ) -> (target: HandoffTarget, mode: HandoffMode)? {
+        guard isHandoffPluginInstalled else { return nil }
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if availableHandoffTargets.isEmpty {
+            refreshAvailableHandoffTargets()
+        }
+
+        let resolved: (target: HandoffTarget, mode: HandoffMode)
+        if let target {
+            let inferredMode = AgentHandoffService.routeAutoTarget(for: trimmed, availableTargets: [target])?.mode ?? .verify
+            resolved = (target, inferredMode)
+        } else if let auto = AgentHandoffService.routeAutoTarget(for: trimmed, availableTargets: availableHandoffTargets) {
+            resolved = auto
+        } else {
+            return nil
+        }
+
+        selectedTab = .activity
+        triggerHandoff(
+            from: nil,
+            mode: resolved.mode,
+            target: resolved.target,
+            workspaceOverride: workspaceOverride,
+            customInstruction: trimmed
+        )
+        return resolved
+    }
+
+    // MARK: - 1-Click In-App Self-Updater
+
+    public func installAvailableUpdate() {
+        guard let info = updateInfo, info.isUpdateAvailable, !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        updateInstallProgressMessage = "Starting update…"
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.lifecycleService.downloadAndInstallUpdate(info) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    self?.updateInstallProgressMessage = progress
+                }
+            }
+            switch result {
+            case .success(let msg):
+                self.updateInstallProgressMessage = msg
+            case .failure(let err):
+                self.updateInstallProgressMessage = "Update failed: \(err.localizedDescription)"
+            }
+            self.isInstallingUpdate = false
+        }
+    }
+
+    // MARK: - Sleep & Low-Power Mode Awareness
+
+    private func installPowerAndSleepObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isDisplayAsleep = true
+            }
+        }
+        wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isDisplayAsleep = false
+                if self?.isGitPluginInstalled == true {
+                    await self?.refreshOpenPullRequests()
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+        }
+    }
+
+    // MARK: - Meeting -> Apple Reminders & Agent Handoff Bridge
+
+    public func exportLastMeetingActionItemsToReminders() async {
+        guard let note = lastSavedMeetingNote else { return }
+        let items = note.actionItems.isEmpty ? [note.summary] : note.actionItems
+        meetingStatusMessage = "Adding \(items.count) item(s) to Apple Reminders…"
+        let res = await MeetingTranscriberService.exportActionItemsToAppleReminders(
+            meetingTitle: note.title,
+            items: items
+        )
+        if let err = res.error {
+            meetingStatusMessage = "Reminders: \(err)"
+        } else {
+            meetingStatusMessage = "Added \(res.createdCount) action item(s) to Apple Reminders (Vela Meetings)."
+        }
+    }
+
+    public func handOffLastMeetingToAgent(target: HandoffTarget) {
+        guard isHandoffPluginInstalled, let note = lastSavedMeetingNote else { return }
+        let actionLines = note.actionItems.map { "- \($0)" }.joined(separator: "\n")
+        let instruction = """
+        Follow up on meeting "\(note.title)" (\(note.meetingApp)).
+        Summary: \(note.summary)
+        Action items:
+        \(actionLines.isEmpty ? "- Review meeting notes and propose next technical steps." : actionLines)
+        """
+        selectedTab = .activity
+        triggerHandoff(
+            from: nil,
+            mode: .continueWork,
+            target: target,
+            workspaceOverride: lastWorkspacePath,
+            customInstruction: instruction
+        )
+    }
+
+    // MARK: - Opt-In Ambient Focus / Pomodoro Timer (`vela-focus`)
+
+    public var formattedFocusRemaining: String {
+        let mins = max(0, focusRemainingSeconds) / 60
+        let secs = max(0, focusRemainingSeconds) % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    public func startFocusTimer(minutes: Int = 25, isBreak: Bool = false) {
+        guard isFocusPluginInstalled else { return }
+        isFocusBreakMode = isBreak
+        focusTotalSeconds = max(1, minutes) * 60
+        focusRemainingSeconds = focusTotalSeconds
+        isFocusTimerRunning = true
+        runFocusTimerLoop()
+    }
+
+    public func toggleFocusTimer() {
+        guard isFocusPluginInstalled else { return }
+        if isFocusTimerRunning {
+            isFocusTimerRunning = false
+            focusTimerTask?.cancel()
+            focusTimerTask = nil
+        } else {
+            if focusRemainingSeconds <= 0 {
+                focusRemainingSeconds = focusTotalSeconds
+            }
+            isFocusTimerRunning = true
+            runFocusTimerLoop()
+        }
+    }
+
+    public func resetFocusTimer() {
+        isFocusTimerRunning = false
+        focusTimerTask?.cancel()
+        focusTimerTask = nil
+        focusRemainingSeconds = focusTotalSeconds
+    }
+
+    public func stopFocusTimer() {
+        isFocusTimerRunning = false
+        focusTimerTask?.cancel()
+        focusTimerTask = nil
+    }
+
+    private func runFocusTimerLoop() {
+        focusTimerTask?.cancel()
+        focusTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                guard self.isFocusTimerRunning else { break }
+                if self.focusRemainingSeconds > 1 {
+                    self.focusRemainingSeconds -= 1
+                } else {
+                    self.focusRemainingSeconds = 0
+                    self.isFocusTimerRunning = false
+                    NSSound(named: NSSound.Name("Glass"))?.play()
+                    let doneEvent = AgentEvent(
+                        sessionId: "vela-focus:\(UUID().uuidString.prefix(6))",
+                        adapterId: "terminal",
+                        sourceName: "Vela Focus",
+                        status: .done,
+                        title: self.isFocusBreakMode ? "Break finished — back to focus" : "Focus session complete!",
+                        message: self.isFocusBreakMode
+                            ? "Ready to start your next 25m focus sprint."
+                            : "Great work! Take a 5-minute break.",
+                        priority: .normal
+                    )
+                    await self.commitIngestedEvent(doneEvent)
+                    break
+                }
+            }
+        }
+    }
+
+    public func dismissActivityEvent(_ event: AgentEvent) {
+        events.removeAll { $0.id == event.id || $0.sessionId == event.sessionId }
+        sessions.removeValue(forKey: event.sessionId)
+        handoffResultsBySessionId.removeValue(forKey: event.sessionId)
+        liveHandoffOutputBySessionId.removeValue(forKey: event.sessionId)
+        if activeAlert?.id == event.id {
+            dismissActiveAlert()
         }
     }
 
@@ -1974,9 +2496,12 @@ public final class VelaStore {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.displayMode == .compactAlert else { return }
-                if self.activeAlert?.approvalId == nil {
-                    self.activeAlert = nil
+                if self.activeAlert?.approvalId != nil {
+                    // Approval timed out unanswered: release the waiting hook and move on.
+                    self.dismissActiveAlert()
+                    return
                 }
+                self.activeAlert = nil
                 self.displayMode = .collapsed
             }
         }

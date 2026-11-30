@@ -1,288 +1,269 @@
 import SwiftUI
 
-/// Contained, zero-overflow charging border system for the notch edge:
-/// 1. On charger plug-in (for ~4.5s): border thickens cleanly and a tight, high-voltage lightning bolt
-///    travels strictly along the notch edge, then fades off automatically.
-/// 2. While charging below 100%: a sleek, static (0% CPU) progress line traces the notch edge
-///    proportional to the current battery percentage, disappearing automatically at 100%.
+/// Shared single source of truth for dynamic battery-percentage colors across border, fill, and shadow.
+enum BatteryFillTheme {
+    static func accentColor(for percent: Int) -> Color {
+        if percent >= 50 { return Color(hex: "#34D399") }
+        if percent > 20 { return Color(hex: "#FBBF24") }
+        return Color(hex: "#F87171")
+    }
+
+    static func gradientColors(for percent: Int) -> [Color] {
+        if percent >= 50 {
+            return [Color(hex: "#047857"), Color(hex: "#10B981"), Color(hex: "#34D399")]
+        }
+        if percent > 20 {
+            return [Color(hex: "#B45309"), Color(hex: "#D97706"), Color(hex: "#FBBF24")]
+        }
+        return [Color(hex: "#991B1B"), Color(hex: "#DC2626"), Color(hex: "#F87171")]
+    }
+}
+
+/// Contained, zero-overflow charging border system that traces the exact active notch geometry
+/// (concave ears for `.notch`, crisp corners for `.square`, full pill for `.pill`) in lockstep
+/// with SwiftUI's morph spring — completely steady, zero shaking, 0% CPU.
 struct ChargingBorderOverlay: View {
+    let topEarRadius: CGFloat
+    let topCornerRadius: CGFloat
     let bottomCornerRadius: CGFloat
     let isThunderActive: Bool
     let chargeProgress: Double?
-    let surgeTrigger: Int
+    var batteryLevel: Int? = nil
 
-    @State private var surgePulse: Double = 0
+    private var trackShape: NotchChargeTrackShape {
+        NotchChargeTrackShape(
+            topEarRadius: topEarRadius,
+            topCornerRadius: topCornerRadius,
+            bottomCornerRadius: bottomCornerRadius
+        )
+    }
+
+    private var dynamicChargeColor: Color {
+        let pct = batteryLevel ?? Int((chargeProgress ?? 1.0) * 100)
+        return BatteryFillTheme.accentColor(for: pct)
+    }
 
     var body: some View {
         ZStack {
-            // Static percentage-based edge progress indicator (0% CPU, shown while charging < 100%)
+            // 1. Static percentage-based edge progress indicator (0% CPU, shown while charging < 100%)
             if let progress = chargeProgress, !isThunderActive {
-                NotchEdgeProgressLine(bottomCornerRadius: bottomCornerRadius, progress: progress)
+                trackShape
+                    .trim(from: 0, to: CGFloat(min(max(progress, 0.02), 1.0)))
+                    .stroke(
+                        dynamicChargeColor.opacity(0.75),
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+                    )
+                    .animation(.easeInOut(duration: 0.45), value: progress)
                     .transition(.opacity)
             }
 
-            // Brief ~4.5s plug-in thunder bolt traveling strictly along the thickened border edge
+            // 2. Calm, steady dynamic-color rim glow during the ~4.5s plug-in moment (no shaking/racing)
             if isThunderActive {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                    let t = timeline.date.timeIntervalSinceReferenceDate
-                    let tick = Int(floor(t * 18.0))
-                    // Smoothly sweeps the lightning bolt head around the U-shaped border edge
-                    let headFraction = (t * 0.72).truncatingRemainder(dividingBy: 1.0)
-
-                    Canvas { context, size in
-                        let strokeInset: CGFloat = 1.5
-                        let rect = CGRect(
-                            x: strokeInset,
-                            y: 0,
-                            width: max(20, size.width - strokeInset * 2),
-                            height: max(14, size.height - strokeInset)
-                        )
-                        let radius = min(bottomCornerRadius, rect.width * 0.45, rect.height * 0.65)
-                        let perimeter = Self.sampleNotchPerimeter(rect: rect, bottomRadius: radius, samples: 84)
-                        guard perimeter.count > 4 else { return }
-
-                        let smoothTrack = Self.smoothPath(from: perimeter)
-
-                        // 1. Thickened charged border track (contained cleanly on the edge)
-                        context.stroke(
-                            smoothTrack,
-                            with: .color(Color(hex: "#2563EB").opacity(0.45 + surgePulse * 0.35)),
-                            style: StrokeStyle(lineWidth: 2.8 + surgePulse * 0.8, lineCap: .round, lineJoin: .round)
-                        )
-
-                        // 2. Traveling high-voltage lightning bolt strictly ON the thickened border edge
-                        let arcSpan = max(18, Int(Double(perimeter.count) * 0.42))
-                        let startIdx = Int(headFraction * Double(perimeter.count - 1))
-
-                        let primaryBolt = Self.buildContainedEdgeBolt(
-                            along: perimeter,
-                            startIndex: startIdx,
-                            length: arcSpan,
-                            seed: tick &* 7919 &+ 17,
-                            maxJitter: 0.95 // Tight micro-crackle inside the thickened border, zero overflow
-                        )
-                        Self.drawContainedBolt(primaryBolt, in: &context, intensity: 0.95 + surgePulse * 0.05)
-
-                        // 3. Opposite-phase trailing spark along the edge
-                        let secondStart = (startIdx + perimeter.count / 2) % perimeter.count
-                        let secondaryBolt = Self.buildContainedEdgeBolt(
-                            along: perimeter,
-                            startIndex: secondStart,
-                            length: max(12, arcSpan / 2),
-                            seed: tick &* 3571 &+ 61,
-                            maxJitter: 0.75
-                        )
-                        Self.drawContainedBolt(secondaryBolt, in: &context, intensity: 0.75)
-                    }
-                }
-                .clipShape(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: bottomCornerRadius,
-                        bottomTrailingRadius: bottomCornerRadius,
-                        topTrailingRadius: 0,
-                        style: .continuous
+                trackShape
+                    .stroke(
+                        dynamicChargeColor.opacity(0.65),
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
                     )
-                )
-                .allowsHitTesting(false)
-                .transition(.opacity)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
             }
         }
         .allowsHitTesting(false)
-        .onChange(of: surgeTrigger) { _, _ in
-            surgePulse = 1.0
-            withAnimation(.easeOut(duration: 0.8)) {
-                surgePulse = 0.0
-            }
-        }
-    }
-
-    // MARK: - Contained Edge Lightning Drawing
-
-    private struct PerimeterSample {
-        let point: CGPoint
-        let normal: CGPoint
-    }
-
-    private static func drawContainedBolt(_ path: Path, in context: inout GraphicsContext, intensity: Double) {
-        // Electric blue edge glow (tight blur so it stays on the border)
-        var glowCtx = context
-        glowCtx.addFilter(.blur(radius: 1.4))
-        glowCtx.stroke(
-            path,
-            with: .color(Color(hex: "#38BDF8").opacity(0.95 * intensity)),
-            style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .miter)
-        )
-
-        // Crisp white-hot lightning filament traveling on the border
-        context.stroke(
-            path,
-            with: .color(Color.white.opacity(0.98 * intensity)),
-            style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .miter)
-        )
-    }
-
-    private static func buildContainedEdgeBolt(
-        along perimeter: [PerimeterSample],
-        startIndex: Int,
-        length: Int,
-        seed: Int,
-        maxJitter: CGFloat
-    ) -> Path {
-        var path = Path()
-        let total = perimeter.count
-        guard total > 2, length > 1 else { return path }
-
-        var isFirst = true
-        var prevIdx = -1
-
-        for step in 0..<length {
-            let idx = (startIndex + step) % total
-            // Avoid drawing a diagonal chord when wrapping from right top back to left top
-            if prevIdx != -1 && idx < prevIdx {
-                isFirst = true
-            }
-            prevIdx = idx
-
-            let sample = perimeter[idx]
-            let isEnd = (step == 0 || step == length - 1)
-            let jitter: CGFloat = isEnd ? 0 : CGFloat(Self.hashSigned(seed &+ step &* 131)) * maxJitter
-            // Keep displacement strictly inward/on-edge so it never overflows outside the notch
-            let clampedJitter = min(0.35, jitter)
-
-            let pt = CGPoint(
-                x: sample.point.x + sample.normal.x * clampedJitter,
-                y: sample.point.y + sample.normal.y * clampedJitter
-            )
-
-            if isFirst {
-                path.move(to: pt)
-                isFirst = false
-            } else {
-                path.addLine(to: pt)
-            }
-        }
-        return path
-    }
-
-    private static func sampleNotchPerimeter(rect: CGRect, bottomRadius r: CGFloat, samples: Int) -> [PerimeterSample] {
-        let leftHeight = max(1, rect.height - r)
-        let arcLen = CGFloat.pi * 0.5 * r
-        let bottomWidth = max(1, rect.width - 2 * r)
-        let totalLen = leftHeight + arcLen + bottomWidth + arcLen + leftHeight
-
-        var result: [PerimeterSample] = []
-        result.reserveCapacity(samples + 1)
-
-        for i in 0...samples {
-            let d = (CGFloat(i) / CGFloat(samples)) * totalLen
-
-            if d <= leftHeight {
-                let pt = CGPoint(x: rect.minX, y: rect.minY + d)
-                result.append(PerimeterSample(point: pt, normal: CGPoint(x: -1, y: 0)))
-            } else if d <= leftHeight + arcLen {
-                let t = (d - leftHeight) / max(0.001, arcLen)
-                let angle = CGFloat.pi - t * (CGFloat.pi * 0.5)
-                let cx = rect.minX + r
-                let cy = rect.maxY - r
-                let nx = cos(angle)
-                let ny = sin(angle)
-                result.append(PerimeterSample(point: CGPoint(x: cx + r * nx, y: cy + r * ny), normal: CGPoint(x: nx, y: ny)))
-            } else if d <= leftHeight + arcLen + bottomWidth {
-                let t = d - (leftHeight + arcLen)
-                let pt = CGPoint(x: rect.minX + r + t, y: rect.maxY)
-                result.append(PerimeterSample(point: pt, normal: CGPoint(x: 0, y: 1)))
-            } else if d <= leftHeight + arcLen + bottomWidth + arcLen {
-                let t = (d - (leftHeight + arcLen + bottomWidth)) / max(0.001, arcLen)
-                let angle = (CGFloat.pi * 0.5) - t * (CGFloat.pi * 0.5)
-                let cx = rect.maxX - r
-                let cy = rect.maxY - r
-                let nx = cos(angle)
-                let ny = sin(angle)
-                result.append(PerimeterSample(point: CGPoint(x: cx + r * nx, y: cy + r * ny), normal: CGPoint(x: nx, y: ny)))
-            } else {
-                let t = d - (leftHeight + arcLen + bottomWidth + arcLen)
-                let pt = CGPoint(x: rect.maxX, y: (rect.maxY - r) - t)
-                result.append(PerimeterSample(point: pt, normal: CGPoint(x: 1, y: 0)))
-            }
-        }
-        return result
-    }
-
-    private static func smoothPath(from samples: [PerimeterSample]) -> Path {
-        var path = Path()
-        guard let first = samples.first else { return path }
-        path.move(to: first.point)
-        for s in samples.dropFirst() {
-            path.addLine(to: s.point)
-        }
-        return path
-    }
-
-    private static func hashSigned(_ n: Int) -> Double {
-        var x = UInt64(bitPattern: Int64(n))
-        x = (x ^ (x >> 30)) &* 0xbf58476d1ce4e5b9
-        x = (x ^ (x >> 27)) &* 0x94d049bb133111eb
-        x = x ^ (x >> 31)
-        return (Double(x & 0xFFFF_FFFF) / Double(UInt32.max)) * 2.0 - 1.0
     }
 }
 
-/// Static, 0% CPU percentage progress line along the U-shaped notch edge while charging below 100%.
-private struct NotchEdgeProgressLine: View {
-    let bottomCornerRadius: CGFloat
-    let progress: Double
-
-    private var fillColor: Color {
-        if progress < 0.20 { return Color(hex: "#FBBF24") }
-        return Color(hex: "#38BDF8")
-    }
-
-    var body: some View {
-        NotchUTrackShape(bottomCornerRadius: bottomCornerRadius)
-            .trim(from: 0, to: CGFloat(progress))
-            .stroke(
-                LinearGradient(
-                    colors: [fillColor.opacity(0.65), Color(hex: "#7DD3FC"), Color.white.opacity(0.9)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                ),
-                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
-            )
-            .animation(.easeInOut(duration: 0.45), value: progress)
-    }
-}
-
-/// Open U-shaped contour tracing the left, bottom, and right edges of the notch.
-private struct NotchUTrackShape: Shape {
+/// Open contour tracing the exact left, bottom, and right edge of `NotchEarShape`
+/// (including outward-flaring concave top ears in `.notch` mode, sharp corners in `.square`,
+/// and full rounded contour in `.pill`).
+struct NotchChargeTrackShape: Shape {
+    let topEarRadius: CGFloat
+    let topCornerRadius: CGFloat
     let bottomCornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let inset: CGFloat = 1.0
-        let r = min(bottomCornerRadius, (rect.width - inset * 2) * 0.45, (rect.height - inset) * 0.65)
-        let leftX = rect.minX + inset
-        let rightX = rect.maxX - inset
-        let bottomY = rect.maxY - inset
+        let inset: CGFloat = 1.1
+        let r = rect.insetBy(dx: inset, dy: inset)
+        guard r.width > 16, r.height > 10 else { return Path() }
 
-        var path = Path()
-        path.move(to: CGPoint(x: leftX, y: rect.minY))
-        path.addLine(to: CGPoint(x: leftX, y: bottomY - r))
-        path.addArc(
-            center: CGPoint(x: leftX + r, y: bottomY - r),
-            radius: r,
-            startAngle: .degrees(180),
-            endAngle: .degrees(90),
-            clockwise: true
+        // Floating Pill mode: trace full rounded contour cleanly
+        if topCornerRadius > 0 {
+            return RoundedRectangle(cornerRadius: max(0, bottomCornerRadius - inset), style: .continuous).path(in: r)
+        }
+
+        // Concave Notch mode: match NotchEarShape's exact outward-flaring top ears & bottom corners
+        if topEarRadius > 0, r.width > topEarRadius * 2 + 12, r.height > topEarRadius + 8 {
+            let ear = min(topEarRadius, r.height * 0.35)
+            let br = min(bottomCornerRadius, min((r.width - ear * 2) * 0.45, r.height - ear))
+
+            var p = Path()
+            p.move(to: CGPoint(x: r.minX, y: rect.minY + 0.5))
+            p.addQuadCurve(
+                to: CGPoint(x: r.minX + ear, y: rect.minY + ear),
+                control: CGPoint(x: r.minX + ear, y: rect.minY + 0.5)
+            )
+            p.addLine(to: CGPoint(x: r.minX + ear, y: r.maxY - br))
+            p.addQuadCurve(
+                to: CGPoint(x: r.minX + ear + br, y: r.maxY),
+                control: CGPoint(x: r.minX + ear, y: r.maxY)
+            )
+            p.addLine(to: CGPoint(x: r.maxX - ear - br, y: r.maxY))
+            p.addQuadCurve(
+                to: CGPoint(x: r.maxX - ear, y: r.maxY - br),
+                control: CGPoint(x: r.maxX - ear, y: r.maxY)
+            )
+            p.addLine(to: CGPoint(x: r.maxX - ear, y: rect.minY + ear))
+            p.addQuadCurve(
+                to: CGPoint(x: r.maxX, y: rect.minY + 0.5),
+                control: CGPoint(x: r.maxX - ear, y: rect.minY + 0.5)
+            )
+            return p
+        }
+
+        // Square mode: crisp open U-shape
+        let br = min(bottomCornerRadius, r.width * 0.45, r.height * 0.65)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: rect.minY + 0.5))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - br))
+        p.addQuadCurve(
+            to: CGPoint(x: r.minX + br, y: r.maxY),
+            control: CGPoint(x: r.minX, y: r.maxY)
         )
-        path.addLine(to: CGPoint(x: rightX - r, y: bottomY))
-        path.addArc(
-            center: CGPoint(x: rightX - r, y: bottomY - r),
-            radius: r,
-            startAngle: .degrees(90),
-            endAngle: .degrees(0),
-            clockwise: true
+        p.addLine(to: CGPoint(x: r.maxX - br, y: r.maxY))
+        p.addQuadCurve(
+            to: CGPoint(x: r.maxX, y: r.maxY - br),
+            control: CGPoint(x: r.maxX, y: r.maxY)
         )
-        path.addLine(to: CGPoint(x: rightX, y: rect.minY))
-        return path
+        p.addLine(to: CGPoint(x: r.maxX, y: rect.minY + 0.5))
+        return p
+    }
+}
+
+/// Full-Notch Liquid Battery Fill (Concept 1): transforms the entire collapsed Notch into a clean,
+/// native-feeling left-to-right liquid battery meter for ~4.5s on charger plug-in or low battery (<=20%).
+/// Pure SwiftUI shapes — ~0 KB size impact and 0% CPU once dismissed.
+struct FullNotchBatteryFillView: View {
+    let batteryLevel: Int?
+    let isPluggedIn: Bool
+    let timeToFullMinutes: Int?
+    let notchHeight: CGFloat
+    var earInset: CGFloat = 0
+    let surgeTrigger: Int
+
+    @State private var animatedFraction: CGFloat = 0
+    @State private var lowPulse: Bool = false
+
+    private var clampedPercent: Int {
+        min(100, max(0, batteryLevel ?? 100))
+    }
+
+    private var targetFraction: CGFloat {
+        CGFloat(clampedPercent) / 100.0
+    }
+
+    private var isLowBatteryAlert: Bool {
+        !isPluggedIn && clampedPercent <= 20
+    }
+
+    private var gradientColors: [Color] {
+        BatteryFillTheme.gradientColors(for: isLowBatteryAlert ? 14 : clampedPercent)
+    }
+
+    private var formattedTimeLeft: String? {
+        guard isPluggedIn, clampedPercent < 100, let mins = timeToFullMinutes, mins > 0 else { return nil }
+        let hours = mins / 60
+        let rem = mins % 60
+        if hours > 0 {
+            return rem > 0 ? "\(hours)h \(rem)m left" : "\(hours)h left"
+        }
+        return "\(mins)m left"
+    }
+
+    private var captionText: String {
+        if isLowBatteryAlert {
+            return "Low Battery · Connect Charger"
+        }
+        if clampedPercent >= 100 {
+            return "Fully Charged"
+        }
+        if let timeLeft = formattedTimeLeft {
+            return "Charging · \(timeLeft)"
+        }
+        if clampedPercent <= 20 {
+            return "Charging · Low"
+        }
+        return "Charging"
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            // Full-area left-to-right liquid fill across the entire Notch width & height
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: gradientColors,
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(0, geo.size.width * animatedFraction), height: geo.size.height)
+                    .opacity(isLowBatteryAlert ? (lowPulse ? 0.62 : 0.92) : 1.0)
+            }
+
+            // Crisp text overlay (no lightning logo — clean % in right wing + status caption below camera)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Text("\(clampedPercent)%")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 0.5)
+                        .fixedSize()
+                        .padding(.trailing, 12 + earInset)
+                }
+                .frame(height: notchHeight)
+
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(captionText)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 0.5)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 16)
+            }
+        }
+        .onAppear {
+            triggerFill()
+        }
+        .onChange(of: surgeTrigger) { _, _ in
+            triggerFill()
+        }
+        .onChange(of: clampedPercent) { _, _ in
+            withAnimation(.easeOut(duration: 0.45)) {
+                animatedFraction = targetFraction
+            }
+        }
+    }
+
+    private func triggerFill() {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            animatedFraction = 0
+            lowPulse = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.85)) {
+                animatedFraction = targetFraction
+            }
+            if isLowBatteryAlert {
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                    lowPulse = true
+                }
+            }
+        }
     }
 }

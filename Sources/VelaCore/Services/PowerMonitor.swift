@@ -5,11 +5,13 @@ public struct PowerState: Sendable, Equatable {
     public let isPluggedIn: Bool
     public let isCharging: Bool
     public let batteryLevel: Int?
+    public let timeToFullMinutes: Int?
 
-    public init(isPluggedIn: Bool, isCharging: Bool, batteryLevel: Int?) {
+    public init(isPluggedIn: Bool, isCharging: Bool, batteryLevel: Int?, timeToFullMinutes: Int? = nil) {
         self.isPluggedIn = isPluggedIn
         self.isCharging = isCharging
         self.batteryLevel = batteryLevel
+        self.timeToFullMinutes = timeToFullMinutes
     }
 
     /// True whenever the Mac is actively drawing AC charge (charging or plugged in below 100%).
@@ -96,7 +98,15 @@ public final class PowerMonitor {
                 level = Int(round((Double(current) / Double(maxCap)) * 100.0))
             }
 
-            return PowerState(isPluggedIn: isAC, isCharging: isCharging, batteryLevel: level)
+            let rawMinutes = desc[kIOPSTimeToFullChargeKey as String] as? Int
+            let timeToFull = (rawMinutes != nil && rawMinutes! > 0 && rawMinutes! < 600) ? rawMinutes : nil
+
+            return PowerState(
+                isPluggedIn: isAC,
+                isCharging: isCharging,
+                batteryLevel: level,
+                timeToFullMinutes: timeToFull
+            )
         }
 
         return PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)

@@ -1,7 +1,8 @@
 import Carbon
 import Foundation
 
-/// Zero-overhead global hotkey using Carbon's RegisterEventHotKey.
+/// Zero-overhead global hotkey manager using Carbon's RegisterEventHotKey.
+/// Supports multiple independent shortcuts (e.g. ⌃⌥Space for Hub + ⌥D for Universal Dictation).
 /// Requires NO macOS Accessibility permissions and consumes 0% CPU when idle.
 @MainActor
 public final class GlobalHotKey {
@@ -22,11 +23,18 @@ public final class GlobalHotKey {
             modifiers: UInt32(optionKey),
             displayLabel: "⌥Space"
         )
+
+        /// Universal Voice Dictation toggle: Option + D
+        public static let optionD = Shortcut(
+            keyCode: UInt32(kVK_ANSI_D),
+            modifiers: UInt32(optionKey),
+            displayLabel: "⌥D"
+        )
     }
 
-    private var hotKeyRef: EventHotKeyRef?
+    private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
+    private var handlers: [UInt32: () -> Void] = [:]
     private var eventHandlerRef: EventHandlerRef?
-    private var onTrigger: (() -> Void)?
     public private(set) var currentShortcut: Shortcut = .controlOptionSpace
 
     private static var activeInstance: GlobalHotKey?
@@ -34,19 +42,72 @@ public final class GlobalHotKey {
     public init() {}
 
     public func register(_ shortcut: Shortcut = .controlOptionSpace, onTrigger: @escaping () -> Void) {
-        unregister()
-        self.onTrigger = onTrigger
         self.currentShortcut = shortcut
+        register(id: 1, shortcut: shortcut, onTrigger: onTrigger)
+    }
+
+    public func register(id: UInt32, shortcut: Shortcut, onTrigger: @escaping () -> Void) {
+        unregister(id: id)
+        ensureEventHandlerInstalled()
+        handlers[id] = onTrigger
+
+        let hotKeyID = EventHotKeyID(signature: OSType(0x56454C41), id: id) // 'VELA'
+        var ref: EventHotKeyRef?
+        RegisterEventHotKey(
+            shortcut.keyCode,
+            shortcut.modifiers,
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &ref
+        )
+        if let ref {
+            hotKeyRefs[id] = ref
+        }
+    }
+
+    public func unregister(id: UInt32) {
+        if let ref = hotKeyRefs.removeValue(forKey: id) {
+            UnregisterEventHotKey(ref)
+        }
+        handlers.removeValue(forKey: id)
+    }
+
+    public func unregister() {
+        for (_, ref) in hotKeyRefs {
+            UnregisterEventHotKey(ref)
+        }
+        hotKeyRefs.removeAll()
+        handlers.removeAll()
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
+        }
+    }
+
+    private func ensureEventHandlerInstalled() {
         Self.activeInstance = self
+        guard eventHandlerRef == nil else { return }
 
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
         )
 
-        let callback: EventHandlerUPP = { _, _, _ in
+        let callback: EventHandlerUPP = { _, event, _ in
+            var hotKeyID = EventHotKeyID()
+            let status = GetEventParameter(
+                event,
+                EventParamName(kEventParamDirectObject),
+                EventParamType(typeEventHotKeyID),
+                nil,
+                MemoryLayout<EventHotKeyID>.size,
+                nil,
+                &hotKeyID
+            )
+            let triggeredId: UInt32 = (status == noErr && hotKeyID.id > 0) ? hotKeyID.id : 1
             Task { @MainActor in
-                GlobalHotKey.activeInstance?.onTrigger?()
+                GlobalHotKey.activeInstance?.handlers[triggeredId]?()
             }
             return noErr
         }
@@ -59,26 +120,5 @@ public final class GlobalHotKey {
             nil,
             &eventHandlerRef
         )
-
-        let hotKeyID = EventHotKeyID(signature: OSType(0x56454C41), id: 1) // 'VELA'
-        RegisterEventHotKey(
-            shortcut.keyCode,
-            shortcut.modifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
-        )
-    }
-
-    public func unregister() {
-        if let ref = hotKeyRef {
-            UnregisterEventHotKey(ref)
-            hotKeyRef = nil
-        }
-        if let handler = eventHandlerRef {
-            RemoveEventHandler(handler)
-            eventHandlerRef = nil
-        }
     }
 }

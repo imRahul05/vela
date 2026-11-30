@@ -407,6 +407,39 @@ public actor AppleIntelligenceService {
         }
     }
 
+    /// Optional on-device Apple Intelligence polish pass for Universal Voice Dictation.
+    /// Cleans punctuation, removes spoken filler stumbles, and preserves modern slang/short forms & tech jargon.
+    /// Returns ONLY the cleaned text (falls back cleanly to `rawText` if unavailable or on error).
+    public func polishDictatedText(_ rawText: String) async -> String {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, isAvailable else {
+            return trimmed
+        }
+
+        let session = LanguageModelSession(
+            instructions: """
+            You are a silent voice-dictation refiner for macOS.
+            Rewrite the user's dictated speech into clean, natural text ready to paste into Notes, WhatsApp, or a coding IDE.
+            Rules:
+            - Preserve the speaker's exact intent, casual tone, and modern slang/short forms (e.g., ngl, fr, tbh, imo, PR, CI, Next.js, TypeScript, Claude, Antigravity, Codex, Vercel).
+            - Fix punctuation, capitalization, and obvious speech-to-text homophone mistakes from context.
+            - Remove verbal filler stumbles (um, uh, repeated false starts) without changing meaning.
+            - Output ONLY the final cleaned text. Never add quotes, prefixes, explanations, or commentary.
+            """
+        )
+
+        do {
+            let response = try await session.respond(to: trimmed)
+            var cleaned = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.hasPrefix("\""), cleaned.hasSuffix("\""), cleaned.count >= 2 {
+                cleaned = String(cleaned.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return cleaned.isEmpty ? trimmed : cleaned
+        } catch {
+            return trimmed
+        }
+    }
+
     private func deterministicCleanerAnswer(
         for question: String,
         items: [CleanerScanItem],

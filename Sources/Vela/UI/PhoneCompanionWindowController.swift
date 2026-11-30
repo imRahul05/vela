@@ -67,10 +67,10 @@ private struct PhoneCompanionView: View {
                     .foregroundStyle(Color(hex: "#38BDF8"))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Vela Phone Companion")
-                        .font(.custom("RobotoMono-Medium", size: 15))
+                        .font(.system(size: 15, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white)
                     Text("Local Wi-Fi QR dashboard + $0 encrypted 5G push alerts")
-                        .font(.custom("RobotoMono-Regular", size: 10.5))
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.5))
                 }
                 Spacer()
@@ -88,7 +88,7 @@ private struct PhoneCompanionView: View {
                         withAnimation(.snappy(duration: 0.2)) { selectedTab = tab }
                     } label: {
                         Text(tab.rawValue)
-                            .font(.custom("RobotoMono-Medium", size: 11))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(active ? .black : .white.opacity(0.68))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
@@ -127,10 +127,10 @@ private struct PhoneCompanionView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Scan with your Phone Camera")
-                            .font(.custom("RobotoMono-Medium", size: 12.5))
+                            .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white)
                         Text("Opens Vela's live mobile dashboard over your local Wi-Fi—see running Claude Code & Antigravity chats and tap to copy from your Mac's Smart Clipboard.")
-                            .font(.custom("RobotoMono-Regular", size: 10.5))
+                            .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.62))
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -138,34 +138,28 @@ private struct PhoneCompanionView: View {
                             Button("Copy URL") {
                                 copy(urlString, label: "Copied Wi-Fi URL")
                             }
-                            .buttonStyle(.plain)
-                            .font(.custom("RobotoMono-Medium", size: 10.5))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Color.white, in: Capsule())
+                            .buttonStyle(.glassProminent)
+                            .controlSize(.small)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
 
                             Button("New Token") {
                                 store.regeneratePhoneToken()
                             }
-                            .buttonStyle(.plain)
-                            .font(.custom("RobotoMono-Regular", size: 10.5))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
+                            .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                         }
                     }
                 }
                 .padding(14)
-                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .glassEffect(.regular, in: .rect(cornerRadius: 14))
             } else {
                 Text("Connect your Mac to Wi-Fi to generate a local QR code.")
-                    .font(.custom("RobotoMono-Regular", size: 11.5))
+                    .font(.system(size: 11.5, weight: .regular, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
             }
 
             // Free Tailscale 5G Bonus
@@ -174,24 +168,24 @@ private struct PhoneCompanionView: View {
                     Image(systemName: "lock.shield.fill")
                         .foregroundStyle(Color(hex: "#34D399"))
                     Text("Zero-Cost 5G via Tailscale (WireGuard Encrypted)")
-                        .font(.custom("RobotoMono-Medium", size: 11))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white)
                 }
                 if let tsURL = store.phoneTailscaleURL {
                     HStack {
                         Text(tsURL)
-                            .font(.custom("RobotoMono-Regular", size: 10))
+                            .font(.system(size: 10, weight: .regular, design: .monospaced))
                             .foregroundStyle(Color(hex: "#34D399"))
                             .lineLimit(1)
                         Spacer()
                         Button("Copy") { copy(tsURL, label: "Copied Tailscale 5G URL") }
                             .buttonStyle(.plain)
-                            .font(.custom("RobotoMono-Medium", size: 10))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white)
                     }
                 } else {
                     Text("Optional: Install free Tailscale on your Mac + phone and this exact local dashboard works over 5G anywhere with zero cloud servers.")
-                        .font(.custom("RobotoMono-Regular", size: 10))
+                        .font(.system(size: 10, weight: .regular, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -201,7 +195,7 @@ private struct PhoneCompanionView: View {
 
             if let copiedLabel {
                 Text(copiedLabel)
-                    .font(.custom("RobotoMono-Medium", size: 10.5))
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(Color(hex: "#34D399"))
             }
         }
@@ -216,24 +210,24 @@ private struct PhoneCompanionView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("1. ntfy.sh (Free 5G Push — Easiest)")
-                                .font(.custom("RobotoMono-Medium", size: 11.5))
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.white)
                             Spacer()
                             Button("Generate Secret") {
                                 store.generateRandomNtfyTopic()
                             }
                             .buttonStyle(.plain)
-                            .font(.custom("RobotoMono-Medium", size: 10))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(Color(hex: "#7DD3FC"))
                         }
                         TextField("Secret topic (e.g. vela-a94f2b81c0)", text: $store.ntfyTopic)
                             .textFieldStyle(.plain)
-                            .font(.custom("RobotoMono-Regular", size: 11))
+                            .font(.system(size: 11, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white)
                             .padding(8)
                             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         Text("Install the free 'ntfy' app on iPhone/Android and subscribe to this exact secret topic.")
-                            .font(.custom("RobotoMono-Regular", size: 9.5))
+                            .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.48))
                     }
                     .padding(11)
@@ -243,12 +237,12 @@ private struct PhoneCompanionView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("2. Telegram Bot (Free 5G Push)")
-                                .font(.custom("RobotoMono-Medium", size: 11.5))
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.white)
                             Spacer()
                             if !store.telegramBotToken.isEmpty && !store.telegramChatId.isEmpty {
                                 Text("Configured")
-                                    .font(.custom("RobotoMono-Medium", size: 9))
+                                    .font(.system(size: 9, weight: .medium, design: .monospaced))
                                     .foregroundStyle(Color(hex: "#34D399"))
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
@@ -257,18 +251,18 @@ private struct PhoneCompanionView: View {
                         }
                         TextField("Bot Token from @BotFather", text: $store.telegramBotToken)
                             .textFieldStyle(.plain)
-                            .font(.custom("RobotoMono-Regular", size: 11))
+                            .font(.system(size: 11, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white)
                             .padding(8)
                             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         TextField("Numeric Chat ID (from @userinfobot)", text: $store.telegramChatId)
                             .textFieldStyle(.plain)
-                            .font(.custom("RobotoMono-Regular", size: 11))
+                            .font(.system(size: 11, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white)
                             .padding(8)
                             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         Text("Tip: Tap Start on your new bot in Telegram so it can message you.")
-                            .font(.custom("RobotoMono-Regular", size: 9.5))
+                            .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.48))
                     }
                     .padding(11)
@@ -281,12 +275,12 @@ private struct PhoneCompanionView: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(Color(hex: "#34D399"))
                             Text("3. Vela Cloud Web App (Free Vercel · E2E Encrypted)")
-                                .font(.custom("RobotoMono-Medium", size: 11))
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.white)
                         }
                         TextField("Hosted or self-hosted URL (e.g. https://vela-sync.vercel.app)", text: $store.encryptedWebhookURL)
                             .textFieldStyle(.plain)
-                            .font(.custom("RobotoMono-Regular", size: 11))
+                            .font(.system(size: 11, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white)
                             .padding(8)
                             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -302,24 +296,24 @@ private struct PhoneCompanionView: View {
 
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text("Scan for 5G Phone Dashboard")
-                                        .font(.custom("RobotoMono-Medium", size: 10.5))
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(.white)
                                     Text("Private channel \(store.phoneChannelId.prefix(8))… · Your AES-256 key stays in the #fragment and never touches Vercel.")
-                                        .font(.custom("RobotoMono-Regular", size: 9.5))
+                                        .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                                         .foregroundStyle(.white.opacity(0.55))
                                         .fixedSize(horizontal: false, vertical: true)
                                     Button("Copy 5G Phone Link") {
                                         copy(cloudURL, label: "Copied encrypted 5G phone link")
                                     }
                                     .buttonStyle(.plain)
-                                    .font(.custom("RobotoMono-Medium", size: 9.5))
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                                     .foregroundStyle(Color(hex: "#7DD3FC"))
                                 }
                             }
                             .padding(.top, 2)
                         } else {
                             Text("Paste your hosted Vercel URL (or self-host web-companion/) to generate your private 5G QR code.")
-                                .font(.custom("RobotoMono-Regular", size: 9.5))
+                                .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.48))
                         }
                     }
@@ -328,7 +322,7 @@ private struct PhoneCompanionView: View {
 
                     Toggle("Only forward to phone when I'm away from Mac", isOn: $store.onlyForwardPhoneWhenAway)
                         .toggleStyle(.switch)
-                        .font(.custom("RobotoMono-Regular", size: 11))
+                        .font(.system(size: 11, weight: .regular, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.85))
                 }
                 .padding(.bottom, 4)
@@ -343,7 +337,7 @@ private struct PhoneCompanionView: View {
                         .foregroundStyle(isOK ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
                         .padding(.top, 1)
                     Text(status)
-                        .font(.custom("RobotoMono-Medium", size: 10.5))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.92))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
@@ -367,7 +361,7 @@ private struct PhoneCompanionView: View {
                     Task { await store.saveAndApplyPhoneRelays() }
                 }
                 .buttonStyle(.plain)
-                .font(.custom("RobotoMono-Medium", size: 11))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
@@ -381,7 +375,7 @@ private struct PhoneCompanionView: View {
                             ProgressView().controlSize(.mini).tint(.black)
                         }
                         Text(store.isSendingPhoneTest ? "Sending…" : "Save & Send Test Alert")
-                            .font(.custom("RobotoMono-Medium", size: 11))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
                     }
                     .foregroundStyle(.black)
                     .padding(.horizontal, 15)

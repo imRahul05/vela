@@ -36,7 +36,7 @@ enum SnapshotRenderer {
                 displayManager: displayManager,
                 shortcutLabel: "⌃⌥Space",
                 onOpenDetailedCleaner: {},
-                onPreferredSizeChange: { _ in }
+                onInteractiveRegionsChange: { _ in }
             )
             .frame(width: 480, height: 150)
             .padding(20)
@@ -98,7 +98,7 @@ enum SnapshotRenderer {
                 displayManager: displayManager,
                 shortcutLabel: "⌃⌥Space",
                 onOpenDetailedCleaner: {},
-                onPreferredSizeChange: { _ in }
+                onInteractiveRegionsChange: { _ in }
             )
             .frame(width: 570, height: 330)
             .padding(20)
@@ -120,7 +120,7 @@ enum SnapshotRenderer {
                 displayManager: displayManager,
                 shortcutLabel: "⌃⌥Space",
                 onOpenDetailedCleaner: {},
-                onPreferredSizeChange: { _ in }
+                onInteractiveRegionsChange: { _ in }
             )
             .frame(width: 520, height: 330)
             .padding(20)

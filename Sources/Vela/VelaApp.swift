@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import Foundation
 import VelaCore
 
@@ -25,7 +24,6 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        registerBundledFonts()
         installAppIcon()
         installStandardEditMenu()
 
@@ -48,6 +46,19 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         hotKey.register(.controlOptionSpace) { [weak store] in
             store?.toggleHub()
         }
+
+        let syncDictationHotKey: (Bool) -> Void = { [weak hotKey, weak store] enabled in
+            guard let hotKey else { return }
+            if enabled {
+                hotKey.register(id: 2, shortcut: .optionD) { [weak store] in
+                    store?.toggleUniversalDictation()
+                }
+            } else {
+                hotKey.unregister(id: 2)
+            }
+        }
+        store.onDictationPluginStateChanged = syncDictationHotKey
+        syncDictationHotKey(store.isDictationPluginInstalled)
 
         let shortcutLabel = hotKey.currentShortcut.displayLabel
         let setupController = SetupWindowController(store: store)
@@ -123,16 +134,6 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let image = NSImage(contentsOf: icnsURL) {
             NSApp.applicationIconImage = image
-        }
-    }
-
-    private func registerBundledFonts() {
-        guard let fontsURL = Bundle.main.resourceURL?.appendingPathComponent("Fonts", isDirectory: true),
-              let files = try? FileManager.default.contentsOfDirectory(at: fontsURL, includingPropertiesForKeys: nil) else {
-            return
-        }
-        for file in files where file.pathExtension.lowercased() == "ttf" || file.pathExtension.lowercased() == "otf" {
-            CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)
         }
     }
 

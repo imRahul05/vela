@@ -109,7 +109,11 @@ public struct MultiAgentNotchBotsView: View {
     public var overflowCount: Int = 0
     public var onTapBot: ((LiveBotBadge) -> Void)? = nil
 
-    public init(bots: [LiveBotBadge], overflowCount: Int = 0, onTapBot: ((LiveBotBadge) -> Void)? = nil) {
+    public init(
+        bots: [LiveBotBadge],
+        overflowCount: Int = 0,
+        onTapBot: ((LiveBotBadge) -> Void)? = nil
+    ) {
         self.bots = bots
         self.overflowCount = overflowCount
         self.onTapBot = onTapBot
@@ -134,8 +138,7 @@ public struct MultiAgentNotchBotsView: View {
                         NotchBotDoodleView(
                             status: bot.status,
                             accentHex: bot.accentHex,
-                            compact: bots.count > 1,
-                            phaseDelay: bot.phaseDelay
+                            compact: bots.count > 1
                         )
                     }
 
@@ -169,11 +172,9 @@ public struct MultiAgentNotchBotsView: View {
     }
 }
 
-/// Compact animated red recording waveform pill shown in the collapsed Notch whenever Meeting Transcriber is active.
+/// Compact voice waveform pill shown in the collapsed Notch whenever Meeting Transcriber or Universal Dictation is active.
 public struct MeetingRecWaveView: View {
     public let audioLevel: Double
-
-    @State private var pulse = false
 
     public init(audioLevel: Double) {
         self.audioLevel = audioLevel
@@ -184,8 +185,6 @@ public struct MeetingRecWaveView: View {
             Circle()
                 .fill(Color(hex: "#EF4444"))
                 .frame(width: 6, height: 6)
-                .shadow(color: Color(hex: "#EF4444").opacity(pulse ? 0.9 : 0.35), radius: pulse ? 4 : 1)
-                .scaleEffect(pulse ? 1.15 : 0.85)
 
             HStack(spacing: 1.5) {
                 ForEach(0..<4, id: \.self) { idx in
@@ -202,30 +201,23 @@ public struct MeetingRecWaveView: View {
         .padding(.vertical, 3)
         .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
         .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.45), lineWidth: 0.75))
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-        }
     }
 }
 
-/// Cute, minimalist glowing bot doodle that lives in the notch wing while any agent is working or alerting.
-/// Zero CPU when idle (only animates during active `working` / `needsAttention` states).
+/// Minimalist, completely steady bot doodle that lives in the notch wing (zero oscillation, 0% CPU).
 public struct NotchBotDoodleView: View {
     public let status: AgentStatus
     public var accentHex: String? = nil
     public var compact: Bool = false
-    public var phaseDelay: Double = 0
 
-    @State private var lookShift: CGFloat = -1.5
-    @State private var bob: CGFloat = 0
-
-    public init(status: AgentStatus, accentHex: String? = nil, compact: Bool = false, phaseDelay: Double = 0) {
+    public init(
+        status: AgentStatus,
+        accentHex: String? = nil,
+        compact: Bool = false
+    ) {
         self.status = status
         self.accentHex = accentHex
         self.compact = compact
-        self.phaseDelay = phaseDelay
     }
 
     private var eyeColor: Color {
@@ -265,11 +257,7 @@ public struct NotchBotDoodleView: View {
                 eyeView
                 eyeView
             }
-            .offset(x: status == .working ? lookShift : 0)
         }
-        .offset(y: status == .working ? bob : 0)
-        .onAppear { syncAnimation() }
-        .onChange(of: status) { _, _ in syncAnimation() }
     }
 
     @ViewBuilder
@@ -293,51 +281,6 @@ public struct NotchBotDoodleView: View {
                 .fill(eyeColor)
                 .frame(width: 3.2, height: status == .working ? 5.2 : 3.2)
         }
-    }
-
-    private func syncAnimation() {
-        if status == .working {
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true).delay(phaseDelay)) {
-                lookShift = 1.8
-            }
-            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true).delay(phaseDelay)) {
-                bob = -1.1
-            }
-        } else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                lookShift = 0
-                bob = 0
-            }
-        }
-    }
-}
-
-private struct ParallelAgentPipView: View {
-    let color: Color
-    let delay: Double
-
-    @State private var pulse = false
-
-    var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 6, height: 6)
-            .overlay(
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
-            )
-            .shadow(color: color.opacity(pulse ? 0.85 : 0.28), radius: pulse ? 3 : 1)
-            .scaleEffect(pulse ? 1.12 : 0.84)
-            .opacity(pulse ? 1.0 : 0.62)
-            .onAppear {
-                withAnimation(
-                    .easeInOut(duration: 1.0)
-                        .repeatForever(autoreverses: true)
-                        .delay(delay)
-                ) {
-                    pulse = true
-                }
-            }
     }
 }
 

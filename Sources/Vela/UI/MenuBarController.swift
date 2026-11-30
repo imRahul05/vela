@@ -58,38 +58,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // Multi-Monitor Display Switcher
-        let displayMenu = NSMenu()
-        for display in displayManager.displays {
-            let title = display.isBuiltIn ? "\(display.name) (Built-in)" : display.name
-            let item = NSMenuItem(title: title, action: #selector(selectDisplay(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = NSNumber(value: display.id)
-            item.state = (displayManager.activeDisplay?.id == display.id) ? .on : .off
-            displayMenu.addItem(item)
-        }
-        let displayRoot = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
-        displayRoot.submenu = displayMenu
-        menu.addItem(displayRoot)
-
-        // Test Alerts Submenu (Claude Code, Antigravity, Codex, Custom)
-        let testMenu = NSMenu()
-        let samples: [(String, String, AgentStatus, String, String, String?)] = [
-            ("Claude Code — Done", "claude-code", .done, "Auth refactor finished", "Updated middleware and all 24 tests passed.", "http://localhost:3000"),
-            ("Antigravity — Needs Input", "antigravity", .needsAttention, "Approve deployment plan?", "Waiting for your review before running build.", nil),
-            ("Codex — Done", "codex", .done, "Migration complete", "Generated schema diff and verified rollback.", nil),
-            ("Ad-Hoc Custom Agent", "my-agent", .done, "Zero-config adapter works!", "Auto-registered dynamically with zero code changes.", nil)
-        ]
-        for (idx, sample) in samples.enumerated() {
-            let item = NSMenuItem(title: sample.0, action: #selector(sendSampleAlert(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = idx
-            testMenu.addItem(item)
-        }
-        let testRoot = NSMenuItem(title: "Send Test Alert", action: nil, keyEquivalent: "")
-        testRoot.submenu = testMenu
-        menu.addItem(testRoot)
-
+        menu.addItem(NSMenuItem.sectionHeader(title: "Agents"))
         // Auto-Integrations & Adapters
         let adaptersMenu = NSMenu()
         for status in store.integrationStatuses {
@@ -115,14 +84,49 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         adaptersRoot.submenu = adaptersMenu
         menu.addItem(adaptersRoot)
 
-        let setupItem = NSMenuItem(title: "Setup & Permissions…", action: #selector(openSetupWindow), keyEquivalent: ",")
-        setupItem.target = self
-        menu.addItem(setupItem)
+        // Test Alerts Submenu (Claude Code, Antigravity, Codex, Custom)
+        let testMenu = NSMenu()
+        let samples: [(String, String, AgentStatus, String, String, String?)] = [
+            ("Claude Code — Done", "claude-code", .done, "Auth refactor finished", "Updated middleware and all 24 tests passed.", "http://localhost:3000"),
+            ("Antigravity — Needs Input", "antigravity", .needsAttention, "Approve deployment plan?", "Waiting for your review before running build.", nil),
+            ("Codex — Done", "codex", .done, "Migration complete", "Generated schema diff and verified rollback.", nil),
+            ("Ad-Hoc Custom Agent", "my-agent", .done, "Zero-config adapter works!", "Auto-registered dynamically with zero code changes.", nil)
+        ]
+        for (idx, sample) in samples.enumerated() {
+            let item = NSMenuItem(title: sample.0, action: #selector(sendSampleAlert(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = idx
+            testMenu.addItem(item)
+        }
+        let testRoot = NSMenuItem(title: "Send Test Alert", action: nil, keyEquivalent: "")
+        testRoot.submenu = testMenu
+        menu.addItem(testRoot)
 
-        let tourItem = NSMenuItem(title: "Quick Start Guide (3-Step Tour)", action: #selector(startQuickGuide), keyEquivalent: "")
-        tourItem.target = self
-        menu.addItem(tourItem)
+        // Approval style (how the notch presents an agent permission request)
+        let approvalMenu = NSMenu()
+        for (style, title) in [(ApprovalPromptStyle.compact, "Compact (stay in notch height)"), (.expanded, "Expanded (grow into alert card)")] {
+            let item = NSMenuItem(title: title, action: #selector(selectApprovalStyle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = style.rawValue
+            item.state = store.approvalPromptStyle == style ? .on : .off
+            approvalMenu.addItem(item)
+        }
+        let approvalRoot = NSMenuItem(title: "Approval Style", action: nil, keyEquivalent: "")
+        approvalRoot.submenu = approvalMenu
+        menu.addItem(approvalRoot)
 
+        let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
+        dndItem.target = self
+        dndItem.state = store.isDoNotDisturb ? .on : .off
+        menu.addItem(dndItem)
+
+        let awayItem = NSMenuItem(title: "Away Detection (Phase 2 Relay)", action: #selector(toggleAwayMode), keyEquivalent: "")
+        awayItem.target = self
+        awayItem.state = store.awayModeEnabled ? .on : .off
+        menu.addItem(awayItem)
+
+
+        menu.addItem(NSMenuItem.sectionHeader(title: "Notch"))
         // Notch Appearance Submenu (Shape & Size)
         let appearanceMenu = NSMenu()
         let shapeHeader = NSMenuItem(title: "Notch Shape", action: nil, keyEquivalent: "")
@@ -154,6 +158,138 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         appearanceRoot.submenu = appearanceMenu
         menu.addItem(appearanceRoot)
 
+        // Multi-Monitor Display Switcher
+        let displayMenu = NSMenu()
+        for display in displayManager.displays {
+            let title = display.isBuiltIn ? "\(display.name) (Built-in)" : display.name
+            let item = NSMenuItem(title: title, action: #selector(selectDisplay(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSNumber(value: display.id)
+            item.state = (displayManager.activeDisplay?.id == display.id) ? .on : .off
+            displayMenu.addItem(item)
+        }
+        let displayRoot = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
+        displayRoot.submenu = displayMenu
+        menu.addItem(displayRoot)
+
+        if store.isNowPlayingPluginInstalled {
+            let npRoot = NSMenuItem(title: "Now Playing", action: nil, keyEquivalent: "")
+            let npMenu = NSMenu()
+            let styleHeader = NSMenuItem(title: "Music style", action: nil, keyEquivalent: "")
+            styleHeader.isEnabled = false
+            npMenu.addItem(styleHeader)
+            for (style, title) in [(NowPlayingStyle.inNotch, "In notch"), (.bubble, "Separate bubble")] {
+                let item = NSMenuItem(title: title, action: #selector(selectNowPlayingStyle(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = style.rawValue
+                item.state = store.nowPlayingStyle == style ? .on : .off
+                npMenu.addItem(item)
+            }
+            npMenu.addItem(.separator())
+            let layoutHeader = NSMenuItem(title: "Notch layout", action: nil, keyEquivalent: "")
+            layoutHeader.isEnabled = false
+            npMenu.addItem(layoutHeader)
+            for (layout, title) in [(NowPlayingWingLayout.artAndBars, "Art + bars"), (.leftOnly, "Left only"), (.rightOnly, "Right only")] {
+                let item = NSMenuItem(title: title, action: #selector(selectNowPlayingLayout(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = layout.rawValue
+                item.state = store.nowPlayingWingLayout == layout ? .on : .off
+                npMenu.addItem(item)
+            }
+            npMenu.addItem(.separator())
+            let indicatorHeader = NSMenuItem(title: "Playing indicator", action: nil, keyEquivalent: "")
+            indicatorHeader.isEnabled = false
+            npMenu.addItem(indicatorHeader)
+            for (indicator, title) in [(NowPlayingIndicator.stillBars, "Still bars"), (.movingBars, "Moving bars"), (.glyph, "Music icon")] {
+                let item = NSMenuItem(title: title, action: #selector(selectNowPlayingIndicator(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = indicator.rawValue
+                item.state = store.nowPlayingIndicator == indicator ? .on : .off
+                npMenu.addItem(item)
+            }
+            npRoot.submenu = npMenu
+            menu.addItem(npRoot)
+        }
+
+        let chargingBorderItem = NSMenuItem(title: "Charging Border Effect", action: #selector(toggleChargingBorder), keyEquivalent: "")
+        chargingBorderItem.target = self
+        chargingBorderItem.state = store.chargingBorderEnabled ? .on : .off
+        menu.addItem(chargingBorderItem)
+
+        let tabPeekItem = NSMenuItem(title: "Active Tab Peek (Opt-in)", action: #selector(toggleTabPeek), keyEquivalent: "")
+        tabPeekItem.target = self
+        tabPeekItem.state = store.activeTabPeekEnabled ? .on : .off
+        menu.addItem(tabPeekItem)
+
+
+        menu.addItem(NSMenuItem.sectionHeader(title: "Plugins"))
+        // Plugins Submenu (grouped by category; Install / Remove any plugin on demand)
+        let pluginsMenu = NSMenu()
+        for group in PluginCategory.grouped(BuiltInPluginTemplates.allTemplates) {
+            pluginsMenu.addItem(NSMenuItem.sectionHeader(title: group.category.displayName))
+            for template in group.templates {
+                let installed = store.isPluginInstalled(template.id)
+                let title = installed ? "Remove \(template.name)" : "Install \(template.name)"
+                let item = NSMenuItem(title: title, action: #selector(togglePlugin(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = template.id
+                item.state = installed ? .on : .off
+                pluginsMenu.addItem(item)
+            }
+        }
+        pluginsMenu.addItem(.separator())
+
+        let openPluginsFolder = NSMenuItem(title: "Open Plugins Folder…", action: #selector(openPluginsFolder), keyEquivalent: "")
+        openPluginsFolder.target = self
+        pluginsMenu.addItem(openPluginsFolder)
+
+        let pluginsRoot = NSMenuItem(title: "Plugins (\(store.installedPlugins.count) installed)", action: nil, keyEquivalent: "")
+        pluginsRoot.submenu = pluginsMenu
+        menu.addItem(pluginsRoot)
+
+        if store.isDictationPluginInstalled {
+            let dictationRoot = NSMenuItem(title: "Universal Dictation (⌥D)", action: nil, keyEquivalent: "")
+            let dictationMenu = NSMenu()
+            let toggleTitle: String = {
+                if case .listening = store.dictationPhase { return "Stop & Insert Text (⌥D)" }
+                return "Start Dictation (⌥D)"
+            }()
+            let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleUniversalDictation), keyEquivalent: "")
+            toggleItem.target = self
+            dictationMenu.addItem(toggleItem)
+
+            let polishItem = NSMenuItem(title: "Polish with Apple Intelligence (Opt-in)", action: #selector(toggleDictationAIPolish), keyEquivalent: "")
+            polishItem.target = self
+            polishItem.state = store.dictationAIPolishEnabled ? .on : .off
+            polishItem.isEnabled = store.aiAvailable
+            dictationMenu.addItem(polishItem)
+
+            if !UniversalDictationService.hasAccessibilityPermission {
+                dictationMenu.addItem(.separator())
+                let axItem = NSMenuItem(title: "Enable Auto-Paste (Accessibility)…", action: #selector(requestDictationAccessibility), keyEquivalent: "")
+                axItem.target = self
+                dictationMenu.addItem(axItem)
+            }
+            dictationRoot.submenu = dictationMenu
+            menu.addItem(dictationRoot)
+        }
+
+        if store.isPhonePluginInstalled {
+            let phoneItem = NSMenuItem(title: "Phone Companion & QR Code…", action: #selector(openPhoneCompanion), keyEquivalent: "")
+            phoneItem.target = self
+            menu.addItem(phoneItem)
+        }
+
+
+        menu.addItem(NSMenuItem.sectionHeader(title: "App"))
+        let setupItem = NSMenuItem(title: "Setup & Permissions…", action: #selector(openSetupWindow), keyEquivalent: ",")
+        setupItem.target = self
+        menu.addItem(setupItem)
+
+        let tourItem = NSMenuItem(title: "Quick Start Guide (3-Step Tour)", action: #selector(startQuickGuide), keyEquivalent: "")
+        tourItem.target = self
+        menu.addItem(tourItem)
+
         // Shortcuts & Gestures Quick Reference Submenu
         let shortcutsMenu = NSMenu()
         let shortcutRows: [String] = [
@@ -173,60 +309,6 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         shortcutsRoot.submenu = shortcutsMenu
         menu.addItem(shortcutsRoot)
 
-        // Optional Plugins Submenu (Install / Remove any plugin on demand)
-        let pluginsMenu = NSMenu()
-        for template in BuiltInPluginTemplates.allTemplates {
-            let installed = store.isPluginInstalled(template.id)
-            let title = installed ? "Remove \(template.name)" : "Install \(template.name)"
-            let item = NSMenuItem(title: title, action: #selector(togglePlugin(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = template.id
-            item.state = installed ? .on : .off
-            pluginsMenu.addItem(item)
-        }
-        pluginsMenu.addItem(.separator())
-
-        let openPluginsFolder = NSMenuItem(title: "Open Plugins Folder…", action: #selector(openPluginsFolder), keyEquivalent: "")
-        openPluginsFolder.target = self
-        pluginsMenu.addItem(openPluginsFolder)
-
-        let pluginsRoot = NSMenuItem(title: "Plugins (\(store.installedPlugins.count) installed)", action: nil, keyEquivalent: "")
-        pluginsRoot.submenu = pluginsMenu
-        menu.addItem(pluginsRoot)
-
-        if store.isPhonePluginInstalled {
-            let phoneItem = NSMenuItem(title: "Phone Companion & QR Code…", action: #selector(openPhoneCompanion), keyEquivalent: "")
-            phoneItem.target = self
-            menu.addItem(phoneItem)
-        }
-
-        menu.addItem(.separator())
-
-        // Toggles
-        let chargingBorderItem = NSMenuItem(title: "Charging Border Effect", action: #selector(toggleChargingBorder), keyEquivalent: "")
-        chargingBorderItem.target = self
-        chargingBorderItem.state = store.chargingBorderEnabled ? .on : .off
-        menu.addItem(chargingBorderItem)
-
-        let previewChargeItem = NSMenuItem(title: "Preview Plug-In Thunder (4.5s)", action: #selector(previewCharging), keyEquivalent: "")
-        previewChargeItem.target = self
-        menu.addItem(previewChargeItem)
-
-        let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
-        dndItem.target = self
-        dndItem.state = store.isDoNotDisturb ? .on : .off
-        menu.addItem(dndItem)
-
-        let tabPeekItem = NSMenuItem(title: "Active Tab Peek (Opt-in)", action: #selector(toggleTabPeek), keyEquivalent: "")
-        tabPeekItem.target = self
-        tabPeekItem.state = store.activeTabPeekEnabled ? .on : .off
-        menu.addItem(tabPeekItem)
-
-        let awayItem = NSMenuItem(title: "Away Detection (Phase 2 Relay)", action: #selector(toggleAwayMode), keyEquivalent: "")
-        awayItem.target = self
-        awayItem.state = store.awayModeEnabled ? .on : .off
-        menu.addItem(awayItem)
-
         let loginItem = NSMenuItem(title: "Start Vela at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         loginItem.target = self
         loginItem.state = store.isLaunchAtLoginEnabled ? .on : .off
@@ -243,7 +325,6 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(updateItem)
 
         menu.addItem(.separator())
-
         let quitItem = NSMenuItem(title: "Quit Vela", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -361,8 +442,40 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         store.chargingBorderEnabled.toggle()
     }
 
-    @objc private func previewCharging() {
-        store.triggerThunderBurst(durationSeconds: 4.5)
+    @objc private func toggleUniversalDictation() {
+        store.toggleUniversalDictation()
+    }
+
+    @objc private func selectNowPlayingLayout(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let v = NowPlayingWingLayout(rawValue: raw) {
+            store.nowPlayingWingLayout = v
+        }
+    }
+
+    @objc private func selectApprovalStyle(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let v = ApprovalPromptStyle(rawValue: raw) {
+            store.approvalPromptStyle = v
+        }
+    }
+
+    @objc private func selectNowPlayingStyle(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let v = NowPlayingStyle(rawValue: raw) {
+            store.nowPlayingStyle = v
+        }
+    }
+
+    @objc private func selectNowPlayingIndicator(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let v = NowPlayingIndicator(rawValue: raw) {
+            store.nowPlayingIndicator = v
+        }
+    }
+
+    @objc private func toggleDictationAIPolish() {
+        store.dictationAIPolishEnabled.toggle()
+    }
+
+    @objc private func requestDictationAccessibility() {
+        store.requestDictationAccessibility()
     }
 
     @objc private func toggleDND() {
@@ -436,6 +549,10 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func resetNotchSize() {
         store.resetNotchSize()
+    }
+
+    @objc private func toggleBotMotion() {
+        store.botMotionEnabled.toggle()
     }
 
     @objc private func quitApp() {

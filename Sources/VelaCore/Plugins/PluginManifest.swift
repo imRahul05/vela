@@ -93,10 +93,43 @@ public enum BuiltInPluginTemplates {
     public static let meetingsPluginId = "vela-meetings"
     public static let diarizationPluginId = "vela-diarization"
     public static let handoffPluginId = "vela-handoff"
+    public static let focusPluginId = "vela-focus"
+    public static let dictationPluginId = "vela-dictation"
+    public static let nowPlayingPluginId = "vela-now-playing"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [handoffManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
+
+    public static let dictationManifest = VelaPluginManifest(
+        id: dictationPluginId,
+        name: "Universal Dictation",
+        version: "1.0.0",
+        description: "Press ⌥D in any app (Notes, WhatsApp, Claude Code, browser) to speak & type using macOS 26 Neural Speech (auto-fallback to Dictation) + optional on-device Apple Intelligence polish.",
+        sfSymbol: "mic.badge.plus",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let nowPlayingManifest = VelaPluginManifest(
+        id: nowPlayingPluginId,
+        name: "Now Playing",
+        version: "1.0.0",
+        description: "Shows what's playing in any app or browser tab in the notch, with play, pause and skip controls.",
+        sfSymbol: "music.note",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let focusManifest = VelaPluginManifest(
+        id: focusPluginId,
+        name: "Focus Timer",
+        version: "1.0.0",
+        description: "Ambient Pomodoro & Focus countdown (25m Focus / 5m Break) in the collapsed Notch wing with a gentle completion chime (0% CPU when idle).",
+        sfSymbol: "timer",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let handoffManifest = VelaPluginManifest(
         id: handoffPluginId,

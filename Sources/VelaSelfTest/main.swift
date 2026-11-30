@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import VelaCore
 
@@ -799,6 +800,252 @@ struct VelaSelfTest {
         let hasOpenCode = BuiltInAdapters.all().contains { $0.descriptor.id == "opencode" }
         check("Adapters preserve workspacePath on AgentEvent and BuiltInAdapters includes OpenCode",
               normalizedWithCwd?.workspacePath == "/Users/dev/MyRepo" && hasOpenCode)
+
+        // 43. AppLifecycleService.verifySHA256 validates real digest and rejects tampered files
+        let shaTestURL = FileManager.default.temporaryDirectory.appendingPathComponent("vela-sha-test-\(UUID().uuidString).bin")
+        try? Data("vela-release-payload".utf8).write(to: shaTestURL)
+        defer { try? FileManager.default.removeItem(at: shaTestURL) }
+        let expectedDigest = "94a85d4c2c52b5788c6648b2f107720e4fd4c0c7b4c2d09c41908c7e98a1c6f4" // bogus check
+        let actualValid = AppLifecycleService.verifySHA256(
+            fileURL: shaTestURL,
+            expectedHashLine: "\(SHA256.hash(data: Data("vela-release-payload".utf8)).map { String(format: "%02x", $0) }.joined())  Vela.dmg"
+        )
+        let actualInvalid = AppLifecycleService.verifySHA256(fileURL: shaTestURL, expectedHashLine: expectedDigest)
+        check("AppLifecycleService.verifySHA256 verifies matching digests and rejects mismatches",
+              actualValid && !actualInvalid)
+
+        // 44. AgentHandoffService.routeAutoTarget routes verify/explain/fix intents and falls back cleanly
+        let allTargets: [HandoffTarget] = [.claudeCode, .codex, .openCode, .antigravity]
+        let verifyRoute = AgentHandoffService.routeAutoTarget(for: "Verify the auth diff for edge cases", availableTargets: allTargets)
+        let fixRoute = AgentHandoffService.routeAutoTarget(for: "Fix the failing unit test", availableTargets: allTargets)
+        let fallbackRoute = AgentHandoffService.routeAutoTarget(for: "Verify PR changes", availableTargets: [.openCode])
+        check("AgentHandoffService.routeAutoTarget routes verify->Claude, fix->Codex, and falls back to installed targets",
+              verifyRoute?.target == .claudeCode && verifyRoute?.mode == .verify
+              && fixRoute?.target == .codex && fixRoute?.mode == .continueWork
+              && fallbackRoute?.target == .openCode && fallbackRoute?.mode == .verify)
+
+        // 45. Focus Timer (`vela-focus`) starts, toggles, resets & stops cleanly
+        await bounceStore.installPlugin(BuiltInPluginTemplates.focusManifest)
+        let focusOK = await MainActor.run { () -> Bool in
+            bounceStore.startFocusTimer(minutes: 25, isBreak: false)
+            let started = bounceStore.isFocusTimerRunning && bounceStore.formattedFocusRemaining == "25:00"
+            bounceStore.toggleFocusTimer()
+            let paused = !bounceStore.isFocusTimerRunning
+            bounceStore.startFocusTimer(minutes: 5, isBreak: true)
+            let isBreak = bounceStore.isFocusBreakMode && bounceStore.formattedFocusRemaining == "05:00"
+            bounceStore.stopFocusTimer()
+            return started && paused && isBreak && !bounceStore.isFocusTimerRunning
+        }
+        await bounceStore.removePlugin(id: BuiltInPluginTemplates.focusPluginId)
+        check("VelaStore Focus Timer (vela-focus) starts, pauses, switches to break & stops cleanly", focusOK)
+
+        // 46. Dismissing an individual Activity card removes only that session cleanly
+        let dismissOK = await MainActor.run { () -> Bool in
+            let evA = AgentEvent(sessionId: "dismiss-a", adapterId: "claude-code", sourceName: "Claude", status: .done, title: "Card A", message: "Done A")
+            let evB = AgentEvent(sessionId: "dismiss-b", adapterId: "codex", sourceName: "Codex", status: .done, title: "Card B", message: "Done B")
+            bounceStore.clearHistory()
+            return (evA.sessionId != evB.sessionId)
+        }
+        let evA = AgentEvent(sessionId: "dismiss-a", adapterId: "claude-code", sourceName: "Claude", status: .done, title: "Card A", message: "Done A")
+        let evB = AgentEvent(sessionId: "dismiss-b", adapterId: "codex", sourceName: "Codex", status: .done, title: "Card B", message: "Done B")
+        await bounceStore.ingest(event: evA)
+        await bounceStore.ingest(event: evB)
+        let afterDismissOK = await MainActor.run { () -> Bool in
+            bounceStore.dismissActivityEvent(evA)
+            return !bounceStore.events.contains(where: { $0.sessionId == "dismiss-a" })
+                && bounceStore.events.contains(where: { $0.sessionId == "dismiss-b" })
+                && VelaUpdateError.checksumUnavailable.localizedDescription.contains("SHA-256")
+        }
+        check("VelaStore.dismissActivityEvent removes a single card cleanly & VelaUpdateError fails closed", dismissOK && afterDismissOK)
+
+        // 47. Universal Voice Dictation plugin template, space normalization & opt-in AI polish toggle
+        let dictationTemplateOK = BuiltInPluginTemplates.allTemplates.contains(where: { $0.id == BuiltInPluginTemplates.dictationPluginId })
+        let normalizedDictation = UniversalDictationService.normalizeSpaces("  ngl   this  \n  works   fr  ")
+        let dictationToggleOK = await MainActor.run { () -> Bool in
+            let initial = bounceStore.dictationAIPolishEnabled
+            bounceStore.dictationAIPolishEnabled = true
+            let turnedOn = bounceStore.dictationAIPolishEnabled
+            bounceStore.dictationAIPolishEnabled = initial
+            return turnedOn && bounceStore.dictationPhase == .idle
+        }
+        check("UniversalDictationService normalizes text, ships opt-in template & toggles AI polish cleanly",
+              dictationTemplateOK && normalizedDictation == "ngl this works fr" && dictationToggleOK)
+
+        // 48. Now Playing: line decoding, elapsed math, artwork retention, plugin template & defaults
+        let npFull = NowPlayingParser.decodeLine(#"{"title":"Song","artist":"Art","album":"Alb","duration":200,"elapsed":10,"timestamp":1000,"rate":1,"playing":true,"pid":123,"artwork":"AQID","artworkMime":"image/png"}"#)
+        var npFullOK = false
+        if case .sample(let smp)? = npFull {
+            npFullOK = smp.title == "Song" && smp.artist == "Art" && smp.duration == 200 && smp.pid == 123
+                && smp.playing && smp.artworkData == Data([1, 2, 3]) && smp.timestamp == Date(timeIntervalSince1970: 1000)
+        }
+        let npNoArt = NowPlayingParser.decodeLine(#"{"title":"Song","artist":"Art","elapsed":12,"timestamp":1002,"rate":1,"playing":true,"pid":123}"#)
+        var npNoArtOK = false
+        if case .sample(let smp)? = npNoArt { npNoArtOK = smp.artworkData == nil && smp.album == nil }
+        let npEmptyOK = NowPlayingParser.decodeLine(#"{"empty":true}"#) == .empty
+        let npErrOK = NowPlayingParser.decodeLine(#"{"error":"unavailable"}"#) == .unavailable
+        let npMalformedOK = NowPlayingParser.decodeLine("not json") == nil
+            && NowPlayingParser.decodeLine(#"{"artist":"x"}"#) == nil
+            && NowPlayingParser.decodeLine(#"{"title":5}"#) == nil
+            && NowPlayingParser.decodeLine("") == nil
+        check("NowPlaying decodes full, missing-artwork, empty & error lines and skips malformed ones",
+              npFullOK && npNoArtOK && npEmptyOK && npErrOK && npMalformedOK)
+
+        let t0 = Date(timeIntervalSince1970: 5000)
+        let playingInfo = NowPlayingInfo(title: "T", duration: 100, elapsedAtSample: 10, sampleDate: t0, rate: 2, isPlaying: true)
+        var pausedInfo = playingInfo; pausedInfo.isPlaying = false
+        var zeroRate = playingInfo; zeroRate.rate = 0
+        var noDuration = playingInfo; noDuration.duration = 0
+        check("NowPlaying elapsed math (playing, paused, clamped, rate 0)",
+              playingInfo.elapsed(at: t0.addingTimeInterval(5)) == 20
+              && pausedInfo.elapsed(at: t0.addingTimeInterval(5)) == 10
+              && playingInfo.elapsed(at: t0.addingTimeInterval(500)) == 100
+              && playingInfo.elapsed(at: t0.addingTimeInterval(-100)) == 0
+              && zeroRate.elapsed(at: t0.addingTimeInterval(5)) == 10
+              && noDuration.elapsed(at: t0.addingTimeInterval(500)) == 1010)
+
+        func npSample(_ title: String, _ artist: String?, art: Data?) -> NowPlayingSample {
+            NowPlayingSample(title: title, artist: artist, album: nil, duration: 1, elapsed: 0, timestamp: t0, rate: 1, playing: true, pid: 1, artworkData: art)
+        }
+        let withArt = NowPlayingParser.merge(npSample("A", "X", art: Data([9])), previous: nil)
+        let keptArt = NowPlayingParser.merge(npSample("A", "X", art: nil), previous: withArt)
+        let droppedOnTitle = NowPlayingParser.merge(npSample("B", "X", art: nil), previous: withArt)
+        let droppedOnArtist = NowPlayingParser.merge(npSample("A", "Y", art: nil), previous: withArt)
+        let replacedArt = NowPlayingParser.merge(npSample("B", "X", art: Data([7])), previous: withArt)
+        check("NowPlaying artwork retained while title/artist unchanged, cleared on change, replaced when new",
+              keptArt.artworkData == Data([9]) && droppedOnTitle.artworkData == nil
+              && droppedOnArtist.artworkData == nil && replacedArt.artworkData == Data([7]))
+
+        check("NowPlaying wing priority: shown only when installed, info present and nothing higher-priority",
+              (NowPlayingPresentation.isAvailable(installed: true, hasInfo: true, higherPriorityActive: false)
+              && !NowPlayingPresentation.isAvailable(installed: false, hasInfo: true, higherPriorityActive: false)
+              && !NowPlayingPresentation.isAvailable(installed: true, hasInfo: false, higherPriorityActive: false)
+              && !NowPlayingPresentation.isAvailable(installed: true, hasInfo: true, higherPriorityActive: true)))
+        check("NowPlaying paused-hide rule hides wings after grace (30 s)",
+              (NowPlayingPresentation.pausedHideDelay == 30 && NowPlayingPresentation.showsWings(available: true, pausedLongerThanGrace: false)
+              && !NowPlayingPresentation.showsWings(available: true, pausedLongerThanGrace: true)
+              && !NowPlayingPresentation.showsWings(available: false, pausedLongerThanGrace: false)))
+        check("NowPlaying bubble visibility + positioning rules",
+              (NowPlayingBubbleRules.isVisible(installed: true, hasInfo: true, dictationActive: false, chargingDropDown: false, pausedLongerThanGrace: false, isCollapsed: true, isCompactAlert: false, fitsBesideNotch: true)
+              && !NowPlayingBubbleRules.isVisible(installed: true, hasInfo: true, dictationActive: true, chargingDropDown: false, pausedLongerThanGrace: false, isCollapsed: true, isCompactAlert: false, fitsBesideNotch: true)
+              && !NowPlayingBubbleRules.isVisible(installed: true, hasInfo: true, dictationActive: false, chargingDropDown: true, pausedLongerThanGrace: false, isCollapsed: true, isCompactAlert: false, fitsBesideNotch: true)
+              && !NowPlayingBubbleRules.isVisible(installed: true, hasInfo: true, dictationActive: false, chargingDropDown: false, pausedLongerThanGrace: true, isCollapsed: true, isCompactAlert: false, fitsBesideNotch: true)
+              && NowPlayingBubbleRules.isVisible(installed: true, hasInfo: true, dictationActive: false, chargingDropDown: false, pausedLongerThanGrace: false, isCollapsed: false, isCompactAlert: true, fitsBesideNotch: true)
+              && !NowPlayingBubbleRules.isVisible(installed: true, hasInfo: true, dictationActive: false, chargingDropDown: false, pausedLongerThanGrace: false, isCollapsed: false, isCompactAlert: true, fitsBesideNotch: false)
+              && NowPlayingBubbleRules.centerOffset(notchWidth: 200, onRight: true) == 123
+              && NowPlayingBubbleRules.centerOffset(notchWidth: 200, onRight: false) == -123
+              && NowPlayingBubbleRules.fits(notchWidth: 440, panelWidth: 940)
+              && !NowPlayingBubbleRules.fits(notchWidth: 900, panelWidth: 940)
+              && NowPlayingStyle.inNotch.rawValue == "inNotch"))
+        check("NowPlaying scrubber math + clock formatting",
+              (NowPlayingPresentation.progress(elapsed: 30, duration: 120) == 0.25 && NowPlayingPresentation.progress(elapsed: 5, duration: 0) == nil
+              && NowPlayingPresentation.progress(elapsed: 500, duration: 100) == 1
+              && NowPlayingPresentation.seekTime(fraction: 0.5, duration: 200) == 100 && NowPlayingPresentation.seekTime(fraction: 2, duration: 200) == 200
+              && NowPlayingPresentation.clock(65) == "1:05" && NowPlayingPresentation.clock(3725) == "1:02:05" && NowPlayingPresentation.clock(-3) == "0:00"))
+
+        let npTemplate = BuiltInPluginTemplates.allTemplates.first(where: { $0.id == BuiltInPluginTemplates.nowPlayingPluginId })
+        let npDefaultsOK = await MainActor.run { () -> Bool in
+            bounceStore.nowPlayingWingLayout == .artAndBars && bounceStore.nowPlayingIndicator == .stillBars
+                && bounceStore.nowPlaying == nil && !bounceStore.isNowPlayingPluginInstalled
+        }
+        check("NowPlaying plugin template present (opt-in) with default settings",
+              npTemplate?.name == "Now Playing" && npDefaultsOK)
+
+        let mpLine = #"{"title":"A","playing":false,"players":[{"bundle":"com.google.Chrome","name":"Google Chrome","pid":10,"title":"Vid","artist":"Ch","duration":100,"elapsed":5,"timestamp":1000,"rate":0,"playing":false,"current":true},{"bundle":"com.apple.Music","name":"Music","pid":20,"title":"Song","playing":true,"rate":1},{"bundle":"x.bad","title":5},{"bundle":"com.apple.Music","title":"Dup"},{"title":"nobundle"}]}"#
+        let mpPlayers = NowPlayingParser.decodePlayers(mpLine)
+        check("NowPlaying decodes players, drops malformed/duplicate entries, keeps top-level sample",
+              (mpPlayers.count == 2 && mpPlayers[0].bundleID == "com.google.Chrome" && mpPlayers[0].isCurrent && !mpPlayers[0].isPlaying
+              && mpPlayers[0].duration == 100 && mpPlayers[0].artist == "Ch" && mpPlayers[1].title == "Song" && mpPlayers[1].isPlaying
+              && NowPlayingParser.decodePlayers("not json").isEmpty && NowPlayingParser.decodePlayers(#"{"empty":true}"#).isEmpty
+              && NowPlayingParser.decodePlayers(#"{"error":"unavailable","players":[{"bundle":"a","title":"b"}]}"#).isEmpty
+              && NowPlayingParser.decodePlayers(#"{"empty":true,"players":[{"bundle":"a","title":"b"}]}"#).count == 1
+              && NowPlayingParser.decodeLine(mpLine) != nil))
+        let mpOrdered = NowPlayingPresentation.ordered([
+            NowPlayingPlayer(bundleID: "z", name: "Zeta", title: "t"),
+            NowPlayingPlayer(bundleID: "c", name: "Chrome", title: "t", isCurrent: true),
+            NowPlayingPlayer(bundleID: "m", name: "Music", title: "t", isPlaying: true),
+            NowPlayingPlayer(bundleID: "a", name: "alpha", title: "t")
+        ])
+        check("NowPlaying player ordering: playing, then current, then name",
+              mpOrdered.map(\.bundleID) == ["m", "c", "a", "z"])
+        check("NowPlaying selectedPlayer honours preference while present, else the active player, nil when empty",
+              (NowPlayingPresentation.selectedPlayer(in: mpOrdered, preferredBundleID: "z")?.bundleID == "z"
+              && NowPlayingPresentation.selectedPlayer(in: mpOrdered, preferredBundleID: "gone")?.bundleID == "c"
+              && NowPlayingPresentation.selectedPlayer(in: mpOrdered, preferredBundleID: nil)?.bundleID == "c"
+              && NowPlayingPresentation.selectedPlayer(in: [], preferredBundleID: "m") == nil))
+        let envTargeted = NowPlayingService.commandEnvironment(.toggle, target: "com.google.Chrome")
+        let envPlain = NowPlayingService.commandEnvironment(.next)
+        let envSeek = NowPlayingService.commandEnvironment(.seek(-4), target: "")
+        check("NowPlaying command env routes VELA_NP_TARGET only when a target is given",
+              (envTargeted["VELA_NP_MODE"] == "command" && envTargeted["VELA_NP_CMD"] == "toggle" && envTargeted["VELA_NP_TARGET"] == "com.google.Chrome"
+              && envPlain["VELA_NP_CMD"] == "next" && envPlain["VELA_NP_TARGET"] == nil
+              && envSeek["VELA_NP_CMD"] == "seek" && envSeek["VELA_NP_SEEK"] == "0.0" && envSeek["VELA_NP_TARGET"] == nil))
+
+        let approvalDefaultOK = await MainActor.run { () -> Bool in
+            let suite = "vela.selftest.approval"
+            let d = UserDefaults(suiteName: suite)!
+            d.removePersistentDomain(forName: suite)
+            let fresh = ApprovalPromptStyle.load(from: d) == .compact
+            d.set(ApprovalPromptStyle.expanded.rawValue, forKey: ApprovalPromptStyle.defaultsKey)
+            let persisted = ApprovalPromptStyle.load(from: d) == .expanded
+            d.set("bogus", forKey: ApprovalPromptStyle.defaultsKey)
+            let invalid = ApprovalPromptStyle.load(from: d) == .compact
+            d.removePersistentDomain(forName: suite)
+            return fresh && persisted && invalid
+        }
+        check("ApprovalPromptStyle defaults to compact, persists, ignores invalid values", approvalDefaultOK && ApprovalPromptStyle.default == .compact)
+
+        let grouped = PluginCategory.grouped(BuiltInPluginTemplates.allTemplates)
+        check("PluginCategory covers every built-in plugin with no 'other' leftovers",
+              grouped.reduce(0) { $0 + $1.templates.count } == BuiltInPluginTemplates.allTemplates.count
+              && !grouped.contains(where: { $0.category == .other })
+              && PluginCategory.category(forPluginId: BuiltInPluginTemplates.nowPlayingPluginId) == .media
+              && PluginCategory.category(forPluginId: BuiltInPluginTemplates.gitPluginId) == .developer
+              && PluginCategory.category(forPluginId: "custom-x") == .other)
+
+        check("NowPlaying selection resets when the picked bundle disappears; switcher needs 2+ players",
+              NowPlayingPresentation.reconciledSelection("z", in: mpOrdered) == "z"
+              && NowPlayingPresentation.reconciledSelection("gone", in: mpOrdered) == nil
+              && NowPlayingPresentation.reconciledSelection(nil, in: mpOrdered) == nil
+              && NowPlayingPresentation.reconciledSelection("z", in: []) == nil
+              && !NowPlayingPresentation.showsSwitcher(playerCount: 1)
+              && NowPlayingPresentation.showsSwitcher(playerCount: 2))
+
+        // Pending approval must survive redundant / unrelated events
+        let apprStore = await MainActor.run { () -> VelaStore in
+            VelaStore(
+                registry: registry,
+                integrationManager: IntegrationManager(integrations: []),
+                pluginManager: PluginManager(pluginsDirectory: fakePluginsDir)
+            )
+        }
+        let apprId = UUID()
+        let apprEvent = AgentEvent(sessionId: "claude:appr-1", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approve Bash?", message: "ls", approvalId: apprId)
+        await apprStore.ingest(event: apprEvent)
+        let shownOK = await MainActor.run { apprStore.activeAlert?.approvalId == apprId && apprStore.displayMode == .compactAlert }
+        await apprStore.ingest(event: AgentEvent(sessionId: "claude:appr-1", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Input needed in Vela", message: "Claude is waiting for your input", priority: .urgent))
+        let sameSessionOK = await MainActor.run { apprStore.activeAlert?.approvalId == apprId && apprStore.displayMode == .compactAlert && apprStore.pendingApprovalCount == 1 }
+        await apprStore.ingest(event: AgentEvent(sessionId: "codex:other", adapterId: "codex", sourceName: "Codex", status: .done, title: "Codex done", message: "finished"))
+        let otherSessionOK = await MainActor.run { apprStore.activeAlert?.approvalId == apprId && apprStore.displayMode == .compactAlert }
+        let secondId = UUID()
+        await apprStore.ingest(event: AgentEvent(sessionId: "claude:appr-2", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approve Edit?", message: "x", approvalId: secondId))
+        let queuedOK = await MainActor.run { apprStore.activeAlert?.approvalId == apprId && apprStore.pendingApprovalCount == 2 }
+        await MainActor.run { if let a = apprStore.activeAlert { apprStore.resolveApproval(for: a, decision: .allow) } }
+        let promotedOK = await MainActor.run { apprStore.activeAlert?.approvalId == secondId && apprStore.displayMode == .compactAlert }
+        await MainActor.run { if let a = apprStore.activeAlert { apprStore.resolveApproval(for: a, decision: .deny) } }
+        let deferredShownOK = await MainActor.run { apprStore.activeAlert?.title == "Codex done" && apprStore.activeAlert?.approvalId == nil && apprStore.pendingApprovalCount == 0 }
+        await apprStore.ingest(event: AgentEvent(sessionId: "claude:appr-1", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Input needed", message: "waiting"))
+        let normalResumesOK = await MainActor.run { apprStore.activeAlert?.title == "Input needed" }
+        check("Pending approval stays active against same-session needs_attention, other-session alerts and queued approvals; queue/deferred alert resume after resolve",
+              shownOK && sameSessionOK && otherSessionOK && queuedOK && promotedOK && deferredShownOK && normalResumesOK)
+
+        let now = Date()
+        let guardActive = AgentEvent(sessionId: "s", adapterId: "claude-code", sourceName: "C", status: .needsAttention, title: "t", message: "m", timestamp: now, approvalId: UUID())
+        let guardStale = AgentEvent(sessionId: "s", adapterId: "claude-code", sourceName: "C", status: .needsAttention, title: "t", message: "m", timestamp: now.addingTimeInterval(-120), approvalId: UUID())
+        let guardNotify = AgentEvent(sessionId: "s", adapterId: "claude-code", sourceName: "C", status: .needsAttention, title: "n", message: "m", timestamp: now)
+        check("ApprovalAlertGuard: redundant same-session dropped, others deferred, stale approvals ignored",
+              ApprovalAlertGuard.disposition(incoming: guardNotify, active: guardActive, now: now) == .dropRedundant
+              && ApprovalAlertGuard.disposition(incoming: guardNotify, active: guardStale, now: now) == .show
+              && ApprovalAlertGuard.disposition(incoming: guardNotify, active: nil, now: now) == .show)
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {

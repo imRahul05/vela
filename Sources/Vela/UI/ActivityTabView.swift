@@ -15,6 +15,10 @@ struct ActivityTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if store.isFocusPluginInstalled {
+                focusTimerStrip
+            }
+
             if store.isGitPluginInstalled {
                 gitPRStrip
             }
@@ -38,6 +42,7 @@ struct ActivityTabView: View {
                                     excludingSessionId: event.sessionId
                                 ),
                                 handoffResult: store.handoffResultsBySessionId[event.sessionId],
+                                liveHandoffOutput: store.liveHandoffOutputBySessionId[event.sessionId],
                                 onFocus: { store.focusSource(of: event) },
                                 onOpenURL: { url in store.openEventURL(url) },
                                 onApprove: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .allow) } : nil,
@@ -59,6 +64,11 @@ struct ActivityTabView: View {
                                 },
                                 onResumeHandoffInTerminal: {
                                     store.resumeHandoffInTerminal(for: event.sessionId)
+                                },
+                                onDismiss: {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        store.dismissActivityEvent(event)
+                                    }
                                 }
                             )
                         }
@@ -88,13 +98,77 @@ struct ActivityTabView: View {
         }
     }
 
+    private var focusTimerStrip: some View {
+        HStack(spacing: 7) {
+            Image(systemName: store.isFocusBreakMode ? "cup.and.saucer.fill" : "timer")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+
+            Text(store.formattedFocusRemaining)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+
+            Text(store.isFocusBreakMode ? "Break" : "Focus")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.5))
+
+            Spacer(minLength: 4)
+
+            Button {
+                store.toggleFocusTimer()
+            } label: {
+                Text(store.isFocusTimerRunning ? "Pause" : "Start")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(store.isFocusTimerRunning ? Color(hex: "#FBBF24") : Color(hex: "#34D399"), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button("25m") {
+                store.startFocusTimer(minutes: 25, isBreak: false)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.72))
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.08), in: Capsule())
+
+            Button("5m") {
+                store.startFocusTimer(minutes: 5, isBreak: true)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.72))
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.08), in: Capsule())
+
+            Button {
+                store.resetFocusTimer()
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Reset Focus Timer")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
     private var gitPRStrip: some View {
         HStack(spacing: 6) {
-            Image(systemName: "arrow.triangle.pull")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color(hex: "#A78BFA"))
-
             if store.openPullRequests.isEmpty {
+                Image(systemName: "arrow.triangle.pull")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#A78BFA"))
                 Text(store.isLoadingPullRequests ? "Checking open PRs…" : "No open PRs")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
@@ -250,6 +324,7 @@ private struct EventRowCard: View {
     let isActiveHandoff: Bool
     let hasPeerWorkingInWorkspace: Bool
     let handoffResult: HandoffDispatchResult?
+    let liveHandoffOutput: String?
     let onFocus: () -> Void
     let onOpenURL: (URL) -> Void
     let onApprove: (() -> Void)?
@@ -258,6 +333,7 @@ private struct EventRowCard: View {
     let onCancelHandoff: () -> Void
     let onCopyHandoffResult: () -> Void
     let onResumeHandoffInTerminal: () -> Void
+    let onDismiss: () -> Void
 
     @State private var isHovered = false
     @State private var isShowingHandoffPicker = false
@@ -274,6 +350,17 @@ private struct EventRowCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             headerRow
+            if isActiveHandoff, let live = liveHandoffOutput, !live.isEmpty {
+                ScrollView(.vertical, showsIndicators: false) {
+                    Text(live)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color(hex: "#93C5FD").opacity(0.9))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 84)
+                .padding(6)
+                .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
             if let result = handoffResult, !result.isInteractiveLaunch {
                 handoffOutputSection(result)
             }
@@ -444,6 +531,22 @@ private struct EventRowCard: View {
                     }
                     .buttonStyle(.plain)
                     .help("Open \(url.absoluteString)")
+                }
+
+                if isHovered && event.status != .working {
+                    Button {
+                        onDismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .frame(width: 18, height: 18)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss card")
+                    .transition(.opacity)
                 }
             }
         }

@@ -6,13 +6,26 @@ struct NotchRootView: View {
     let displayManager: DisplayManager
     let shortcutLabel: String
     let onOpenDetailedCleaner: () -> Void
-    let onPreferredSizeChange: (CGSize) -> Void
+    /// Reports the visible (clickable) rects, centred horizontally at the top of the fixed-size panel.
+    let onInteractiveRegionsChange: ([NotchInteractiveRegion]) -> Void
 
+    /// The panel never resizes: it is sized once for the largest state (hub at max width/height, plus
+    /// room for shadows) and SwiftUI animates everything inside it. 880/640 are the clamps in
+    /// `expandedWidth`/`expandedHeight`; +12 for the concave ears, +48 / +30 for shadow & spring overshoot.
+    static let maxHubWidth: CGFloat = 880
+    static let maxHubHeight: CGFloat = 640
+    static let panelSize = CGSize(width: maxHubWidth + 12 + 48, height: maxHubHeight + 6 + 30)
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHoveringCollapsed = false
     @State private var isHoveringAlert = false
+    /// Compact approval style: the user tapped the pill to read the full request (keeps `.compactAlert` mode so ⌘↩ / ⌘⌫ still work).
+    @State private var approvalDetailsOpen = false
     @State private var isHoveringResizeHandle = false
     @State private var liveDragWidthDelta: CGFloat = 0
     @State private var liveDragHeightDelta: CGFloat = 0
+    @State private var nowPlayingVisuals = NowPlayingVisuals()
+    @State private var musicPausedTooLong = false
 
     private var activeDisplay: DisplayOption? {
         displayManager.activeDisplay
@@ -31,7 +44,143 @@ struct NotchRootView: View {
     }
 
     private var hasActiveStatus: Bool {
-        store.overallStatus != .idle || store.isRecordingMeeting
+        store.overallStatus != .idle || store.isRecordingMeeting || store.isFocusTimerRunning || store.showsThunderBurst
+    }
+
+    private var isShowingChargingDropDown: Bool {
+        store.displayMode == .collapsed && store.showsThunderBurst && !store.dictationPhase.isActive
+    }
+
+    private var isShowingDictationDropDown: Bool {
+        store.displayMode == .collapsed && store.dictationPhase.isActive
+    }
+
+    // MARK: Now Playing (lowest-priority collapsed content)
+
+    /// Anything that already owns the collapsed wings or the drop-downs; music yields to all of it.
+    /// Only content that owns the right wing (or the whole notch) displaces music. Working/idle agent sessions
+    /// coexist with music: agent badges keep the left wing and music moves to the right wing.
+    private var isBubbleStyle: Bool { store.nowPlayingStyle == .bubble }
+
+    private var hasHigherPriorityCollapsedContent: Bool {
+        // The bubble lives outside the notch, so badges, timers and recordings never displace it.
+        if isBubbleStyle { return store.dictationPhase.isActive || store.showsThunderBurst }
+        return store.dictationPhase.isActive || store.showsThunderBurst || store.isRecordingMeeting || store.isFocusTimerRunning
+    }
+
+    private var agentsVisibleInWings: Bool {
+        hasActiveStatus || !store.activeLiveSessions.isEmpty
+    }
+
+    /// While agent badges occupy the left wing, music is forced into the right wing.
+    private var effectiveMusicLayout: NowPlayingWingLayout {
+        agentsVisibleInWings ? .rightOnly : store.nowPlayingWingLayout
+    }
+
+    private var isMusicAvailable: Bool {
+        store.displayMode == .collapsed && NowPlayingPresentation.isAvailable(
+            installed: store.isNowPlayingPluginInstalled,
+            hasInfo: store.nowPlaying != nil,
+            higherPriorityActive: hasHigherPriorityCollapsedContent
+        )
+    }
+
+    private var showsMusicWings: Bool {
+        !isBubbleStyle && NowPlayingPresentation.showsWings(available: isMusicAvailable, pausedLongerThanGrace: musicPausedTooLong)
+    }
+
+    // MARK: Separate music bubble
+
+    private var bubbleOnRight: Bool { store.nowPlayingWingLayout != .leftOnly }
+
+    private var showsMusicBubble: Bool {
+        isBubbleStyle && NowPlayingBubbleRules.isVisible(
+            installed: store.isNowPlayingPluginInstalled,
+            hasInfo: store.nowPlaying != nil,
+            dictationActive: store.dictationPhase.isActive,
+            chargingDropDown: store.showsThunderBurst,
+            pausedLongerThanGrace: musicPausedTooLong,
+            isCollapsed: store.displayMode == .collapsed,
+            isCompactAlert: store.displayMode == .compactAlert,
+            fitsBesideNotch: NowPlayingBubbleRules.fits(notchWidth: Double(totalPanelWidth), panelWidth: Double(Self.panelSize.width))
+        )
+    }
+
+    /// Bubble centre relative to the panel centre line; follows the notch's current width (animated by `morphSpring`).
+    private var bubbleCenterOffset: CGFloat {
+        CGFloat(NowPlayingBubbleRules.centerOffset(notchWidth: Double(totalPanelWidth), onRight: bubbleOnRight))
+    }
+
+    private var bubbleTop: CGFloat { floatingTopOffset + 1 }
+
+    @ViewBuilder
+    private var nowPlayingBubbleOverlay: some View {
+        if store.nowPlayingStyle == .bubble, let info = store.nowPlaying {
+            // Mounted only in bubble style (no ring timer otherwise); always mounted while a track exists so the offset animates from the notch's old edge; hidden = scaled to the notch edge.
+            NowPlayingBubbleView(info: info, visuals: nowPlayingVisuals, isShown: showsMusicBubble, edgeShift: bubbleOnRight ? -23 : 23) {
+                if store.displayMode == .collapsed && isMusicAvailable { store.isNowPlayingCardOpen.toggle() }
+            }
+            .offset(x: bubbleCenterOffset, y: bubbleTop)
+            .animation(morphSpring, value: bubbleCenterOffset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    private var showsNowPlayingCard: Bool {
+        store.isNowPlayingCardOpen && isMusicAvailable
+    }
+
+    /// Identity of the current pause; nil while playing / nothing playing so the 30 s timer is cancelled.
+    private var musicPauseTaskID: String? {
+        guard store.isNowPlayingPluginInstalled, let info = store.nowPlaying, !info.isPlaying else { return nil }
+        return info.title
+    }
+
+    private var nowPlayingCardGap: CGFloat { 8 }
+    private var nowPlayingCardMargin: CGFloat { 16 }
+
+    private var nowPlayingCardHeight: CGFloat {
+        NowPlayingCardView.height(for: store)
+    }
+
+    /// Hover reveal is suppressed while music owns the wings so the notch width stays stable.
+    private var revealsHover: Bool { isHoveringCollapsed && !showsMusicWings }
+
+    /// The card stays mounted while a track exists and grows out of the notch's bottom edge when opened
+    /// (see `NowPlayingCardView`); it is closed (zero height, invisible, non-interactive) otherwise.
+    @ViewBuilder
+    private var nowPlayingCardOverlay: some View {
+        if store.isNowPlayingPluginInstalled, let info = store.nowPlaying {
+            NowPlayingCardView(
+                store: store,
+                info: info,
+                visuals: nowPlayingVisuals,
+                isOpen: showsNowPlayingCard,
+                startWidth: totalPanelWidth,
+                topGap: nowPlayingCardGap,
+                reduceMotion: reduceMotion
+            )
+        }
+    }
+
+    /// Visible, clickable areas (everything else in the fixed panel is click-through).
+    private var interactiveRegions: [NotchInteractiveRegion] {
+        let pad: CGFloat = 6
+        var regions = [
+            NotchInteractiveRegion(top: 0, width: totalPanelWidth + pad * 2, height: totalPanelHeight + pad)
+        ]
+        if showsMusicBubble {
+            let d = CGFloat(NowPlayingBubbleRules.diameter)
+            regions.append(NotchInteractiveRegion(top: bubbleTop, width: d, height: d, centerOffset: bubbleCenterOffset))
+        }
+        if showsNowPlayingCard {
+            regions.append(NotchInteractiveRegion(
+                top: totalPanelHeight,
+                width: NowPlayingCardView.width + pad * 2,
+                height: nowPlayingCardGap + nowPlayingCardHeight + pad
+            ))
+        }
+        return regions
     }
 
     /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
@@ -96,7 +245,7 @@ struct NotchRootView: View {
 
     private var expandedWidth: CGFloat {
         let minAllowed = max(440, baseExpandedWidth - 48)
-        let maxAllowed: CGFloat = 880
+        let maxAllowed: CGFloat = Self.maxHubWidth
         let proposed = baseExpandedWidth + CGFloat(store.notchWidthOffset) + liveDragWidthDelta
         return min(max(proposed, minAllowed), maxAllowed)
     }
@@ -115,10 +264,11 @@ struct NotchRootView: View {
         case .activity:
             let count = max(store.orderedSessions.count, store.events.count)
             let gitExtra: CGFloat = store.isGitPluginInstalled ? 44 : 0
+            let focusExtra: CGFloat = store.isFocusPluginInstalled ? 42 : 0
             if count == 0 {
-                return 224 + gitExtra + extra
+                return 224 + gitExtra + focusExtra + extra
             }
-            return min(364, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra) + extra
+            return min(388, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra + focusExtra) + extra
         case .browsers:
             return (store.activeTabPeekEnabled ? 236 : 196) + extra
         case .ask:
@@ -138,7 +288,7 @@ struct NotchRootView: View {
 
     private var expandedHeight: CGFloat {
         let proposed = baseExpandedHeight + CGFloat(store.notchHeightOffset) + liveDragHeightDelta
-        return min(max(proposed, 184), 640)
+        return min(max(proposed, 184), Self.maxHubHeight)
     }
 
     private var isFloatingPill: Bool {
@@ -149,7 +299,21 @@ struct NotchRootView: View {
         isFloatingPill ? 6 : 0
     }
 
+    /// Slim approval pill: collapsed height, widened symmetrically around the camera.
+    private var isCompactApproval: Bool {
+        store.displayMode == .compactAlert
+            && store.approvalPromptStyle == .compact
+            && store.activeAlert?.approvalId != nil
+            && !approvalDetailsOpen
+    }
+
+    /// Width of each wing beside the camera in the compact approval pill.
+    private let compactApprovalWing: CGFloat = 136
+
     private var compactAlertWidth: CGFloat {
+        if isCompactApproval {
+            return notchWidth + compactApprovalWing * 2
+        }
         if store.activeAlert?.approvalId != nil {
             return max(440, notchWidth + 232)
         }
@@ -157,6 +321,7 @@ struct NotchRootView: View {
     }
 
     private var compactAlertHeight: CGFloat {
+        if isCompactApproval { return notchHeight }
         if let alert = store.activeAlert, alert.approvalId != nil {
             let hasCmd = alert.commandPreview?.isEmpty == false
             return notchHeight + (hasCmd && isHoveringAlert ? 132 : 94)
@@ -164,10 +329,37 @@ struct NotchRootView: View {
         return notchHeight + 76
     }
 
+    private var dictationWordCount: Int {
+        store.dictationLiveText
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .count
+    }
+
+    private var dictationTranscriptHeight: CGFloat {
+        switch store.dictationPhase {
+        case .listening:
+            let count = store.dictationLiveText.count
+            if count > 112 { return 72 }
+            if count > 52 { return 52 }
+            return 34
+        case .inserted(let preview, _):
+            return preview.count > 52 ? 52 : 34
+        default:
+            return 34
+        }
+    }
+
     private var targetWidth: CGFloat {
         switch store.displayMode {
         case .collapsed:
-            if hasActiveStatus || isHoveringCollapsed {
+            if isShowingDictationDropDown {
+                return max(notchWidth + 276, 472)
+            }
+            if showsMusicWings && !agentsVisibleInWings {
+                // Symmetric around the camera: one wing's worth of art + indicator on each side.
+                return max(notchWidth + (effectiveMusicLayout == .artAndBars ? 100 : 120), 240)
+            }
+            if hasActiveStatus || revealsHover || showsMusicWings {
                 // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
                 let badgeCount = collapsedLiveBots.count
                 let countPills = collapsedLiveBots.filter { $0.count > 1 }.count
@@ -182,9 +374,10 @@ struct NotchRootView: View {
                 } else if store.isRecordingMeeting {
                     extraWing = store.activeLiveSessions.isEmpty ? 128 : 164
                 } else {
-                    extraWing = 96
+                    extraWing = 116
                 }
-                return max(notchWidth + extraWing, 292)
+                // Music sharing the right wing with agent badges needs at least art + indicator room.
+                return max(notchWidth + max(extraWing, showsMusicWings ? 120 : 0), 312)
             }
             return max(notchWidth, 188)
         case .compactAlert:
@@ -197,7 +390,10 @@ struct NotchRootView: View {
     private var targetHeight: CGFloat {
         switch store.displayMode {
         case .collapsed:
-            return notchHeight
+            if isShowingDictationDropDown {
+                return notchHeight + dictationTranscriptHeight + 36
+            }
+            return isShowingChargingDropDown ? notchHeight + 16 : notchHeight
         case .compactAlert:
             return compactAlertHeight
         case .expandedHub:
@@ -221,7 +417,7 @@ struct NotchRootView: View {
             }
         case .notch:
             switch store.displayMode {
-            case .collapsed: return 14
+            case .collapsed: return isShowingDictationDropDown ? 18 : (isShowingChargingDropDown ? 16 : 14)
             case .compactAlert: return 20
             case .expandedHub: return 24
             }
@@ -232,73 +428,368 @@ struct NotchRootView: View {
         isFloatingPill ? bottomCornerRadius : 0
     }
 
+    private var notchEarRadius: CGFloat {
+        store.notchShapeStyle == .notch ? 6 : 0
+    }
+
+    private var ambientRimColor: Color {
+        if store.isRecordingMeeting {
+            return Color(hex: "#F87171")
+        }
+        if store.isFocusTimerRunning {
+            return store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24")
+        }
+        if !store.activeLiveSessions.isEmpty, let hex = collapsedLiveBots.first?.accentHex {
+            return Color(hex: hex)
+        }
+        if store.shouldShowUpdateBanner {
+            return Color(hex: "#34D399")
+        }
+        return .white
+    }
+
+    private var totalPanelWidth: CGFloat {
+        targetWidth + notchEarRadius * 2
+    }
+
     private var totalPanelHeight: CGFloat {
         targetHeight + floatingTopOffset
     }
 
     private var morphSpring: Animation {
-        .spring(response: 0.36, dampingFraction: 0.86, blendDuration: 0.08)
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.82)
+    }
+
+    /// Content appears after the shape has started growing and disappears before it shrinks.
+    private var contentTransition: AnyTransition {
+        if reduceMotion { return .opacity.animation(.easeOut(duration: 0.15)) }
+        return .asymmetric(
+            insertion: .modifier(active: NotchContentFade(amount: 1), identity: NotchContentFade(amount: 0))
+                .animation(.easeOut(duration: 0.24).delay(0.09)),
+            removal: .modifier(active: NotchContentFade(amount: 1), identity: NotchContentFade(amount: 0))
+                .animation(.easeIn(duration: 0.10))
+        )
+    }
+
+    private var effectiveBatteryLevel: Int? {
+        store.previewBatteryOverride?.level ?? store.powerState.batteryLevel
+    }
+
+    private var effectiveIsPluggedIn: Bool {
+        store.previewBatteryOverride?.isPluggedIn ?? store.powerState.isPluggedIn
+    }
+
+    private var panelShadowColor: Color {
+        if store.showsThunderBurst {
+            let pct = effectiveBatteryLevel ?? 100
+            return BatteryFillTheme.accentColor(for: (!effectiveIsPluggedIn && pct <= 20) ? 14 : pct).opacity(0.28)
+        }
+        return Color.black.opacity(store.displayMode == .collapsed ? 0.14 : 0.26)
+    }
+
+    @ViewBuilder
+    private var batteryFillOverlay: some View {
+        if isShowingChargingDropDown {
+            FullNotchBatteryFillView(
+                batteryLevel: effectiveBatteryLevel,
+                isPluggedIn: effectiveIsPluggedIn,
+                timeToFullMinutes: store.previewBatteryOverride == nil ? store.powerState.timeToFullMinutes : nil,
+                notchHeight: notchHeight,
+                earInset: notchEarRadius,
+                surgeTrigger: store.chargingSurgeCount
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                store.expand(tab: store.isRecordingMeeting ? .meetings : .activity)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var dictationDropDownOverlay: some View {
+        if isShowingDictationDropDown {
+            VStack(spacing: 0) {
+                // 1. Camera-safe Top Wings (explicit dead-zone keeps buttons 100% clear of physical camera)
+                HStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        switch store.dictationPhase {
+                        case .listening(let engine):
+                            MeetingRecWaveView(audioLevel: store.dictationAudioLevel)
+                            Text(engine == .neuralSpeech ? "Neural" : "Dictation")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: "#6EE7B7"))
+                                .lineLimit(1)
+                        case .polishing:
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#A78BFA"))
+                            Text("Polishing")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: "#C4B5FD"))
+                        case .inserted(_, let autoPasted):
+                            Image(systemName: autoPasted ? "checkmark.circle.fill" : "doc.on.clipboard.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(autoPasted ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                            Text(autoPasted ? "Typed" : "Copied · ⌘V")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
+                        case .error:
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#F87171"))
+                            Text("Dictation")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: "#FCA5A5"))
+                        case .idle:
+                            EmptyView()
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if hasHardwareNotch {
+                        Color.clear
+                            .frame(width: notchWidth + 14)
+                    }
+
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        if case .listening = store.dictationPhase {
+                            Button {
+                                store.toggleUniversalDictation()
+                            } label: {
+                                Text("Done · ⌥D")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 8.5)
+                                    .padding(.vertical, 3)
+                                    .background(Color.white, in: Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Finish & insert text (⌥D)")
+
+                            Button {
+                                store.cancelUniversalDictation()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.65))
+                                    .frame(width: 18, height: 18)
+                                    .background(Color.white.opacity(0.10), in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Cancel dictation")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(.horizontal, 14 + notchEarRadius)
+                .frame(height: notchHeight)
+
+                // 2. Auto-Growing Multi-Line Live Transcript Area
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 0) {
+                            dictationTranscriptText
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id("dictation-tail")
+                        }
+                        .padding(.horizontal, 16 + notchEarRadius)
+                        .padding(.vertical, 6)
+                    }
+                    .frame(height: dictationTranscriptHeight)
+                    .onChange(of: store.dictationLiveText) { _, _ in
+                        proxy.scrollTo("dictation-tail", anchor: .bottom)
+                    }
+                }
+
+                // 3. Dedicated Bottom Action Bar (100% clear of physical camera)
+                HStack(spacing: 8) {
+                    if store.aiAvailable {
+                        Button {
+                            store.dictationAIPolishEnabled.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(store.dictationAIPolishEnabled ? "AI Polish: On" : "AI Polish: Off")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(store.dictationAIPolishEnabled ? Color.black : Color.white.opacity(0.75))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                store.dictationAIPolishEnabled ? Color(hex: "#34D399") : Color.white.opacity(0.10),
+                                in: Capsule()
+                            )
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Toggle on-device Apple Intelligence polish before inserting")
+                    } else {
+                        Text("On-Device Speech")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Text(dictationBottomMetaLabel)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.48))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 14 + notchEarRadius)
+                .frame(height: 36)
+                .background(Color.white.opacity(0.035))
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.09))
+                        .frame(height: 0.75)
+                }
+            }
+            .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
+            .background(Color.black)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var dictationTranscriptText: some View {
+        switch store.dictationPhase {
+        case .listening:
+            Text(store.dictationLiveText.isEmpty ? "Listening… speak naturally, press ⌥D when done" : store.dictationLiveText)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .lineSpacing(2.5)
+                .foregroundStyle(store.dictationLiveText.isEmpty ? .white.opacity(0.45) : .white.opacity(0.95))
+                .multilineTextAlignment(.leading)
+        case .polishing:
+            Text("✦ Refining punctuation & formatting with on-device Apple Intelligence…")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(Color(hex: "#C4B5FD"))
+        case .inserted(let preview, let autoPasted):
+            Text(autoPasted ? "✓ Typed: “\(preview)”" : "Copied — press ⌘V to paste")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .lineSpacing(2)
+                .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
+        case .error(let msg):
+            Text(msg)
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .foregroundStyle(Color(hex: "#FCA5A5"))
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    private var dictationBottomMetaLabel: String {
+        switch store.dictationPhase {
+        case .listening:
+            let w = dictationWordCount
+            return "\(w) \(w == 1 ? "word" : "words") · On-device"
+        case .polishing:
+            return "Apple Intelligence"
+        case .inserted(_, let autoPasted):
+            let mode = store.dictationAIPolishEnabled ? "Polished" : "Raw"
+            return autoPasted ? "\(mode) · Auto-pasted" : "\(mode) · Copied"
+        case .error:
+            return "Check permissions"
+        case .idle:
+            return ""
+        }
     }
 
     var body: some View {
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: topCornerRadius,
-            bottomLeadingRadius: bottomCornerRadius,
-            bottomTrailingRadius: bottomCornerRadius,
-            topTrailingRadius: topCornerRadius,
-            style: .continuous
+        let shape = NotchEarShape(
+            topEarRadius: notchEarRadius,
+            topCornerRadius: topCornerRadius,
+            bottomCornerRadius: bottomCornerRadius
         )
+        let rimTopOpacity: Double = store.displayMode == .collapsed
+            ? (hasActiveStatus ? 0.36 : (isHoveringCollapsed ? 0.18 : 0.06))
+            : (hasActiveStatus ? 0.28 : 0.16)
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                // 1. Collapsed micro-wings (visible only in collapsed mode)
-                collapsedOverlay
-                    .frame(width: targetWidth, height: notchHeight)
-                    .opacity(store.displayMode == .collapsed ? 1 : 0)
-                    .allowsHitTesting(store.displayMode == .collapsed)
-
-                // 2. Compact toast alert (fixed inner width prevents text reflow during spring morph)
-                compactAlertContent
+                switch store.displayMode {
+                case .collapsed:
+                    // 1. Collapsed micro-wings (ONLY mounted in collapsed mode so 612pt expanded hub never fights panel width)
+                    if !isShowingChargingDropDown && !isShowingDictationDropDown {
+                        collapsedOverlay
+                            .frame(width: targetWidth, height: notchHeight)
+                            .transition(contentTransition)
+                    }
+                case .compactAlert:
+                    // 2. Compact toast alert
+                    Group {
+                        if isCompactApproval {
+                            compactApprovalContent
+                        } else {
+                            compactAlertContent
+                        }
+                    }
                     .frame(width: compactAlertWidth, alignment: .top)
-                    .opacity(store.displayMode == .compactAlert ? 1 : 0)
-                    .scaleEffect(store.displayMode == .compactAlert ? 1 : 0.96, anchor: .top)
-                    .allowsHitTesting(store.displayMode == .compactAlert)
-
-                // 3. Expanded hub (fixed inner width prevents text jump/reflow during spring morph)
-                expandedHubContent
-                    .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
-                    .opacity(store.displayMode == .expandedHub ? 1 : 0)
-                    .scaleEffect(store.displayMode == .expandedHub ? 1 : 0.97, anchor: .top)
-                    .allowsHitTesting(store.displayMode == .expandedHub)
+                    .transition(contentTransition)
+                case .expandedHub:
+                    // 3. Expanded hub
+                    expandedHubContent
+                        .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
+                        .transition(contentTransition)
+                }
             }
-            .frame(width: targetWidth, height: targetHeight, alignment: .top)
-            .background(shape.fill(Color.black))
+            .padding(.horizontal, notchEarRadius)
+            .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
+            .background {
+                if isFloatingPill {
+                    // Detached floating pill: not attached to the hardware notch, so native Liquid Glass (dark-tinted to keep white content legible).
+                    Color.clear.glassEffect(.regular.tint(Color.black.opacity(0.55)), in: shape)
+                } else {
+                    shape.fill(Color.black)
+                }
+            }
+            .overlay(batteryFillOverlay)
+            .overlay(dictationDropDownOverlay)
             .clipShape(shape)
             .overlay(
-                shape.strokeBorder(
-                    Color.white.opacity(store.displayMode == .collapsed ? (isHoveringCollapsed ? 0.14 : 0.04) : 0.11),
-                    lineWidth: 0.75
+                NotchChargeTrackShape(
+                    topEarRadius: notchEarRadius,
+                    topCornerRadius: topCornerRadius,
+                    bottomCornerRadius: bottomCornerRadius
+                )
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(store.displayMode == .collapsed ? 0.04 : 0.08),
+                            ambientRimColor.opacity(rimTopOpacity * 0.72)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
                 )
             )
             .overlay(
                 ChargingBorderOverlay(
+                    topEarRadius: notchEarRadius,
+                    topCornerRadius: topCornerRadius,
                     bottomCornerRadius: bottomCornerRadius,
                     isThunderActive: store.showsThunderBurst,
-                    chargeProgress: store.displayMode == .collapsed ? nil : store.chargingEdgeProgress,
-                    surgeTrigger: store.chargingSurgeCount
+                    chargeProgress: store.chargingEdgeProgress,
+                    batteryLevel: effectiveBatteryLevel
                 )
             )
             .overlay(alignment: .bottomTrailing) {
                 if store.displayMode == .expandedHub {
                     resizeCornerHandle
+                        .padding(.trailing, notchEarRadius)
                 }
             }
             .shadow(
-                color: store.showsThunderBurst
-                    ? Color(hex: "#38BDF8").opacity(store.displayMode == .collapsed ? 0.34 : 0.42)
-                    : Color.black.opacity(store.displayMode == .collapsed ? 0.2 : 0.52),
-                radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 10 : 6) : 20,
-                y: store.displayMode == .collapsed ? 2 : 10
+                color: panelShadowColor,
+                radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 5 : 3) : 6,
+                y: store.displayMode == .collapsed ? 1 : 3
             )
             .padding(.top, floatingTopOffset)
             .animation(liveDragWidthDelta == 0 && liveDragHeightDelta == 0 ? morphSpring : nil, value: store.displayMode)
@@ -307,23 +798,37 @@ struct NotchRootView: View {
             .animation(morphSpring, value: store.notchShapeStyle)
             .animation(morphSpring, value: store.activeInlineDrawer)
             .animation(morphSpring, value: store.isShowingOnboardingTour)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isHoveringCollapsed)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.overallStatus)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.activeWorkingCount)
-            .animation(.easeInOut(duration: 0.35), value: store.showsThunderBurst)
+            .animation(morphSpring, value: isShowingChargingDropDown)
+            .animation(morphSpring, value: isCompactApproval)
+            .animation(morphSpring, value: isShowingDictationDropDown)
+            .animation(.easeOut(duration: 0.20), value: dictationTranscriptHeight)
+            .animation(.easeOut(duration: 0.20), value: isHoveringCollapsed)
+            .animation(.easeOut(duration: 0.20), value: store.overallStatus)
+            .animation(.easeOut(duration: 0.20), value: store.activeWorkingCount)
+            .animation(.easeInOut(duration: 0.25), value: store.showsThunderBurst)
+
+            nowPlayingCardOverlay
 
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            onPreferredSizeChange(CGSize(width: targetWidth, height: totalPanelHeight))
+        .overlay(alignment: .top) { nowPlayingBubbleOverlay }
+        .task(id: musicPauseTaskID) {
+            musicPausedTooLong = false
+            guard musicPauseTaskID != nil else { return }
+            try? await Task.sleep(for: .seconds(NowPlayingPresentation.pausedHideDelay))
+            if !Task.isCancelled { musicPausedTooLong = true }
         }
-        .onChange(of: targetWidth) { _, newW in
-            onPreferredSizeChange(CGSize(width: newW, height: totalPanelHeight))
+        .onChange(of: store.nowPlaying?.title, initial: true) { _, _ in nowPlayingVisuals.update(with: store.nowPlaying) }
+        .onChange(of: store.nowPlaying?.artworkData?.count) { _, _ in nowPlayingVisuals.update(with: store.nowPlaying) }
+        .onChange(of: store.nowPlaying?.sourceBundleID) { _, _ in nowPlayingVisuals.update(with: store.nowPlaying) }
+        .onChange(of: isMusicAvailable) { _, available in
+            if !available && store.isNowPlayingCardOpen { store.isNowPlayingCardOpen = false }
         }
-        .onChange(of: totalPanelHeight) { _, newH in
-            onPreferredSizeChange(CGSize(width: targetWidth, height: newH))
-        }
+        .onChange(of: store.activeAlert?.approvalId) { _, _ in approvalDetailsOpen = false }
+        .onChange(of: store.displayMode) { _, mode in if mode != .compactAlert { approvalDetailsOpen = false } }
+        .onAppear { onInteractiveRegionsChange(interactiveRegions) }
+        .onChange(of: interactiveRegions) { _, regions in onInteractiveRegionsChange(regions) }
     }
 
     // MARK: - Collapsed State
@@ -339,7 +844,21 @@ struct NotchRootView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
 
-                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || isHoveringCollapsed)) {
+                if showsMusicWings && effectiveMusicLayout != .rightOnly, let info = store.nowPlaying {
+                    HStack(spacing: 6) {
+                        NowPlayingArtView(visuals: nowPlayingVisuals, size: 20, radius: 5)
+                        if effectiveMusicLayout == .leftOnly {
+                            NowPlayingIndicatorView(indicator: store.nowPlayingIndicator, isPlaying: info.isPlaying, accent: nowPlayingVisuals.accent)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .transition(.opacity)
+                }
+
+                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || revealsHover)) {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
@@ -347,11 +866,11 @@ struct NotchRootView: View {
                             store.expand(tab: .activity)
                         }
                     )
-                    .transition(.opacity.combined(with: .scale(scale: 0.75)))
+                    .transition(.opacity)
                 }
-                Spacer(minLength: 0)
+                if !(showsMusicWings && effectiveMusicLayout != .rightOnly) { Spacer(minLength: 0) }
             }
-            .padding(.leading, 10)
+            .padding(.leading, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // Explicit physical camera notch dead-zone so wings never touch the hardware cutout
@@ -361,7 +880,7 @@ struct NotchRootView: View {
             }
 
             HStack(spacing: 0) {
-                Spacer(minLength: 0)
+                if !(showsMusicWings && effectiveMusicLayout != .leftOnly) { Spacer(minLength: 0) }
                 if store.isRecordingMeeting, let start = store.meetingStartedAt {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         let sec = max(0, Int(ctx.date.timeIntervalSince(start)))
@@ -371,15 +890,50 @@ struct NotchRootView: View {
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(Color(hex: "#FCA5A5"))
                             .lineLimit(1)
-                            .padding(.trailing, 11)
+                            .padding(.trailing, 12)
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                } else if hasActiveStatus || isHoveringCollapsed {
+                } else if store.isFocusTimerRunning {
+                    HStack(spacing: 4) {
+                        Image(systemName: store.isFocusBreakMode ? "cup.and.saucer.fill" : "timer")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                        Text(store.formattedFocusRemaining)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                            .lineLimit(1)
+                    }
+                    .padding(.trailing, 12)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        store.expand(tab: .activity)
+                    }
+                } else if isShowingChargingDropDown {
+                    let pct = store.powerState.batteryLevel ?? 100
+                    Text("\(pct)%")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(pct >= 50 ? Color(hex: "#6EE7B7") : (pct > 20 ? Color(hex: "#FBBF24") : Color(hex: "#F87171")))
+                        .fixedSize()
+                        .padding(.trailing, 12)
+                        .transition(.opacity)
+                } else if showsMusicWings, effectiveMusicLayout != .leftOnly, let info = store.nowPlaying {
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        NowPlayingIndicatorView(indicator: store.nowPlayingIndicator, isPlaying: info.isPlaying, accent: nowPlayingVisuals.accent)
+                        if effectiveMusicLayout == .rightOnly {
+                            NowPlayingArtView(visuals: nowPlayingVisuals, size: 20, radius: 5)
+                        }
+                    }
+                    .padding(.trailing, 12)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .transition(.opacity)
+                } else if hasActiveStatus || revealsHover {
                     Text(collapsedRightLabel)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(1)
-                        .padding(.trailing, 11)
+                        .padding(.trailing, 12)
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
@@ -409,6 +963,80 @@ struct NotchRootView: View {
         case .error: return "Err"
         case .idle: return "Vela"
         }
+    }
+
+    // MARK: - Compact Approval Pill
+    /// `[● Claude Code · 2]  (camera)  [Allow ⌘↩] [Deny]` at hardware-notch height. Shortcuts are handled by `NotchWindowController`.
+    private var compactApprovalContent: some View {
+        HStack(spacing: 0) {
+            if let alert = store.activeAlert {
+                let descriptor = store.descriptor(for: alert.adapterId)
+                let pending = store.pendingApprovalCount
+
+                // Left wing: tap to read the full request.
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(hex: descriptor?.accentHex ?? "#F59E0B"))
+                        .frame(width: 7, height: 7)
+                    Text(pending > 1 ? "\(alert.sourceName) · \(pending)" : alert.sourceName)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.leading, 14)
+                .frame(width: compactApprovalWing, alignment: .leading)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { openApprovalDetails() }
+
+                // Camera dead-zone (also opens details).
+                Color.clear
+                    .frame(width: notchWidth)
+                    .contentShape(Rectangle())
+                    .onTapGesture { openApprovalDetails() }
+
+                // Right wing: Allow / Deny pills.
+                HStack(spacing: 5) {
+                    Button {
+                        store.resolveApproval(for: alert, decision: .allow)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Allow")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            Text("⌘↩")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .opacity(0.6)
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: "#34D399"), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        store.resolveApproval(for: alert, decision: .deny)
+                    } label: {
+                        Text("Deny")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Deny (⌘⌫)")
+                }
+                .padding(.trailing, 10)
+                .frame(width: compactApprovalWing, alignment: .trailing)
+            }
+        }
+        .frame(height: notchHeight)
+    }
+
+    private func openApprovalDetails() {
+        withAnimation(morphSpring) { approvalDetailsOpen = true }
     }
 
     // MARK: - Compact Alert Toast
@@ -714,23 +1342,30 @@ struct NotchRootView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Color(hex: "#34D399"))
-                    Text("New version available: Vela v\(update.latestVersion)")
+                    Text(store.updateInstallProgressMessage ?? "New version available: Vela v\(update.latestVersion)")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                     Spacer()
-                    Button {
-                        store.openEventURL(update.downloadURL)
-                    } label: {
-                        Text("Update")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(hex: "#34D399"), in: Capsule())
-                            .contentShape(Capsule())
+                    if store.isInstallingUpdate {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(Color(hex: "#34D399"))
+                    } else {
+                        Button {
+                            store.installAvailableUpdate()
+                        } label: {
+                            Text("Install Now")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color(hex: "#34D399"), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Downloads Vela.dmg, verifies SHA-256, updates & relaunches automatically")
                     }
-                    .buttonStyle(.plain)
 
                     Button {
                         store.openEventURL(update.releaseURL)
@@ -765,39 +1400,77 @@ struct NotchRootView: View {
                 .padding(.horizontal, 14)
             }
 
-            // Segmented Pill Navigation + direct `+` Plugins picker button
+            // Segmented Pill Navigation (scrollable when dense/compact) + subtle overflow arrow + pinned `+` Plugins button
             let isDenseTabs = store.visibleTabs.count >= 6
+            let hasOverflowTabs = store.visibleTabs.count > 7
+            let isAtLastTab = store.selectedTab == store.visibleTabs.last
             HStack(spacing: isDenseTabs ? 3 : 4) {
-                ForEach(store.visibleTabs) { tab in
-                    let isSelected = store.selectedTab == tab
+                ScrollViewReader { tabScrollProxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: isDenseTabs ? 3 : 4) {
+                            ForEach(store.visibleTabs) { tab in
+                                let isSelected = store.selectedTab == tab
+                                Button {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        store.selectedTab = tab
+                                        if tab == .browsers && store.activeTabPeekEnabled {
+                                            store.refreshActiveTabsOnDemand()
+                                        } else if tab == .ports {
+                                            Task { await store.refreshListeningPorts() }
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: isDenseTabs ? 3.5 : 5) {
+                                        Image(systemName: tab.sfSymbol)
+                                            .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
+                                        Text(tab.rawValue)
+                                            .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                                    .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
+                                    .padding(.horizontal, isDenseTabs ? 7 : 10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .id(tab)
+                            }
+                        }
+                    }
+                    .onChange(of: store.selectedTab) { _, newTab in
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            tabScrollProxy.scrollTo(newTab, anchor: .center)
+                        }
+                    }
+                }
+
+                if hasOverflowTabs {
                     Button {
                         withAnimation(.snappy(duration: 0.22)) {
-                            store.selectedTab = tab
-                            if tab == .browsers && store.activeTabPeekEnabled {
-                                store.refreshActiveTabsOnDemand()
-                            } else if tab == .ports {
-                                Task { await store.refreshListeningPorts() }
+                            if isAtLastTab {
+                                store.selectPreviousTab()
+                            } else {
+                                store.selectNextTab()
                             }
                         }
                     } label: {
-                        HStack(spacing: isDenseTabs ? 3.5 : 5) {
-                            Image(systemName: tab.sfSymbol)
-                                .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
-                            Text(tab.rawValue)
-                                .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .padding(.horizontal, isDenseTabs ? 4 : 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        Image(systemName: isAtLastTab ? "chevron.left" : "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .frame(width: 22, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.white.opacity(0.055))
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .help(isAtLastTab ? "Previous tab" : "More tabs →")
                 }
 
                 Button {
@@ -996,7 +1669,14 @@ struct NotchRootView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 5) {
-                    ForEach(BuiltInPluginTemplates.allTemplates, id: \.id) { template in
+                    ForEach(PluginCategory.grouped(BuiltInPluginTemplates.allTemplates), id: \.category) { group in
+                    Text(group.category.displayName.uppercased())
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.white.opacity(0.4))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 3)
+                    ForEach(group.templates, id: \.id) { template in
                         let installed = store.isPluginInstalled(template.id)
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1.5) {
@@ -1037,6 +1717,7 @@ struct NotchRootView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
                         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
                     }
                 }
             }
@@ -1166,7 +1847,7 @@ struct NotchRootView: View {
                         store.startOnboardingTour()
                     }
                 } label: {
-                    Label("3-Step Quick Guide", systemImage: "book.pages")
+                    Label("3-Step Guide", systemImage: "book.pages")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 9)
@@ -1248,5 +1929,87 @@ struct NotchRootView: View {
             }
         }
         .help("Drag to resize Notch • Double-click to reset")
+    }
+}
+
+/// Custom hardware-inspired Notch shape with smooth outward-flaring concave top ears
+/// for `.notch` style, cleanly falling back to `UnevenRoundedRectangle` for `.square` and `.pill`.
+private struct NotchEarShape: InsettableShape {
+    let topEarRadius: CGFloat
+    let topCornerRadius: CGFloat
+    let bottomCornerRadius: CGFloat
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> some InsettableShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        guard topEarRadius > 0, r.width > topEarRadius * 2 + 12, r.height > topEarRadius + 8 else {
+            return UnevenRoundedRectangle(
+                topLeadingRadius: max(0, topCornerRadius - insetAmount),
+                bottomLeadingRadius: max(0, bottomCornerRadius - insetAmount),
+                bottomTrailingRadius: max(0, bottomCornerRadius - insetAmount),
+                topTrailingRadius: max(0, topCornerRadius - insetAmount),
+                style: .continuous
+            ).path(in: r)
+        }
+
+        let ear = min(topEarRadius, r.height * 0.35)
+        let br = min(bottomCornerRadius, min((r.width - ear * 2) * 0.45, r.height - ear))
+
+        var p = Path()
+        // Top-left outward flare
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(
+            to: CGPoint(x: r.minX + ear, y: r.minY + ear),
+            control: CGPoint(x: r.minX + ear, y: r.minY)
+        )
+        // Left vertical edge -> bottom-left rounded corner
+        p.addLine(to: CGPoint(x: r.minX + ear, y: r.maxY - br))
+        p.addQuadCurve(
+            to: CGPoint(x: r.minX + ear + br, y: r.maxY),
+            control: CGPoint(x: r.minX + ear, y: r.maxY)
+        )
+        // Bottom edge -> bottom-right rounded corner
+        p.addLine(to: CGPoint(x: r.maxX - ear - br, y: r.maxY))
+        p.addQuadCurve(
+            to: CGPoint(x: r.maxX - ear, y: r.maxY - br),
+            control: CGPoint(x: r.maxX - ear, y: r.maxY)
+        )
+        // Right vertical edge -> top-right outward flare
+        p.addLine(to: CGPoint(x: r.maxX - ear, y: r.minY + ear))
+        p.addQuadCurve(
+            to: CGPoint(x: r.maxX, y: r.minY),
+            control: CGPoint(x: r.maxX - ear, y: r.minY)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+
+/// A clickable rect centred horizontally at the top of the fixed panel (`top` measured downward from the panel's top edge).
+struct NotchInteractiveRegion: Equatable {
+    var top: CGFloat
+    var width: CGFloat
+    var height: CGFloat
+    /// Horizontal shift of the rect's centre from the panel's centre line (used by the music bubble).
+    var centerOffset: CGFloat = 0
+}
+
+/// Cross-fade used for notch content: opacity plus a slight blur/scale so content never pops.
+struct NotchContentFade: ViewModifier {
+    /// 0 = fully shown, 1 = fully hidden.
+    var amount: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(1 - amount)
+            .scaleEffect(1 - 0.04 * amount, anchor: .top)
+            .blur(radius: 4 * amount)
     }
 }
