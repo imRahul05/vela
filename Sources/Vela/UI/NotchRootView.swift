@@ -35,7 +35,11 @@ struct NotchRootView: View {
     }
 
     private var isShowingChargingDropDown: Bool {
-        store.displayMode == .collapsed && store.showsThunderBurst
+        store.displayMode == .collapsed && store.showsThunderBurst && !store.dictationPhase.isActive
+    }
+
+    private var isShowingDictationDropDown: Bool {
+        store.displayMode == .collapsed && store.dictationPhase.isActive
     }
 
     /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
@@ -172,6 +176,9 @@ struct NotchRootView: View {
     private var targetWidth: CGFloat {
         switch store.displayMode {
         case .collapsed:
+            if isShowingDictationDropDown {
+                return max(notchWidth + 164, 364)
+            }
             if hasActiveStatus || isHoveringCollapsed {
                 // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
                 let badgeCount = collapsedLiveBots.count
@@ -202,6 +209,9 @@ struct NotchRootView: View {
     private var targetHeight: CGFloat {
         switch store.displayMode {
         case .collapsed:
+            if isShowingDictationDropDown {
+                return notchHeight + 42
+            }
             return isShowingChargingDropDown ? notchHeight + 16 : notchHeight
         case .compactAlert:
             return compactAlertHeight
@@ -226,7 +236,7 @@ struct NotchRootView: View {
             }
         case .notch:
             switch store.displayMode {
-            case .collapsed: return isShowingChargingDropDown ? 16 : 14
+            case .collapsed: return (isShowingChargingDropDown || isShowingDictationDropDown) ? 16 : 14
             case .compactAlert: return 20
             case .expandedHub: return 24
             }
@@ -304,6 +314,135 @@ struct NotchRootView: View {
         }
     }
 
+    @ViewBuilder
+    private var dictationDropDownOverlay: some View {
+        if isShowingDictationDropDown {
+            VStack(spacing: 0) {
+                // Top wings flanking physical camera cutout
+                HStack(spacing: 6) {
+                    switch store.dictationPhase {
+                    case .listening(let engine):
+                        MeetingRecWaveView(audioLevel: store.dictationAudioLevel)
+                        Text(engine == .neuralSpeech ? "Neural" : "Dictation")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color(hex: "#6EE7B7"))
+                            .lineLimit(1)
+                    case .polishing:
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#A78BFA"))
+                        Text("Polishing")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color(hex: "#C4B5FD"))
+                    case .inserted(_, let autoPasted):
+                        Image(systemName: autoPasted ? "checkmark.circle.fill" : "doc.on.clipboard.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(autoPasted ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                        Text(autoPasted ? "Typed" : "Copied · ⌘V")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
+                    case .error:
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#F87171"))
+                        Text("Dictation")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color(hex: "#FCA5A5"))
+                    case .idle:
+                        EmptyView()
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if case .listening = store.dictationPhase {
+                        if store.aiAvailable {
+                            Button {
+                                store.dictationAIPolishEnabled.toggle()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text("AI")
+                                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                                }
+                                .foregroundStyle(store.dictationAIPolishEnabled ? Color.black : Color.white.opacity(0.65))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    store.dictationAIPolishEnabled ? Color(hex: "#34D399") : Color.white.opacity(0.12),
+                                    in: Capsule()
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help("Toggle Apple Intelligence dictation polish")
+                        }
+
+                        Button {
+                            store.toggleUniversalDictation()
+                        } label: {
+                            Text("Done")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color.white, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Finish & insert text (⌥D)")
+
+                        Button {
+                            store.cancelUniversalDictation()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.6))
+                                .frame(width: 16, height: 16)
+                                .background(Color.white.opacity(0.10), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Cancel dictation")
+                    }
+                }
+                .padding(.horizontal, 12 + notchEarRadius)
+                .frame(height: notchHeight)
+
+                // Live transcript / status strip below hardware camera cutout
+                HStack(spacing: 6) {
+                    switch store.dictationPhase {
+                    case .listening:
+                        Text(store.dictationLiveText.isEmpty ? "Listening… speak naturally, press ⌥D when done" : store.dictationLiveText)
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(store.dictationLiveText.isEmpty ? .white.opacity(0.45) : .white.opacity(0.94))
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    case .polishing:
+                        Text("Refining with on-device Apple Intelligence…")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color(hex: "#C4B5FD"))
+                            .lineLimit(1)
+                    case .inserted(let preview, let autoPasted):
+                        Text(autoPasted ? "“\(preview)”" : "Copied — press ⌘V to paste")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                    case .error(let msg):
+                        Text(msg)
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color(hex: "#FCA5A5"))
+                            .lineLimit(1)
+                    case .idle:
+                        EmptyView()
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14 + notchEarRadius)
+                .frame(height: 42)
+            }
+            .background(Color.black)
+            .transition(.opacity)
+        }
+    }
+
     var body: some View {
         let shape = NotchEarShape(
             topEarRadius: notchEarRadius,
@@ -316,11 +455,11 @@ struct NotchRootView: View {
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                // 1. Collapsed micro-wings (fades out cleanly while Full-Notch Battery Fill is active)
+                // 1. Collapsed micro-wings (fades out cleanly while Battery Fill or Universal Dictation is active)
                 collapsedOverlay
                     .frame(width: targetWidth, height: notchHeight)
-                    .opacity(store.displayMode == .collapsed && !isShowingChargingDropDown ? 1 : 0)
-                    .allowsHitTesting(store.displayMode == .collapsed && !isShowingChargingDropDown)
+                    .opacity(store.displayMode == .collapsed && !isShowingChargingDropDown && !isShowingDictationDropDown ? 1 : 0)
+                    .allowsHitTesting(store.displayMode == .collapsed && !isShowingChargingDropDown && !isShowingDictationDropDown)
 
                 // 2. Compact toast alert (fixed inner width prevents text reflow during spring morph)
                 compactAlertContent
@@ -340,6 +479,7 @@ struct NotchRootView: View {
             .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
             .background(shape.fill(Color.black))
             .overlay(batteryFillOverlay)
+            .overlay(dictationDropDownOverlay)
             .clipShape(shape)
             .overlay(
                 NotchChargeTrackShape(
@@ -388,6 +528,7 @@ struct NotchRootView: View {
             .animation(morphSpring, value: store.activeInlineDrawer)
             .animation(morphSpring, value: store.isShowingOnboardingTour)
             .animation(.easeOut(duration: 0.24), value: isShowingChargingDropDown)
+            .animation(.easeOut(duration: 0.24), value: isShowingDictationDropDown)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isHoveringCollapsed)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.overallStatus)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.activeWorkingCount)

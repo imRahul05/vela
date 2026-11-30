@@ -94,10 +94,21 @@ public enum BuiltInPluginTemplates {
     public static let diarizationPluginId = "vela-diarization"
     public static let handoffPluginId = "vela-handoff"
     public static let focusPluginId = "vela-focus"
+    public static let dictationPluginId = "vela-dictation"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [dictationManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
+
+    public static let dictationManifest = VelaPluginManifest(
+        id: dictationPluginId,
+        name: "Universal Dictation",
+        version: "1.0.0",
+        description: "Press ⌥D in any app (Notes, WhatsApp, Claude Code, browser) to speak & type using macOS 26 Neural Speech (auto-fallback to Dictation) + optional on-device Apple Intelligence polish.",
+        sfSymbol: "mic.badge.plus",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let focusManifest = VelaPluginManifest(
         id: focusPluginId,
