@@ -6,13 +6,26 @@ struct NotchRootView: View {
     let displayManager: DisplayManager
     let shortcutLabel: String
     let onOpenDetailedCleaner: () -> Void
-    let onPreferredSizeChange: (CGSize) -> Void
+    /// Reports the visible (clickable) rects, centred horizontally at the top of the fixed-size panel.
+    let onInteractiveRegionsChange: ([NotchInteractiveRegion]) -> Void
 
+    /// The panel never resizes: it is sized once for the largest state (hub at max width/height, plus
+    /// room for shadows) and SwiftUI animates everything inside it. 880/640 are the clamps in
+    /// `expandedWidth`/`expandedHeight`; +12 for the concave ears, +48 / +30 for shadow & spring overshoot.
+    static let maxHubWidth: CGFloat = 880
+    static let maxHubHeight: CGFloat = 640
+    static let panelSize = CGSize(width: maxHubWidth + 12 + 48, height: maxHubHeight + 6 + 30)
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHoveringCollapsed = false
     @State private var isHoveringAlert = false
+    /// Compact approval style: the user tapped the pill to read the full request (keeps `.compactAlert` mode so ⌘↩ / ⌘⌫ still work).
+    @State private var approvalDetailsOpen = false
     @State private var isHoveringResizeHandle = false
     @State private var liveDragWidthDelta: CGFloat = 0
     @State private var liveDragHeightDelta: CGFloat = 0
+    @State private var nowPlayingVisuals = NowPlayingVisuals()
+    @State private var musicPausedTooLong = false
 
     private var activeDisplay: DisplayOption? {
         displayManager.activeDisplay
@@ -40,6 +53,134 @@ struct NotchRootView: View {
 
     private var isShowingDictationDropDown: Bool {
         store.displayMode == .collapsed && store.dictationPhase.isActive
+    }
+
+    // MARK: Now Playing (lowest-priority collapsed content)
+
+    /// Anything that already owns the collapsed wings or the drop-downs; music yields to all of it.
+    /// Only content that owns the right wing (or the whole notch) displaces music. Working/idle agent sessions
+    /// coexist with music: agent badges keep the left wing and music moves to the right wing.
+    private var isBubbleStyle: Bool { store.nowPlayingStyle == .bubble }
+
+    private var hasHigherPriorityCollapsedContent: Bool {
+        // The bubble lives outside the notch, so badges, timers and recordings never displace it.
+        if isBubbleStyle { return store.dictationPhase.isActive || store.showsThunderBurst }
+        return store.dictationPhase.isActive || store.showsThunderBurst || store.isRecordingMeeting || store.isFocusTimerRunning
+    }
+
+    private var agentsVisibleInWings: Bool {
+        hasActiveStatus || !store.activeLiveSessions.isEmpty
+    }
+
+    /// While agent badges occupy the left wing, music is forced into the right wing.
+    private var effectiveMusicLayout: NowPlayingWingLayout {
+        agentsVisibleInWings ? .rightOnly : store.nowPlayingWingLayout
+    }
+
+    private var isMusicAvailable: Bool {
+        store.displayMode == .collapsed && NowPlayingPresentation.isAvailable(
+            installed: store.isNowPlayingPluginInstalled,
+            hasInfo: store.nowPlaying != nil,
+            higherPriorityActive: hasHigherPriorityCollapsedContent
+        )
+    }
+
+    private var showsMusicWings: Bool {
+        !isBubbleStyle && NowPlayingPresentation.showsWings(available: isMusicAvailable, pausedLongerThanGrace: musicPausedTooLong)
+    }
+
+    // MARK: Separate music bubble
+
+    private var bubbleOnRight: Bool { store.nowPlayingWingLayout != .leftOnly }
+
+    private var showsMusicBubble: Bool {
+        isBubbleStyle && NowPlayingBubbleRules.isVisible(
+            installed: store.isNowPlayingPluginInstalled,
+            hasInfo: store.nowPlaying != nil,
+            dictationActive: store.dictationPhase.isActive,
+            chargingDropDown: store.showsThunderBurst,
+            pausedLongerThanGrace: musicPausedTooLong,
+            isCollapsed: store.displayMode == .collapsed,
+            isCompactAlert: store.displayMode == .compactAlert,
+            fitsBesideNotch: NowPlayingBubbleRules.fits(notchWidth: Double(totalPanelWidth), panelWidth: Double(Self.panelSize.width))
+        )
+    }
+
+    /// Bubble centre relative to the panel centre line; follows the notch's current width (animated by `morphSpring`).
+    private var bubbleCenterOffset: CGFloat {
+        CGFloat(NowPlayingBubbleRules.centerOffset(notchWidth: Double(totalPanelWidth), onRight: bubbleOnRight))
+    }
+
+    private var bubbleTop: CGFloat { floatingTopOffset + 1 }
+
+    @ViewBuilder
+    private var nowPlayingBubbleOverlay: some View {
+        if store.nowPlayingStyle == .bubble, let info = store.nowPlaying {
+            // Mounted only in bubble style (no ring timer otherwise); always mounted while a track exists so the offset animates from the notch's old edge; hidden = scaled to the notch edge.
+            NowPlayingBubbleView(info: info, visuals: nowPlayingVisuals, isShown: showsMusicBubble, edgeShift: bubbleOnRight ? -23 : 23) {
+                if store.displayMode == .collapsed && isMusicAvailable { store.isNowPlayingCardOpen.toggle() }
+            }
+            .offset(x: bubbleCenterOffset, y: bubbleTop)
+            .animation(morphSpring, value: bubbleCenterOffset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    private var showsNowPlayingCard: Bool {
+        store.isNowPlayingCardOpen && isMusicAvailable
+    }
+
+    /// Identity of the current pause; nil while playing / nothing playing so the 30 s timer is cancelled.
+    private var musicPauseTaskID: String? {
+        guard store.isNowPlayingPluginInstalled, let info = store.nowPlaying, !info.isPlaying else { return nil }
+        return info.title
+    }
+
+    private var nowPlayingCardGap: CGFloat { 8 }
+    private var nowPlayingCardMargin: CGFloat { 16 }
+
+    private var nowPlayingCardHeight: CGFloat {
+        NowPlayingCardView.height(for: store)
+    }
+
+    /// Hover reveal is suppressed while music owns the wings so the notch width stays stable.
+    private var revealsHover: Bool { isHoveringCollapsed && !showsMusicWings }
+
+    /// The card stays mounted while a track exists and grows out of the notch's bottom edge when opened
+    /// (see `NowPlayingCardView`); it is closed (zero height, invisible, non-interactive) otherwise.
+    @ViewBuilder
+    private var nowPlayingCardOverlay: some View {
+        if store.isNowPlayingPluginInstalled, let info = store.nowPlaying {
+            NowPlayingCardView(
+                store: store,
+                info: info,
+                visuals: nowPlayingVisuals,
+                isOpen: showsNowPlayingCard,
+                startWidth: totalPanelWidth,
+                topGap: nowPlayingCardGap,
+                reduceMotion: reduceMotion
+            )
+        }
+    }
+
+    /// Visible, clickable areas (everything else in the fixed panel is click-through).
+    private var interactiveRegions: [NotchInteractiveRegion] {
+        let pad: CGFloat = 6
+        var regions = [
+            NotchInteractiveRegion(top: 0, width: totalPanelWidth + pad * 2, height: totalPanelHeight + pad)
+        ]
+        if showsMusicBubble {
+            let d = CGFloat(NowPlayingBubbleRules.diameter)
+            regions.append(NotchInteractiveRegion(top: bubbleTop, width: d, height: d, centerOffset: bubbleCenterOffset))
+        }
+        if showsNowPlayingCard {
+            regions.append(NotchInteractiveRegion(
+                top: totalPanelHeight,
+                width: NowPlayingCardView.width + pad * 2,
+                height: nowPlayingCardGap + nowPlayingCardHeight + pad
+            ))
+        }
+        return regions
     }
 
     /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
@@ -104,7 +245,7 @@ struct NotchRootView: View {
 
     private var expandedWidth: CGFloat {
         let minAllowed = max(440, baseExpandedWidth - 48)
-        let maxAllowed: CGFloat = 880
+        let maxAllowed: CGFloat = Self.maxHubWidth
         let proposed = baseExpandedWidth + CGFloat(store.notchWidthOffset) + liveDragWidthDelta
         return min(max(proposed, minAllowed), maxAllowed)
     }
@@ -147,7 +288,7 @@ struct NotchRootView: View {
 
     private var expandedHeight: CGFloat {
         let proposed = baseExpandedHeight + CGFloat(store.notchHeightOffset) + liveDragHeightDelta
-        return min(max(proposed, 184), 640)
+        return min(max(proposed, 184), Self.maxHubHeight)
     }
 
     private var isFloatingPill: Bool {
@@ -158,7 +299,21 @@ struct NotchRootView: View {
         isFloatingPill ? 6 : 0
     }
 
+    /// Slim approval pill: collapsed height, widened symmetrically around the camera.
+    private var isCompactApproval: Bool {
+        store.displayMode == .compactAlert
+            && store.approvalPromptStyle == .compact
+            && store.activeAlert?.approvalId != nil
+            && !approvalDetailsOpen
+    }
+
+    /// Width of each wing beside the camera in the compact approval pill.
+    private let compactApprovalWing: CGFloat = 136
+
     private var compactAlertWidth: CGFloat {
+        if isCompactApproval {
+            return notchWidth + compactApprovalWing * 2
+        }
         if store.activeAlert?.approvalId != nil {
             return max(440, notchWidth + 232)
         }
@@ -166,6 +321,7 @@ struct NotchRootView: View {
     }
 
     private var compactAlertHeight: CGFloat {
+        if isCompactApproval { return notchHeight }
         if let alert = store.activeAlert, alert.approvalId != nil {
             let hasCmd = alert.commandPreview?.isEmpty == false
             return notchHeight + (hasCmd && isHoveringAlert ? 132 : 94)
@@ -199,7 +355,11 @@ struct NotchRootView: View {
             if isShowingDictationDropDown {
                 return max(notchWidth + 276, 472)
             }
-            if hasActiveStatus || isHoveringCollapsed {
+            if showsMusicWings && !agentsVisibleInWings {
+                // Symmetric around the camera: one wing's worth of art + indicator on each side.
+                return max(notchWidth + (effectiveMusicLayout == .artAndBars ? 100 : 120), 240)
+            }
+            if hasActiveStatus || revealsHover || showsMusicWings {
                 // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
                 let badgeCount = collapsedLiveBots.count
                 let countPills = collapsedLiveBots.filter { $0.count > 1 }.count
@@ -216,7 +376,8 @@ struct NotchRootView: View {
                 } else {
                     extraWing = 116
                 }
-                return max(notchWidth + extraWing, 312)
+                // Music sharing the right wing with agent badges needs at least art + indicator room.
+                return max(notchWidth + max(extraWing, showsMusicWings ? 120 : 0), 312)
             }
             return max(notchWidth, 188)
         case .compactAlert:
@@ -296,7 +457,18 @@ struct NotchRootView: View {
     }
 
     private var morphSpring: Animation {
-        .spring(response: 0.36, dampingFraction: 0.86, blendDuration: 0.08)
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.82)
+    }
+
+    /// Content appears after the shape has started growing and disappears before it shrinks.
+    private var contentTransition: AnyTransition {
+        if reduceMotion { return .opacity.animation(.easeOut(duration: 0.15)) }
+        return .asymmetric(
+            insertion: .modifier(active: NotchContentFade(amount: 1), identity: NotchContentFade(amount: 0))
+                .animation(.easeOut(duration: 0.24).delay(0.09)),
+            removal: .modifier(active: NotchContentFade(amount: 1), identity: NotchContentFade(amount: 0))
+                .animation(.easeIn(duration: 0.10))
+        )
     }
 
     private var effectiveBatteryLevel: Int? {
@@ -547,20 +719,36 @@ struct NotchRootView: View {
                     if !isShowingChargingDropDown && !isShowingDictationDropDown {
                         collapsedOverlay
                             .frame(width: targetWidth, height: notchHeight)
+                            .transition(contentTransition)
                     }
                 case .compactAlert:
                     // 2. Compact toast alert
-                    compactAlertContent
-                        .frame(width: compactAlertWidth, alignment: .top)
+                    Group {
+                        if isCompactApproval {
+                            compactApprovalContent
+                        } else {
+                            compactAlertContent
+                        }
+                    }
+                    .frame(width: compactAlertWidth, alignment: .top)
+                    .transition(contentTransition)
                 case .expandedHub:
                     // 3. Expanded hub
                     expandedHubContent
                         .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
+                        .transition(contentTransition)
                 }
             }
             .padding(.horizontal, notchEarRadius)
             .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
-            .background(shape.fill(Color.black))
+            .background {
+                if isFloatingPill {
+                    // Detached floating pill: not attached to the hardware notch, so native Liquid Glass (dark-tinted to keep white content legible).
+                    Color.clear.glassEffect(.regular.tint(Color.black.opacity(0.55)), in: shape)
+                } else {
+                    shape.fill(Color.black)
+                }
+            }
             .overlay(batteryFillOverlay)
             .overlay(dictationDropDownOverlay)
             .clipShape(shape)
@@ -610,26 +798,37 @@ struct NotchRootView: View {
             .animation(morphSpring, value: store.notchShapeStyle)
             .animation(morphSpring, value: store.activeInlineDrawer)
             .animation(morphSpring, value: store.isShowingOnboardingTour)
-            .animation(.easeOut(duration: 0.22), value: isShowingChargingDropDown)
-            .animation(.easeOut(duration: 0.22), value: isShowingDictationDropDown)
+            .animation(morphSpring, value: isShowingChargingDropDown)
+            .animation(morphSpring, value: isCompactApproval)
+            .animation(morphSpring, value: isShowingDictationDropDown)
             .animation(.easeOut(duration: 0.20), value: dictationTranscriptHeight)
             .animation(.easeOut(duration: 0.20), value: isHoveringCollapsed)
             .animation(.easeOut(duration: 0.20), value: store.overallStatus)
             .animation(.easeOut(duration: 0.20), value: store.activeWorkingCount)
             .animation(.easeInOut(duration: 0.25), value: store.showsThunderBurst)
 
+            nowPlayingCardOverlay
+
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            onPreferredSizeChange(CGSize(width: totalPanelWidth, height: totalPanelHeight))
+        .overlay(alignment: .top) { nowPlayingBubbleOverlay }
+        .task(id: musicPauseTaskID) {
+            musicPausedTooLong = false
+            guard musicPauseTaskID != nil else { return }
+            try? await Task.sleep(for: .seconds(NowPlayingPresentation.pausedHideDelay))
+            if !Task.isCancelled { musicPausedTooLong = true }
         }
-        .onChange(of: totalPanelWidth) { _, newW in
-            onPreferredSizeChange(CGSize(width: newW, height: totalPanelHeight))
+        .onChange(of: store.nowPlaying?.title, initial: true) { _, _ in nowPlayingVisuals.update(with: store.nowPlaying) }
+        .onChange(of: store.nowPlaying?.artworkData?.count) { _, _ in nowPlayingVisuals.update(with: store.nowPlaying) }
+        .onChange(of: store.nowPlaying?.sourceBundleID) { _, _ in nowPlayingVisuals.update(with: store.nowPlaying) }
+        .onChange(of: isMusicAvailable) { _, available in
+            if !available && store.isNowPlayingCardOpen { store.isNowPlayingCardOpen = false }
         }
-        .onChange(of: totalPanelHeight) { _, newH in
-            onPreferredSizeChange(CGSize(width: totalPanelWidth, height: newH))
-        }
+        .onChange(of: store.activeAlert?.approvalId) { _, _ in approvalDetailsOpen = false }
+        .onChange(of: store.displayMode) { _, mode in if mode != .compactAlert { approvalDetailsOpen = false } }
+        .onAppear { onInteractiveRegionsChange(interactiveRegions) }
+        .onChange(of: interactiveRegions) { _, regions in onInteractiveRegionsChange(regions) }
     }
 
     // MARK: - Collapsed State
@@ -645,7 +844,21 @@ struct NotchRootView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
 
-                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || isHoveringCollapsed)) {
+                if showsMusicWings && effectiveMusicLayout != .rightOnly, let info = store.nowPlaying {
+                    HStack(spacing: 6) {
+                        NowPlayingArtView(visuals: nowPlayingVisuals, size: 20, radius: 5)
+                        if effectiveMusicLayout == .leftOnly {
+                            NowPlayingIndicatorView(indicator: store.nowPlayingIndicator, isPlaying: info.isPlaying, accent: nowPlayingVisuals.accent)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .transition(.opacity)
+                }
+
+                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || revealsHover)) {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
@@ -655,7 +868,7 @@ struct NotchRootView: View {
                     )
                     .transition(.opacity)
                 }
-                Spacer(minLength: 0)
+                if !(showsMusicWings && effectiveMusicLayout != .rightOnly) { Spacer(minLength: 0) }
             }
             .padding(.leading, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -667,7 +880,7 @@ struct NotchRootView: View {
             }
 
             HStack(spacing: 0) {
-                Spacer(minLength: 0)
+                if !(showsMusicWings && effectiveMusicLayout != .leftOnly) { Spacer(minLength: 0) }
                 if store.isRecordingMeeting, let start = store.meetingStartedAt {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         let sec = max(0, Int(ctx.date.timeIntervalSince(start)))
@@ -702,7 +915,20 @@ struct NotchRootView: View {
                         .fixedSize()
                         .padding(.trailing, 12)
                         .transition(.opacity)
-                } else if hasActiveStatus || isHoveringCollapsed {
+                } else if showsMusicWings, effectiveMusicLayout != .leftOnly, let info = store.nowPlaying {
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        NowPlayingIndicatorView(indicator: store.nowPlayingIndicator, isPlaying: info.isPlaying, accent: nowPlayingVisuals.accent)
+                        if effectiveMusicLayout == .rightOnly {
+                            NowPlayingArtView(visuals: nowPlayingVisuals, size: 20, radius: 5)
+                        }
+                    }
+                    .padding(.trailing, 12)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .transition(.opacity)
+                } else if hasActiveStatus || revealsHover {
                     Text(collapsedRightLabel)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
@@ -737,6 +963,80 @@ struct NotchRootView: View {
         case .error: return "Err"
         case .idle: return "Vela"
         }
+    }
+
+    // MARK: - Compact Approval Pill
+    /// `[● Claude Code · 2]  (camera)  [Allow ⌘↩] [Deny]` at hardware-notch height. Shortcuts are handled by `NotchWindowController`.
+    private var compactApprovalContent: some View {
+        HStack(spacing: 0) {
+            if let alert = store.activeAlert {
+                let descriptor = store.descriptor(for: alert.adapterId)
+                let pending = store.pendingApprovalCount
+
+                // Left wing: tap to read the full request.
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(hex: descriptor?.accentHex ?? "#F59E0B"))
+                        .frame(width: 7, height: 7)
+                    Text(pending > 1 ? "\(alert.sourceName) · \(pending)" : alert.sourceName)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.leading, 14)
+                .frame(width: compactApprovalWing, alignment: .leading)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { openApprovalDetails() }
+
+                // Camera dead-zone (also opens details).
+                Color.clear
+                    .frame(width: notchWidth)
+                    .contentShape(Rectangle())
+                    .onTapGesture { openApprovalDetails() }
+
+                // Right wing: Allow / Deny pills.
+                HStack(spacing: 5) {
+                    Button {
+                        store.resolveApproval(for: alert, decision: .allow)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Allow")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            Text("⌘↩")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .opacity(0.6)
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: "#34D399"), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        store.resolveApproval(for: alert, decision: .deny)
+                    } label: {
+                        Text("Deny")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Deny (⌘⌫)")
+                }
+                .padding(.trailing, 10)
+                .frame(width: compactApprovalWing, alignment: .trailing)
+            }
+        }
+        .frame(height: notchHeight)
+    }
+
+    private func openApprovalDetails() {
+        withAnimation(morphSpring) { approvalDetailsOpen = true }
     }
 
     // MARK: - Compact Alert Toast
@@ -1369,7 +1669,14 @@ struct NotchRootView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 5) {
-                    ForEach(BuiltInPluginTemplates.allTemplates, id: \.id) { template in
+                    ForEach(PluginCategory.grouped(BuiltInPluginTemplates.allTemplates), id: \.category) { group in
+                    Text(group.category.displayName.uppercased())
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.white.opacity(0.4))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 3)
+                    ForEach(group.templates, id: \.id) { template in
                         let installed = store.isPluginInstalled(template.id)
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1.5) {
@@ -1410,6 +1717,7 @@ struct NotchRootView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
                         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
                     }
                 }
             }
@@ -1680,5 +1988,28 @@ private struct NotchEarShape: InsettableShape {
         )
         p.closeSubpath()
         return p
+    }
+}
+
+
+/// A clickable rect centred horizontally at the top of the fixed panel (`top` measured downward from the panel's top edge).
+struct NotchInteractiveRegion: Equatable {
+    var top: CGFloat
+    var width: CGFloat
+    var height: CGFloat
+    /// Horizontal shift of the rect's centre from the panel's centre line (used by the music bubble).
+    var centerOffset: CGFloat = 0
+}
+
+/// Cross-fade used for notch content: opacity plus a slight blur/scale so content never pops.
+struct NotchContentFade: ViewModifier {
+    /// 0 = fully shown, 1 = fully hidden.
+    var amount: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(1 - amount)
+            .scaleEffect(1 - 0.04 * amount, anchor: .top)
+            .blur(radius: 4 * amount)
     }
 }

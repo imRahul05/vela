@@ -10,9 +10,10 @@ final class NotchPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Manages the floating notch panel's exact visible bounds, display targeting, and outside-click dismissal.
-/// Dynamically matches the panel frame to the exact visible notch dimensions so zero transparent pixels
-/// ever swallow clicks or block copying in apps underneath.
+/// Manages the floating notch panel: display targeting and outside-click dismissal.
+/// The panel has a constant size (large enough for the biggest state) so SwiftUI can animate the notch
+/// shape and card freely inside it; the transparent remainder is made click-through by toggling
+/// `ignoresMouseEvents` according to whether the mouse is over a visible region reported by SwiftUI.
 @MainActor
 public final class NotchWindowController {
     private let store: VelaStore
@@ -22,11 +23,16 @@ public final class NotchWindowController {
     private var outsideClickMonitor: Any?
     private var escapeKeyMonitor: Any?
     private var approvalKeyMonitor: Any?
+    private var nowPlayingClickMonitor: Any?
+    private var nowPlayingEscMonitor: Any?
     private var swipeMonitor: Any?
     private var swipeAccumulatedX: CGFloat = 0
     private var swipeTriggeredInGesture: Bool = false
 
-    private var currentSize: CGSize = CGSize(width: 268, height: 34)
+    private let panelSize = NotchRootView.panelSize
+    private var interactiveRegions: [NotchInteractiveRegion] = []
+    private var mouseMoveGlobalMonitor: Any?
+    private var mouseMoveLocalMonitor: Any?
 
     public init(
         store: VelaStore,
@@ -37,14 +43,14 @@ public final class NotchWindowController {
         self.store = store
         self.displayManager = displayManager
 
-        var sizeUpdater: ((CGSize) -> Void)?
+        var regionsUpdater: (([NotchInteractiveRegion]) -> Void)?
         let rootView = NotchRootView(
             store: store,
             displayManager: displayManager,
             shortcutLabel: shortcutLabel,
             onOpenDetailedCleaner: onOpenDetailedCleaner,
-            onPreferredSizeChange: { newSize in
-                sizeUpdater?(newSize)
+            onInteractiveRegionsChange: { regions in
+                regionsUpdater?(regions)
             }
         )
         self.hostingView = NSHostingView(rootView: rootView)
@@ -53,7 +59,7 @@ public final class NotchWindowController {
         self.hostingView.wantsLayer = true
         self.hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let initialRect = NSRect(x: 0, y: 0, width: currentSize.width, height: currentSize.height)
+        let initialRect = NSRect(origin: .zero, size: NotchRootView.panelSize)
         let panel = NotchPanel(
             contentRect: initialRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -67,13 +73,13 @@ public final class NotchWindowController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.isMovable = false
         panel.hidesOnDeactivate = false
-        panel.ignoresMouseEvents = false
+        panel.ignoresMouseEvents = true // click-through until the mouse is over a visible region
         panel.contentView = hostingView
 
         self.panel = panel
 
-        sizeUpdater = { [weak self] newSize in
-            self?.updatePanelSize(newSize)
+        regionsUpdater = { [weak self] regions in
+            self?.setInteractiveRegions(regions)
         }
 
         displayManager.onDisplayChanged = { [weak self] in
@@ -82,6 +88,7 @@ public final class NotchWindowController {
 
         repositionOnActiveDisplay()
         observeDisplayMode()
+        installMouseTransparencyMonitors()
     }
 
     public func show() {
@@ -89,31 +96,62 @@ public final class NotchWindowController {
         panel.orderFrontRegardless()
     }
 
-    public func updatePanelSize(_ size: CGSize) {
-        let clamped = CGSize(width: max(180, ceil(size.width)), height: max(28, ceil(size.height)))
-        guard abs(clamped.width - currentSize.width) > 0.5 || abs(clamped.height - currentSize.height) > 0.5 else {
-            return
-        }
-        currentSize = clamped
-        repositionOnActiveDisplay()
-    }
-
     public func repositionOnActiveDisplay() {
         guard let screen = displayManager.activeScreen else { return }
         let screenFrame = screen.frame
-        let originX = round(screenFrame.midX - currentSize.width / 2)
-        let originY = screenFrame.maxY - currentSize.height
-        panel.setFrame(
-            NSRect(x: originX, y: originY, width: currentSize.width, height: currentSize.height),
-            display: true
-        )
-        hostingView.frame = NSRect(origin: .zero, size: currentSize)
+        let width = min(panelSize.width, screenFrame.width)
+        let originX = round(screenFrame.midX - width / 2)
+        let originY = screenFrame.maxY - panelSize.height
+        panel.setFrame(NSRect(x: originX, y: originY, width: width, height: panelSize.height), display: true)
+        hostingView.frame = NSRect(origin: .zero, size: CGSize(width: width, height: panelSize.height))
+        updateMouseTransparency()
+    }
+
+    // MARK: Click-through for the transparent part of the fixed-size panel
+
+    private func setInteractiveRegions(_ regions: [NotchInteractiveRegion]) {
+        guard regions != interactiveRegions else { return }
+        interactiveRegions = regions
+        updateMouseTransparency()
+    }
+
+    /// Visible regions in screen coordinates (AppKit, bottom-left origin).
+    private func interactiveScreenRects() -> [NSRect] {
+        let f = panel.frame
+        return interactiveRegions.map {
+            NSRect(x: f.midX + $0.centerOffset - $0.width / 2, y: f.maxY - $0.top - $0.height, width: $0.width, height: $0.height)
+        }
+    }
+
+    private func isPointInteractive(_ point: NSPoint) -> Bool {
+        interactiveScreenRects().contains { $0.contains(point) }
+    }
+
+    /// The panel only receives mouse events while the cursor is over the notch / card; elsewhere clicks fall through.
+    /// Never flips while a button is held so an in-progress click or drag (e.g. hub resize) is not interrupted.
+    private func updateMouseTransparency() {
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        let ignore = !isPointInteractive(NSEvent.mouseLocation)
+        if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
+    }
+
+    private func installMouseTransparencyMonitors() {
+        // Global monitor sees moves over other apps (panel is click-through there); local sees moves over the panel.
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp]
+        mouseMoveGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.updateMouseTransparency() }
+        }
+        mouseMoveLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.updateMouseTransparency()
+            return event
+        }
     }
 
     private func observeDisplayMode() {
         withObservationTracking {
             _ = store.displayMode
             _ = store.isNotchHidden
+            _ = store.isNowPlayingCardOpen
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncWindowFocusMode()
@@ -122,7 +160,32 @@ public final class NotchWindowController {
         }
     }
 
+    /// Now Playing card: click anywhere outside the panel or press Esc to close (collapsed mode only).
+    private func syncNowPlayingDismissMonitors() {
+        let wantsMonitors = store.isNowPlayingCardOpen && store.displayMode == .collapsed && !store.isNotchHidden
+        if wantsMonitors {
+            if nowPlayingClickMonitor == nil {
+                nowPlayingClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.store.isNowPlayingCardOpen else { return }
+                        if !self.isPointInteractive(NSEvent.mouseLocation) { self.store.isNowPlayingCardOpen = false }
+                    }
+                }
+            }
+            if nowPlayingEscMonitor == nil {
+                nowPlayingEscMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    guard event.keyCode == 53 else { return }
+                    Task { @MainActor [weak self] in self?.store.isNowPlayingCardOpen = false }
+                }
+            }
+        } else {
+            if let m = nowPlayingClickMonitor { NSEvent.removeMonitor(m); nowPlayingClickMonitor = nil }
+            if let m = nowPlayingEscMonitor { NSEvent.removeMonitor(m); nowPlayingEscMonitor = nil }
+        }
+    }
+
     private func syncWindowFocusMode() {
+        defer { syncNowPlayingDismissMonitors() }
         if store.isNotchHidden {
             panel.allowsKeyFocus = false
             panel.orderOut(nil)
@@ -193,7 +256,7 @@ public final class NotchWindowController {
             Task { @MainActor [weak self] in
                 guard let self, self.store.displayMode == .expandedHub else { return }
                 let mouseLocation = NSEvent.mouseLocation
-                if !self.panel.frame.contains(mouseLocation) {
+                if !self.isPointInteractive(mouseLocation) {
                     self.store.collapse()
                 }
             }

@@ -35,6 +35,13 @@ if [ -f "$ROOT_DIR/Resources/VelaIcon.png" ]; then
 fi
 cp -R "$ROOT_DIR/Resources/hooks" "$APP_BUNDLE/Contents/Resources/hooks"
 
+# Now Playing helper: loaded into Apple's /usr/bin/perl at runtime (MediaRemote only answers Apple platform binaries).
+echo "Compiling VelaNowPlaying.dylib..."
+clang -dynamiclib -Os -arch arm64 -fobjc-arc -framework Foundation -Wl,-dead_strip \
+  "$ROOT_DIR/Helpers/NowPlayingHelper/VelaNowPlaying.m" \
+  -o "$APP_BUNDLE/Contents/Resources/VelaNowPlaying.dylib"
+strip -x "$APP_BUNDLE/Contents/Resources/VelaNowPlaying.dylib"
+
 chmod +x "$APP_BUNDLE/Contents/MacOS/Vela" "$APP_BUNDLE/Contents/MacOS/vela-notify"
 
 echo "Signing Vela.app (ad-hoc)..."
