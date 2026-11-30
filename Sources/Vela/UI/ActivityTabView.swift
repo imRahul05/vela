@@ -64,6 +64,11 @@ struct ActivityTabView: View {
                                 },
                                 onResumeHandoffInTerminal: {
                                     store.resumeHandoffInTerminal(for: event.sessionId)
+                                },
+                                onDismiss: {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        store.dismissActivityEvent(event)
+                                    }
                                 }
                             )
                         }
@@ -329,6 +334,7 @@ private struct EventRowCard: View {
     let onCancelHandoff: () -> Void
     let onCopyHandoffResult: () -> Void
     let onResumeHandoffInTerminal: () -> Void
+    let onDismiss: () -> Void
 
     @State private var isHovered = false
     @State private var isShowingHandoffPicker = false
@@ -526,6 +532,22 @@ private struct EventRowCard: View {
                     }
                     .buttonStyle(.plain)
                     .help("Open \(url.absoluteString)")
+                }
+
+                if isHovered && event.status != .working {
+                    Button {
+                        onDismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .frame(width: 18, height: 18)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss card")
+                    .transition(.opacity)
                 }
             }
         }

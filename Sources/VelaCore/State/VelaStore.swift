@@ -2006,6 +2006,16 @@ public final class VelaStore {
         }
     }
 
+    public func dismissActivityEvent(_ event: AgentEvent) {
+        events.removeAll { $0.id == event.id || $0.sessionId == event.sessionId }
+        sessions.removeValue(forKey: event.sessionId)
+        handoffResultsBySessionId.removeValue(forKey: event.sessionId)
+        liveHandoffOutputBySessionId.removeValue(forKey: event.sessionId)
+        if activeAlert?.id == event.id {
+            dismissActiveAlert()
+        }
+    }
+
     public func sendDemoAlert() {
         let demo = AgentEvent(
             sessionId: "demo-\(UUID().uuidString.prefix(6))",

@@ -233,6 +233,30 @@ struct NotchRootView: View {
         isFloatingPill ? bottomCornerRadius : 0
     }
 
+    private var notchEarRadius: CGFloat {
+        store.notchShapeStyle == .notch ? 10 : 0
+    }
+
+    private var ambientRimColor: Color {
+        if store.isRecordingMeeting {
+            return Color(hex: "#F87171")
+        }
+        if store.isFocusTimerRunning {
+            return store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24")
+        }
+        if !store.activeLiveSessions.isEmpty, let hex = collapsedLiveBots.first?.accentHex {
+            return Color(hex: hex)
+        }
+        if store.shouldShowUpdateBanner {
+            return Color(hex: "#34D399")
+        }
+        return .white
+    }
+
+    private var totalPanelWidth: CGFloat {
+        targetWidth + notchEarRadius * 2
+    }
+
     private var totalPanelHeight: CGFloat {
         targetHeight + floatingTopOffset
     }
@@ -242,13 +266,14 @@ struct NotchRootView: View {
     }
 
     var body: some View {
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: topCornerRadius,
-            bottomLeadingRadius: bottomCornerRadius,
-            bottomTrailingRadius: bottomCornerRadius,
-            topTrailingRadius: topCornerRadius,
-            style: .continuous
+        let shape = NotchEarShape(
+            topEarRadius: notchEarRadius,
+            topCornerRadius: topCornerRadius,
+            bottomCornerRadius: bottomCornerRadius
         )
+        let rimTopOpacity: Double = store.displayMode == .collapsed
+            ? (hasActiveStatus ? 0.36 : (isHoveringCollapsed ? 0.18 : 0.06))
+            : (hasActiveStatus ? 0.28 : 0.16)
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -272,13 +297,21 @@ struct NotchRootView: View {
                     .scaleEffect(store.displayMode == .expandedHub ? 1 : 0.97, anchor: .top)
                     .allowsHitTesting(store.displayMode == .expandedHub)
             }
-            .frame(width: targetWidth, height: targetHeight, alignment: .top)
+            .padding(.horizontal, notchEarRadius)
+            .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
             .background(shape.fill(Color.black))
             .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
-                    Color.white.opacity(store.displayMode == .collapsed ? (isHoveringCollapsed ? 0.14 : 0.04) : 0.11),
-                    lineWidth: 0.75
+                    LinearGradient(
+                        colors: [
+                            ambientRimColor.opacity(rimTopOpacity),
+                            Color.white.opacity(store.displayMode == .collapsed ? 0.04 : 0.07)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.9
                 )
             )
             .overlay(
@@ -288,10 +321,12 @@ struct NotchRootView: View {
                     chargeProgress: store.displayMode == .collapsed ? nil : store.chargingEdgeProgress,
                     surgeTrigger: store.chargingSurgeCount
                 )
+                .padding(.horizontal, notchEarRadius)
             )
             .overlay(alignment: .bottomTrailing) {
                 if store.displayMode == .expandedHub {
                     resizeCornerHandle
+                        .padding(.trailing, notchEarRadius)
                 }
             }
             .shadow(
@@ -317,13 +352,13 @@ struct NotchRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
-            onPreferredSizeChange(CGSize(width: targetWidth, height: totalPanelHeight))
+            onPreferredSizeChange(CGSize(width: totalPanelWidth, height: totalPanelHeight))
         }
-        .onChange(of: targetWidth) { _, newW in
+        .onChange(of: totalPanelWidth) { _, newW in
             onPreferredSizeChange(CGSize(width: newW, height: totalPanelHeight))
         }
         .onChange(of: totalPanelHeight) { _, newH in
-            onPreferredSizeChange(CGSize(width: targetWidth, height: newH))
+            onPreferredSizeChange(CGSize(width: totalPanelWidth, height: newH))
         }
     }
 
@@ -788,39 +823,43 @@ struct NotchRootView: View {
                 .padding(.horizontal, 14)
             }
 
-            // Segmented Pill Navigation + direct `+` Plugins picker button
+            // Segmented Pill Navigation (scrollable when dense/compact) + pinned `+` Plugins button
             let isDenseTabs = store.visibleTabs.count >= 6
             HStack(spacing: isDenseTabs ? 3 : 4) {
-                ForEach(store.visibleTabs) { tab in
-                    let isSelected = store.selectedTab == tab
-                    Button {
-                        withAnimation(.snappy(duration: 0.22)) {
-                            store.selectedTab = tab
-                            if tab == .browsers && store.activeTabPeekEnabled {
-                                store.refreshActiveTabsOnDemand()
-                            } else if tab == .ports {
-                                Task { await store.refreshListeningPorts() }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: isDenseTabs ? 3 : 4) {
+                        ForEach(store.visibleTabs) { tab in
+                            let isSelected = store.selectedTab == tab
+                            Button {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    store.selectedTab = tab
+                                    if tab == .browsers && store.activeTabPeekEnabled {
+                                        store.refreshActiveTabsOnDemand()
+                                    } else if tab == .ports {
+                                        Task { await store.refreshListeningPorts() }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: isDenseTabs ? 3.5 : 5) {
+                                    Image(systemName: tab.sfSymbol)
+                                        .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
+                                    Text(tab.rawValue)
+                                        .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                                .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                                .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
+                                .padding(.horizontal, isDenseTabs ? 7 : 10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             }
+                            .buttonStyle(.plain)
                         }
-                    } label: {
-                        HStack(spacing: isDenseTabs ? 3.5 : 5) {
-                            Image(systemName: tab.sfSymbol)
-                                .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
-                            Text(tab.rawValue)
-                                .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .padding(.horizontal, isDenseTabs ? 4 : 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                 }
 
                 Button {
@@ -1271,5 +1310,64 @@ struct NotchRootView: View {
             }
         }
         .help("Drag to resize Notch • Double-click to reset")
+    }
+}
+
+/// Custom hardware-inspired Notch shape with smooth outward-flaring concave top ears
+/// for `.notch` style, cleanly falling back to `UnevenRoundedRectangle` for `.square` and `.pill`.
+private struct NotchEarShape: InsettableShape {
+    let topEarRadius: CGFloat
+    let topCornerRadius: CGFloat
+    let bottomCornerRadius: CGFloat
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> some InsettableShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        guard topEarRadius > 0, r.width > topEarRadius * 2 + 12, r.height > topEarRadius + 8 else {
+            return UnevenRoundedRectangle(
+                topLeadingRadius: max(0, topCornerRadius - insetAmount),
+                bottomLeadingRadius: max(0, bottomCornerRadius - insetAmount),
+                bottomTrailingRadius: max(0, bottomCornerRadius - insetAmount),
+                topTrailingRadius: max(0, topCornerRadius - insetAmount),
+                style: .continuous
+            ).path(in: r)
+        }
+
+        let ear = min(topEarRadius, r.height * 0.35)
+        let br = min(bottomCornerRadius, min((r.width - ear * 2) * 0.45, r.height - ear))
+
+        var p = Path()
+        // Top-left outward flare
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(
+            to: CGPoint(x: r.minX + ear, y: r.minY + ear),
+            control: CGPoint(x: r.minX + ear, y: r.minY)
+        )
+        // Left vertical edge -> bottom-left rounded corner
+        p.addLine(to: CGPoint(x: r.minX + ear, y: r.maxY - br))
+        p.addQuadCurve(
+            to: CGPoint(x: r.minX + ear + br, y: r.maxY),
+            control: CGPoint(x: r.minX + ear, y: r.maxY)
+        )
+        // Bottom edge -> bottom-right rounded corner
+        p.addLine(to: CGPoint(x: r.maxX - ear - br, y: r.maxY))
+        p.addQuadCurve(
+            to: CGPoint(x: r.maxX - ear, y: r.maxY - br),
+            control: CGPoint(x: r.maxX - ear, y: r.maxY)
+        )
+        // Right vertical edge -> top-right outward flare
+        p.addLine(to: CGPoint(x: r.maxX - ear, y: r.minY + ear))
+        p.addQuadCurve(
+            to: CGPoint(x: r.maxX, y: r.minY),
+            control: CGPoint(x: r.maxX - ear, y: r.minY)
+        )
+        p.closeSubpath()
+        return p
     }
 }

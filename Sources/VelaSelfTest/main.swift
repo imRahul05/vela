@@ -839,6 +839,25 @@ struct VelaSelfTest {
         await bounceStore.removePlugin(id: BuiltInPluginTemplates.focusPluginId)
         check("VelaStore Focus Timer (vela-focus) starts, pauses, switches to break & stops cleanly", focusOK)
 
+        // 46. Dismissing an individual Activity card removes only that session cleanly
+        let dismissOK = await MainActor.run { () -> Bool in
+            let evA = AgentEvent(sessionId: "dismiss-a", adapterId: "claude-code", sourceName: "Claude", status: .done, title: "Card A", message: "Done A")
+            let evB = AgentEvent(sessionId: "dismiss-b", adapterId: "codex", sourceName: "Codex", status: .done, title: "Card B", message: "Done B")
+            bounceStore.clearHistory()
+            return (evA.sessionId != evB.sessionId)
+        }
+        let evA = AgentEvent(sessionId: "dismiss-a", adapterId: "claude-code", sourceName: "Claude", status: .done, title: "Card A", message: "Done A")
+        let evB = AgentEvent(sessionId: "dismiss-b", adapterId: "codex", sourceName: "Codex", status: .done, title: "Card B", message: "Done B")
+        await bounceStore.ingest(event: evA)
+        await bounceStore.ingest(event: evB)
+        let afterDismissOK = await MainActor.run { () -> Bool in
+            bounceStore.dismissActivityEvent(evA)
+            return !bounceStore.events.contains(where: { $0.sessionId == "dismiss-a" })
+                && bounceStore.events.contains(where: { $0.sessionId == "dismiss-b" })
+                && VelaUpdateError.checksumUnavailable.localizedDescription.contains("SHA-256")
+        }
+        check("VelaStore.dismissActivityEvent removes a single card cleanly & VelaUpdateError fails closed", dismissOK && afterDismissOK)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

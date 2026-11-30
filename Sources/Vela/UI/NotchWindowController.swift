@@ -206,7 +206,7 @@ public final class NotchWindowController {
                 return nil
             }
 
-            // ⌘1...⌘7 -> jump directly to tab 1...7 (never conflicts with text editing)
+            // ⌘1...⌘9 -> jump directly to tab 1...9 (never conflicts with text editing)
             if flags == .command {
                 let numberKeyMap: [UInt16: Int] = [
                     18: 0, // 1
@@ -215,7 +215,9 @@ public final class NotchWindowController {
                     21: 3, // 4
                     23: 4, // 5
                     22: 5, // 6
-                    26: 6  // 7
+                    26: 6, // 7
+                    28: 7, // 8
+                    25: 8  // 9
                 ]
                 if let tabIndex = numberKeyMap[event.keyCode] {
                     Task { @MainActor [weak self] in

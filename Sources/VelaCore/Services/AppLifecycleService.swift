@@ -29,6 +29,7 @@ public struct VelaUpdateInfo: Sendable, Equatable {
 }
 
 public enum VelaUpdateError: LocalizedError, Sendable {
+    case checksumUnavailable
     case checksumMismatch
     case mountFailed
     case missingAppInDMG
@@ -36,6 +37,7 @@ public enum VelaUpdateError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
+        case .checksumUnavailable: return "Could not fetch SHA-256 checksum — opened GitHub Releases safely instead."
         case .checksumMismatch: return "SHA-256 verification failed for downloaded DMG."
         case .mountFailed: return "Could not mount Vela.dmg."
         case .missingAppInDMG: return "Vela.app was not found inside the downloaded DMG."
@@ -176,17 +178,22 @@ public final class AppLifecycleService: Sendable {
             return .failure(error)
         }
 
-        // Verify SHA-256 checksum when `.sha256` asset is available
+        // Fail-closed SHA-256 verification: never mount or install an unverified DMG
         onProgress("Verifying SHA-256 checksum…")
-        if let (shaData, shaResp) = try? await URLSession.shared.data(from: info.sha256URL),
-           let http = shaResp as? HTTPURLResponse,
-           (200...299).contains(http.statusCode),
-           let shaText = String(data: shaData, encoding: .utf8),
-           !shaText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            guard Self.verifySHA256(fileURL: dmgDest, expectedHashLine: shaText) else {
-                try? fm.removeItem(at: tempDir)
-                return .failure(VelaUpdateError.checksumMismatch)
+        guard let (shaData, shaResp) = try? await URLSession.shared.data(from: info.sha256URL),
+              let http = shaResp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let shaText = String(data: shaData, encoding: .utf8),
+              !shaText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            try? fm.removeItem(at: tempDir)
+            await MainActor.run {
+                _ = NSWorkspace.shared.open(info.releaseURL)
             }
+            return .failure(VelaUpdateError.checksumUnavailable)
+        }
+        guard Self.verifySHA256(fileURL: dmgDest, expectedHashLine: shaText) else {
+            try? fm.removeItem(at: tempDir)
+            return .failure(VelaUpdateError.checksumMismatch)
         }
 
         let currentAppURL = Bundle.main.bundleURL
@@ -223,20 +230,33 @@ public final class AppLifecycleService: Sendable {
         }
         _ = await Self.runHdiutil(["detach", mountPoint.path, "-quiet"])
 
-        // Spawn detached swap + relaunch script
+        // Spawn detached backup-and-rollback swap + relaunch script with shell-safe single-quoted paths
         onProgress("Relaunching Vela v\(info.latestVersion)…")
         let pid = ProcessInfo.processInfo.processIdentifier
+        let backupApp = parentDir.appendingPathComponent("Vela.app.bak-\(UUID().uuidString.prefix(6))")
+        let qCurrent = Self.shellSingleQuote(currentAppURL.path)
+        let qStaged = Self.shellSingleQuote(stagedApp.path)
+        let qBackup = Self.shellSingleQuote(backupApp.path)
+        let qTemp = Self.shellSingleQuote(tempDir.path)
         let swapScript = """
         #!/usr/bin/env bash
         for i in {1..40}; do
           kill -0 \(pid) 2>/dev/null || break
           sleep 0.15
         done
-        rm -rf "\(currentAppURL.path)"
-        mv "\(stagedApp.path)" "\(currentAppURL.path)"
-        xattr -dr com.apple.quarantine "\(currentAppURL.path)" 2>/dev/null || true
-        rm -rf "\(tempDir.path)"
-        open "\(currentAppURL.path)"
+        if mv \(qCurrent) \(qBackup); then
+          if mv \(qStaged) \(qCurrent); then
+            rm -rf \(qBackup)
+          else
+            mv \(qBackup) \(qCurrent)
+            rm -rf \(qStaged)
+          fi
+        else
+          rm -rf \(qStaged)
+        fi
+        xattr -dr com.apple.quarantine \(qCurrent) 2>/dev/null || true
+        rm -rf \(qTemp)
+        open \(qCurrent)
         """
         let scriptURL = tempDir.appendingPathComponent("swap.sh")
         do {
@@ -258,6 +278,10 @@ public final class AppLifecycleService: Sendable {
             NSApp.terminate(nil)
         }
         return .success("Updating to Vela v\(info.latestVersion)…")
+    }
+
+    private static func shellSingleQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private static func runHdiutil(_ arguments: [String]) async -> Bool {
