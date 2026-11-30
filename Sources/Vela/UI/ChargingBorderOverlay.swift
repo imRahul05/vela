@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Contained, zero-overflow charging border system that traces the exact active notch geometry
 /// (concave ears for `.notch`, crisp corners for `.square`, full pill for `.pill`) in lockstep
-/// with SwiftUI's morph spring — zero drift during width/height transitions.
+/// with SwiftUI's morph spring — completely steady, zero shaking, 0% CPU.
 struct ChargingBorderOverlay: View {
     let topEarRadius: CGFloat
     let topCornerRadius: CGFloat
@@ -10,17 +10,7 @@ struct ChargingBorderOverlay: View {
     let isThunderActive: Bool
     let chargeProgress: Double?
     let surgeTrigger: Int
-    var isFullyCharged: Bool = false
-
-    @State private var surgePulse: Double = 0
-
-    private var thunderBaseColor: Color {
-        isFullyCharged ? Color(hex: "#10B981") : Color(hex: "#2563EB")
-    }
-
-    private var thunderGlowColor: Color {
-        isFullyCharged ? Color(hex: "#34D399") : Color(hex: "#38BDF8")
-    }
+    var batteryLevel: Int? = nil
 
     private var trackShape: NotchChargeTrackShape {
         NotchChargeTrackShape(
@@ -30,79 +20,39 @@ struct ChargingBorderOverlay: View {
         )
     }
 
+    private var dynamicChargeColor: Color {
+        let pct = batteryLevel ?? Int((chargeProgress ?? 1.0) * 100)
+        if pct >= 50 { return Color(hex: "#34D399") }
+        if pct > 20 { return Color(hex: "#FBBF24") }
+        return Color(hex: "#F87171")
+    }
+
     var body: some View {
         ZStack {
             // 1. Static percentage-based edge progress indicator (0% CPU, shown while charging < 100%)
             if let progress = chargeProgress, !isThunderActive {
-                let fillColor: Color = progress < 0.20 ? Color(hex: "#FBBF24") : Color(hex: "#38BDF8")
                 trackShape
                     .trim(from: 0, to: CGFloat(min(max(progress, 0.02), 1.0)))
                     .stroke(
-                        LinearGradient(
-                            colors: [fillColor.opacity(0.65), Color(hex: "#7DD3FC"), Color.white.opacity(0.92)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+                        dynamicChargeColor.opacity(0.75),
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
                     )
                     .animation(.easeInOut(duration: 0.45), value: progress)
                     .transition(.opacity)
             }
 
-            // 2. Brief ~4.5s plug-in electric pulse strictly locked to the exact notch contour
+            // 2. Calm, steady dynamic-color rim glow during the ~4.5s plug-in moment (no shaking/racing)
             if isThunderActive {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                    let t = timeline.date.timeIntervalSinceReferenceDate
-                    let phase = (t * 0.68).truncatingRemainder(dividingBy: 1.0)
-                    let span: CGFloat = 0.34
-                    let startA = CGFloat(phase)
-                    let endA = min(1.0, startA + span)
-                    let wrapEnd = max(0.0, (startA + span) - 1.0)
-
-                    ZStack {
-                        // Subtle charged rim track
-                        trackShape
-                            .stroke(
-                                thunderBaseColor.opacity(0.42 + surgePulse * 0.35),
-                                style: StrokeStyle(lineWidth: 2.4 + surgePulse * 0.7, lineCap: .round, lineJoin: .round)
-                            )
-
-                        // Primary traveling electric glow + crisp white core
-                        electricArc(from: startA, to: endA)
-                        if wrapEnd > 0.01 {
-                            electricArc(from: 0, to: wrapEnd)
-                        }
-                    }
-                }
-                .allowsHitTesting(false)
-                .transition(.opacity)
+                trackShape
+                    .stroke(
+                        dynamicChargeColor.opacity(0.65),
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                    )
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
             }
         }
         .allowsHitTesting(false)
-        .onChange(of: surgeTrigger) { _, _ in
-            surgePulse = 1.0
-            withAnimation(.easeOut(duration: 0.8)) {
-                surgePulse = 0.0
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func electricArc(from start: CGFloat, to end: CGFloat) -> some View {
-        trackShape
-            .trim(from: start, to: end)
-            .stroke(
-                thunderGlowColor.opacity(0.92),
-                style: StrokeStyle(lineWidth: 3.0, lineCap: .round, lineJoin: .round)
-            )
-            .blur(radius: 1.4)
-
-        trackShape
-            .trim(from: start, to: end)
-            .stroke(
-                Color.white.opacity(0.96),
-                style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
-            )
     }
 }
 
@@ -172,157 +122,70 @@ struct NotchChargeTrackShape: Shape {
     }
 }
 
-/// Dynamic-Island-style charging drop-down shown briefly (~4.5s) below the collapsed hardware notch on plug-in.
-/// Pure SwiftUI vector shapes & springs — ~0 KB size impact and 0% CPU once dismissed.
+/// Compact, steady full-width dotted progress strip shown briefly (~4.5s) in the subtle bottom
+/// extension below the collapsed hardware notch when the charger is plugged in.
+/// Lights up sequentially left-to-right across the entire notch width with dynamic percentage colors.
 struct ChargingDropDownView: View {
     let batteryLevel: Int?
-    let timeToFullMinutes: Int?
     let surgeTrigger: Int
-    let animateMotion: Bool
 
-    @State private var animatedFraction: CGFloat = 0
-    @State private var shimmerPhase: CGFloat = -0.35
+    @State private var litDotCount: Int = 0
+
+    private let totalDots = 24
 
     private var clampedPercent: Int {
         min(100, max(0, batteryLevel ?? 100))
     }
 
-    private var targetFraction: CGFloat {
-        CGFloat(clampedPercent) / 100.0
+    private var targetDots: Int {
+        max(1, Int(round((Double(clampedPercent) / 100.0) * Double(totalDots))))
     }
 
-    private var isFull: Bool {
-        clampedPercent >= 100
-    }
-
-    private var isLow: Bool {
-        clampedPercent <= 20
-    }
-
-    private var barColors: [Color] {
-        if isFull {
-            return [Color(hex: "#10B981"), Color(hex: "#34D399"), Color(hex: "#6EE7B7")]
+    private var activeDotColor: Color {
+        if clampedPercent >= 50 {
+            return Color(hex: "#34D399") // Crisp emerald green (full green at 100%)
         }
-        if isLow {
-            return [Color(hex: "#F97316"), Color(hex: "#FBBF24")]
+        if clampedPercent > 20 {
+            return Color(hex: "#FBBF24") // Warm amber
         }
-        return [Color(hex: "#10B981"), Color(hex: "#34D399"), Color(hex: "#38BDF8")]
-    }
-
-    private var glowColor: Color {
-        if isFull { return Color(hex: "#34D399") }
-        if isLow { return Color(hex: "#F59E0B") }
-        return Color(hex: "#34D399")
-    }
-
-    private var formattedTimeLeft: String? {
-        guard !isFull, let mins = timeToFullMinutes, mins > 0 else { return nil }
-        let hours = mins / 60
-        let rem = mins % 60
-        if hours > 0 {
-            return rem > 0 ? "\(hours)h \(rem)m left" : "\(hours)h left"
-        }
-        return "\(mins)m left"
+        return Color(hex: "#F87171") // Low-battery coral red
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 7) {
-                NotchBotDoodleView(
-                    status: .working,
-                    accentHex: "#34D399",
-                    compact: false,
-                    isCharging: true,
-                    animateMotion: animateMotion
-                )
+        HStack(spacing: 0) {
+            ForEach(0..<totalDots, id: \.self) { index in
+                let isLit = index < litDotCount
+                Circle()
+                    .fill(isLit ? activeDotColor : Color.white.opacity(0.14))
+                    .frame(width: 4.5, height: 4.5)
+                    .shadow(color: isLit ? activeDotColor.opacity(0.65) : .clear, radius: 2.5)
+                    .animation(
+                        .easeOut(duration: 0.18).delay(Double(index) * 0.025),
+                        value: litDotCount
+                    )
 
-                HStack(spacing: 4) {
-                    Text(isFull ? "Fully Charged" : "Charging")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(isFull ? Color(hex: "#6EE7B7") : .white.opacity(0.92))
-                        .lineLimit(1)
-
-                    if let timeLeft = formattedTimeLeft {
-                        Text("· \(timeLeft)")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.48))
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 6)
-
-                HStack(spacing: 3) {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 9.5, weight: .black))
-                        .foregroundStyle(glowColor)
-                        .shadow(color: glowColor.opacity(0.75), radius: 3)
-
-                    Text("\(clampedPercent)%")
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(isFull ? Color(hex: "#6EE7B7") : .white)
-                        .fixedSize()
+                if index < totalDots - 1 {
+                    Spacer(minLength: 2)
                 }
             }
-
-            // Sleek animated progress bar
-            GeometryReader { geo in
-                let fillWidth = max(6, geo.size.width * animatedFraction)
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.11))
-
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: barColors,
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: fillWidth)
-                        .overlay(
-                            // Subtle charging energy sweep across the filled bar
-                            GeometryReader { fillGeo in
-                                LinearGradient(
-                                    colors: [.clear, Color.white.opacity(isFull ? 0.38 : 0.55), .clear],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                                .frame(width: max(24, fillGeo.size.width * 0.28))
-                                .offset(x: shimmerPhase * fillGeo.size.width)
-                            }
-                            .clipShape(Capsule())
-                        )
-                        .shadow(color: glowColor.opacity(isFull ? 0.7 : 0.55), radius: isFull ? 5 : 4)
-                }
-            }
-            .frame(height: 5.5)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 2)
-        .padding(.bottom, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .onAppear {
-            triggerFillAnimation()
+            animateDots()
         }
         .onChange(of: surgeTrigger) { _, _ in
-            triggerFillAnimation()
+            animateDots()
         }
         .onChange(of: clampedPercent) { _, _ in
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
-                animatedFraction = targetFraction
-            }
+            litDotCount = targetDots
         }
     }
 
-    private func triggerFillAnimation() {
-        animatedFraction = 0.04
-        shimmerPhase = -0.35
-        withAnimation(.spring(response: 0.72, dampingFraction: 0.84).delay(0.06)) {
-            animatedFraction = targetFraction
-        }
-        withAnimation(.easeInOut(duration: 1.55).repeatCount(2, autoreverses: false).delay(0.35)) {
-            shimmerPhase = 1.25
+    private func animateDots() {
+        litDotCount = 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            litDotCount = targetDots
         }
     }
 }
