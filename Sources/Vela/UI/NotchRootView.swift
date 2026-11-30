@@ -541,25 +541,22 @@ struct NotchRootView: View {
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                // 1. Collapsed micro-wings (fades out cleanly while Battery Fill or Universal Dictation is active)
-                collapsedOverlay
-                    .frame(width: targetWidth, height: notchHeight)
-                    .opacity(store.displayMode == .collapsed && !isShowingChargingDropDown && !isShowingDictationDropDown ? 1 : 0)
-                    .allowsHitTesting(store.displayMode == .collapsed && !isShowingChargingDropDown && !isShowingDictationDropDown)
-
-                // 2. Compact toast alert (fixed inner width prevents text reflow during spring morph)
-                compactAlertContent
-                    .frame(width: compactAlertWidth, alignment: .top)
-                    .opacity(store.displayMode == .compactAlert ? 1 : 0)
-                    .scaleEffect(store.displayMode == .compactAlert ? 1 : 0.96, anchor: .top)
-                    .allowsHitTesting(store.displayMode == .compactAlert)
-
-                // 3. Expanded hub (fixed inner width prevents text jump/reflow during spring morph)
-                expandedHubContent
-                    .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
-                    .opacity(store.displayMode == .expandedHub ? 1 : 0)
-                    .scaleEffect(store.displayMode == .expandedHub ? 1 : 0.97, anchor: .top)
-                    .allowsHitTesting(store.displayMode == .expandedHub)
+                switch store.displayMode {
+                case .collapsed:
+                    // 1. Collapsed micro-wings (ONLY mounted in collapsed mode so 612pt expanded hub never fights panel width)
+                    if !isShowingChargingDropDown && !isShowingDictationDropDown {
+                        collapsedOverlay
+                            .frame(width: targetWidth, height: notchHeight)
+                    }
+                case .compactAlert:
+                    // 2. Compact toast alert
+                    compactAlertContent
+                        .frame(width: compactAlertWidth, alignment: .top)
+                case .expandedHub:
+                    // 3. Expanded hub
+                    expandedHubContent
+                        .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
+                }
             }
             .padding(.horizontal, notchEarRadius)
             .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)

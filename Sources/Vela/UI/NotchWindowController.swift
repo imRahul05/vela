@@ -48,6 +48,8 @@ public final class NotchWindowController {
             }
         )
         self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingView.sizingOptions = []
+        self.hostingView.autoresizingMask = [.width, .height]
         self.hostingView.wantsLayer = true
         self.hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
@@ -105,6 +107,7 @@ public final class NotchWindowController {
             NSRect(x: originX, y: originY, width: currentSize.width, height: currentSize.height),
             display: true
         )
+        hostingView.frame = NSRect(origin: .zero, size: currentSize)
     }
 
     private func observeDisplayMode() {
