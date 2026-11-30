@@ -100,7 +100,7 @@ struct ChargingBorderOverlay: View {
 /// Open contour tracing the exact left, bottom, and right edge of `NotchEarShape`
 /// (including outward-flaring concave top ears in `.notch` mode, sharp corners in `.square`,
 /// and full rounded contour in `.pill`).
-private struct NotchChargeTrackShape: Shape {
+struct NotchChargeTrackShape: Shape {
     let topEarRadius: CGFloat
     let topCornerRadius: CGFloat
     let bottomCornerRadius: CGFloat

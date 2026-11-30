@@ -234,7 +234,7 @@ struct NotchRootView: View {
     }
 
     private var notchEarRadius: CGFloat {
-        store.notchShapeStyle == .notch ? 10 : 0
+        store.notchShapeStyle == .notch ? 6 : 0
     }
 
     private var ambientRimColor: Color {
@@ -302,16 +302,21 @@ struct NotchRootView: View {
             .background(shape.fill(Color.black))
             .clipShape(shape)
             .overlay(
-                shape.strokeBorder(
+                NotchChargeTrackShape(
+                    topEarRadius: notchEarRadius,
+                    topCornerRadius: topCornerRadius,
+                    bottomCornerRadius: bottomCornerRadius
+                )
+                .stroke(
                     LinearGradient(
                         colors: [
-                            ambientRimColor.opacity(rimTopOpacity),
-                            Color.white.opacity(store.displayMode == .collapsed ? 0.04 : 0.07)
+                            Color.white.opacity(store.displayMode == .collapsed ? 0.04 : 0.08),
+                            ambientRimColor.opacity(rimTopOpacity * 0.72)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.9
+                    style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
                 )
             )
             .overlay(
@@ -332,10 +337,10 @@ struct NotchRootView: View {
             }
             .shadow(
                 color: store.showsThunderBurst
-                    ? Color(hex: "#38BDF8").opacity(store.displayMode == .collapsed ? 0.34 : 0.42)
-                    : Color.black.opacity(store.displayMode == .collapsed ? 0.2 : 0.52),
-                radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 10 : 6) : 20,
-                y: store.displayMode == .collapsed ? 2 : 10
+                    ? Color(hex: "#38BDF8").opacity(store.displayMode == .collapsed ? 0.28 : 0.34)
+                    : Color.black.opacity(store.displayMode == .collapsed ? 0.14 : 0.26),
+                radius: store.displayMode == .collapsed ? (store.showsThunderBurst ? 6 : 3) : 6,
+                y: store.displayMode == .collapsed ? 1 : 3
             )
             .padding(.top, floatingTopOffset)
             .animation(liveDragWidthDelta == 0 && liveDragHeightDelta == 0 ? morphSpring : nil, value: store.displayMode)
