@@ -1103,43 +1103,77 @@ struct NotchRootView: View {
                 .padding(.horizontal, 14)
             }
 
-            // Segmented Pill Navigation (scrollable when dense/compact) + pinned `+` Plugins button
+            // Segmented Pill Navigation (scrollable when dense/compact) + subtle overflow arrow + pinned `+` Plugins button
             let isDenseTabs = store.visibleTabs.count >= 6
+            let hasOverflowTabs = store.visibleTabs.count > 7
+            let isAtLastTab = store.selectedTab == store.visibleTabs.last
             HStack(spacing: isDenseTabs ? 3 : 4) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: isDenseTabs ? 3 : 4) {
-                        ForEach(store.visibleTabs) { tab in
-                            let isSelected = store.selectedTab == tab
-                            Button {
-                                withAnimation(.snappy(duration: 0.22)) {
-                                    store.selectedTab = tab
-                                    if tab == .browsers && store.activeTabPeekEnabled {
-                                        store.refreshActiveTabsOnDemand()
-                                    } else if tab == .ports {
-                                        Task { await store.refreshListeningPorts() }
+                ScrollViewReader { tabScrollProxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: isDenseTabs ? 3 : 4) {
+                            ForEach(store.visibleTabs) { tab in
+                                let isSelected = store.selectedTab == tab
+                                Button {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        store.selectedTab = tab
+                                        if tab == .browsers && store.activeTabPeekEnabled {
+                                            store.refreshActiveTabsOnDemand()
+                                        } else if tab == .ports {
+                                            Task { await store.refreshListeningPorts() }
+                                        }
                                     }
+                                } label: {
+                                    HStack(spacing: isDenseTabs ? 3.5 : 5) {
+                                        Image(systemName: tab.sfSymbol)
+                                            .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
+                                        Text(tab.rawValue)
+                                            .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                                    .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
+                                    .padding(.horizontal, isDenseTabs ? 7 : 10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 }
-                            } label: {
-                                HStack(spacing: isDenseTabs ? 3.5 : 5) {
-                                    Image(systemName: tab.sfSymbol)
-                                        .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
-                                    Text(tab.rawValue)
-                                        .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                                .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                                .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
-                                .padding(.horizontal, isDenseTabs ? 7 : 10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .buttonStyle(.plain)
+                                .id(tab)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
+                    .onChange(of: store.selectedTab) { _, newTab in
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            tabScrollProxy.scrollTo(newTab, anchor: .center)
+                        }
+                    }
+                }
+
+                if hasOverflowTabs {
+                    Button {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            if isAtLastTab {
+                                store.selectPreviousTab()
+                            } else {
+                                store.selectNextTab()
+                            }
+                        }
+                    } label: {
+                        Image(systemName: isAtLastTab ? "chevron.left" : "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .frame(width: 22, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.white.opacity(0.055))
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(isAtLastTab ? "Previous tab" : "More tabs →")
                 }
 
                 Button {

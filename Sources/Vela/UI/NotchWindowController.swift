@@ -296,7 +296,8 @@ public final class NotchWindowController {
             self.swipeAccumulatedX += dx
             if abs(self.swipeAccumulatedX) >= 34 {
                 self.swipeTriggeredInGesture = true
-                let goNext = self.swipeAccumulatedX < 0
+                // Two-finger swipe right -> next tab (right); swipe left -> previous tab (left)
+                let goNext = self.swipeAccumulatedX > 0
                 self.swipeAccumulatedX = 0
                 Task { @MainActor [weak self] in
                     if goNext {
