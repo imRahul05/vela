@@ -107,18 +107,15 @@ public struct LiveBotBadge: Identifiable, Equatable, Sendable {
 public struct MultiAgentNotchBotsView: View {
     public let bots: [LiveBotBadge]
     public var overflowCount: Int = 0
-    public var animateMotion: Bool = true
     public var onTapBot: ((LiveBotBadge) -> Void)? = nil
 
     public init(
         bots: [LiveBotBadge],
         overflowCount: Int = 0,
-        animateMotion: Bool = true,
         onTapBot: ((LiveBotBadge) -> Void)? = nil
     ) {
         self.bots = bots
         self.overflowCount = overflowCount
-        self.animateMotion = animateMotion
         self.onTapBot = onTapBot
     }
 
@@ -141,11 +138,8 @@ public struct MultiAgentNotchBotsView: View {
                         NotchBotDoodleView(
                             status: bot.status,
                             accentHex: bot.accentHex,
-                            compact: bots.count > 1,
-                            phaseDelay: bot.phaseDelay,
-                            animateMotion: animateMotion
+                            compact: bots.count > 1
                         )
-                        .id("\(bot.id)-\(animateMotion)")
                     }
 
                     if bot.count > 1 {
@@ -178,11 +172,9 @@ public struct MultiAgentNotchBotsView: View {
     }
 }
 
-/// Compact animated red recording waveform pill shown in the collapsed Notch whenever Meeting Transcriber is active.
+/// Compact voice waveform pill shown in the collapsed Notch whenever Meeting Transcriber or Universal Dictation is active.
 public struct MeetingRecWaveView: View {
     public let audioLevel: Double
-
-    @State private var pulse = false
 
     public init(audioLevel: Double) {
         self.audioLevel = audioLevel
@@ -193,8 +185,6 @@ public struct MeetingRecWaveView: View {
             Circle()
                 .fill(Color(hex: "#EF4444"))
                 .frame(width: 6, height: 6)
-                .shadow(color: Color(hex: "#EF4444").opacity(pulse ? 0.9 : 0.35), radius: pulse ? 4 : 1)
-                .scaleEffect(pulse ? 1.15 : 0.85)
 
             HStack(spacing: 1.5) {
                 ForEach(0..<4, id: \.self) { idx in
@@ -211,38 +201,23 @@ public struct MeetingRecWaveView: View {
         .padding(.vertical, 3)
         .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
         .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.45), lineWidth: 0.75))
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-        }
     }
 }
 
-/// Cute, minimalist glowing bot doodle that lives in the notch wing while any agent is working or alerting.
-/// Zero CPU when idle (only animates during active `working` or `needsAttention` states when `animateMotion` is enabled).
+/// Minimalist, completely steady bot doodle that lives in the notch wing (zero oscillation, 0% CPU).
 public struct NotchBotDoodleView: View {
     public let status: AgentStatus
     public var accentHex: String? = nil
     public var compact: Bool = false
-    public var phaseDelay: Double = 0
-    public var animateMotion: Bool = true
-
-    @State private var lookShift: CGFloat = 0
-    @State private var bob: CGFloat = 0
 
     public init(
         status: AgentStatus,
         accentHex: String? = nil,
-        compact: Bool = false,
-        phaseDelay: Double = 0,
-        animateMotion: Bool = true
+        compact: Bool = false
     ) {
         self.status = status
         self.accentHex = accentHex
         self.compact = compact
-        self.phaseDelay = phaseDelay
-        self.animateMotion = animateMotion
     }
 
     private var eyeColor: Color {
@@ -282,12 +257,7 @@ public struct NotchBotDoodleView: View {
                 eyeView
                 eyeView
             }
-            .offset(x: (status == .working && animateMotion) ? lookShift : 0)
         }
-        .offset(y: (animateMotion && status == .working) ? bob : 0)
-        .onAppear { syncAnimation() }
-        .onChange(of: status) { _, _ in syncAnimation() }
-        .onChange(of: animateMotion) { _, _ in syncAnimation() }
     }
 
     @ViewBuilder
@@ -310,30 +280,6 @@ public struct NotchBotDoodleView: View {
             Capsule()
                 .fill(eyeColor)
                 .frame(width: 3.2, height: status == .working ? 5.2 : 3.2)
-        }
-    }
-
-    private func syncAnimation() {
-        var instant = Transaction()
-        instant.disablesAnimations = true
-
-        guard animateMotion, status == .working else {
-            withTransaction(instant) {
-                lookShift = 0
-                bob = 0
-            }
-            return
-        }
-
-        withTransaction(instant) {
-            lookShift = -1.5
-            bob = 0
-        }
-        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true).delay(phaseDelay)) {
-            lookShift = 1.8
-        }
-        withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true).delay(phaseDelay)) {
-            bob = -1.1
         }
     }
 }

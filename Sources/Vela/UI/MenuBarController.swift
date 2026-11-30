@@ -150,12 +150,6 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         resetSizeItem.target = self
         appearanceMenu.addItem(resetSizeItem)
 
-        appearanceMenu.addItem(.separator())
-        let botMotionItem = NSMenuItem(title: "Animate Bot Doodle (Eye Pendulum)", action: #selector(toggleBotMotion), keyEquivalent: "")
-        botMotionItem.target = self
-        botMotionItem.state = store.botMotionEnabled ? .on : .off
-        appearanceMenu.addItem(botMotionItem)
-
         let appearanceRoot = NSMenuItem(title: "Notch Appearance", action: nil, keyEquivalent: "")
         appearanceRoot.submenu = appearanceMenu
         menu.addItem(appearanceRoot)

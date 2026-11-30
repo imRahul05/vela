@@ -438,6 +438,7 @@ struct NotchRootView: View {
                 .padding(.horizontal, 14 + notchEarRadius)
                 .frame(height: 42)
             }
+            .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
             .background(Color.black)
             .transition(.opacity)
         }
@@ -527,12 +528,12 @@ struct NotchRootView: View {
             .animation(morphSpring, value: store.notchShapeStyle)
             .animation(morphSpring, value: store.activeInlineDrawer)
             .animation(morphSpring, value: store.isShowingOnboardingTour)
-            .animation(.easeOut(duration: 0.24), value: isShowingChargingDropDown)
-            .animation(.easeOut(duration: 0.24), value: isShowingDictationDropDown)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isHoveringCollapsed)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.overallStatus)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.activeWorkingCount)
-            .animation(.easeInOut(duration: 0.35), value: store.showsThunderBurst)
+            .animation(.easeOut(duration: 0.22), value: isShowingChargingDropDown)
+            .animation(.easeOut(duration: 0.22), value: isShowingDictationDropDown)
+            .animation(.easeOut(duration: 0.20), value: isHoveringCollapsed)
+            .animation(.easeOut(duration: 0.20), value: store.overallStatus)
+            .animation(.easeOut(duration: 0.20), value: store.activeWorkingCount)
+            .animation(.easeInOut(duration: 0.25), value: store.showsThunderBurst)
 
             Spacer(minLength: 0)
         }
@@ -565,7 +566,6 @@ struct NotchRootView: View {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
-                        animateMotion: store.botMotionEnabled && !isShowingChargingDropDown,
                         onTapBot: { _ in
                             store.expand(tab: .activity)
                         }
@@ -1415,25 +1415,8 @@ struct NotchRootView: View {
                 .font(.system(size: 9.5))
                 .foregroundStyle(.white.opacity(0.45))
 
-            // Quick Guide & Motion Actions
+            // Quick Guide Actions
             HStack(spacing: 8) {
-                Button {
-                    store.botMotionEnabled.toggle()
-                } label: {
-                    Label(store.botMotionEnabled ? "Bot Motion: On" : "Bot Motion: Still", systemImage: store.botMotionEnabled ? "figure.walk" : "pause.circle")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(store.botMotionEnabled ? Color(hex: "#34D399") : .white.opacity(0.65))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            (store.botMotionEnabled ? Color(hex: "#34D399").opacity(0.14) : Color.white.opacity(0.08)),
-                            in: Capsule()
-                        )
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Toggle the robot eye pendulum & bounce animation")
-
                 Button {
                     withAnimation(morphSpring) {
                         store.startOnboardingTour()
