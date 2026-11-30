@@ -86,6 +86,8 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
     public let parentSessionId: String?
     public let isSubagent: Bool
     public let suppressAlert: Bool
+    public let workspacePath: String?
+    public let transcriptPath: String?
 
     public init(
         id: UUID = UUID(),
@@ -107,7 +109,9 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         approvalId: UUID? = nil,
         parentSessionId: String? = nil,
         isSubagent: Bool = false,
-        suppressAlert: Bool = false
+        suppressAlert: Bool = false,
+        workspacePath: String? = nil,
+        transcriptPath: String? = nil
     ) {
         self.id = id
         self.sessionId = sessionId?.isEmpty == false ? sessionId! : adapterId
@@ -129,6 +133,8 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         self.parentSessionId = parentSessionId
         self.isSubagent = isSubagent
         self.suppressAlert = suppressAlert
+        self.workspacePath = workspacePath
+        self.transcriptPath = transcriptPath
     }
 
     public func withAISummary(title: String, message: String, priority: AlertPriority) -> AgentEvent {
@@ -152,7 +158,9 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             approvalId: approvalId,
             parentSessionId: parentSessionId,
             isSubagent: isSubagent,
-            suppressAlert: suppressAlert
+            suppressAlert: suppressAlert,
+            workspacePath: workspacePath,
+            transcriptPath: transcriptPath
         )
     }
 
@@ -177,7 +185,9 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             approvalId: approvalId,
             parentSessionId: parentSessionId,
             isSubagent: isSubagent,
-            suppressAlert: suppressAlert
+            suppressAlert: suppressAlert,
+            workspacePath: workspacePath,
+            transcriptPath: transcriptPath
         )
     }
 
@@ -202,8 +212,92 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             approvalId: approvalId,
             parentSessionId: parentSessionId,
             isSubagent: isSubagent,
-            suppressAlert: suppressAlert
+            suppressAlert: suppressAlert,
+            workspacePath: workspacePath,
+            transcriptPath: transcriptPath
         )
+    }
+}
+
+public enum HandoffMode: String, CaseIterable, Identifiable, Sendable {
+    case verify = "verify"
+    case explain = "explain"
+    case continueWork = "continue"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .verify: return "Verify"
+        case .explain: return "Explain"
+        case .continueWork: return "Continue"
+        }
+    }
+
+    public var sfSymbol: String {
+        switch self {
+        case .verify: return "checkmark.shield"
+        case .explain: return "text.magnifyingglass"
+        case .continueWork: return "arrow.right.circle"
+        }
+    }
+
+    public var isReadOnly: Bool {
+        self != .continueWork
+    }
+}
+
+public enum HandoffTarget: String, CaseIterable, Identifiable, Sendable {
+    case claudeCode = "claude-code"
+    case codex = "codex"
+    case openCode = "opencode"
+    case antigravity = "antigravity"
+    case cursor = "cursor"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .claudeCode: return "Claude"
+        case .codex: return "Codex"
+        case .openCode: return "OpenCode"
+        case .antigravity: return "Antigravity"
+        case .cursor: return "Cursor"
+        }
+    }
+
+    public var accentHex: String {
+        switch self {
+        case .claudeCode: return "#E07B54"
+        case .codex: return "#34D399"
+        case .openCode: return "#F59E0B"
+        case .antigravity: return "#6EA8FF"
+        case .cursor: return "#B388FF"
+        }
+    }
+
+    public var isCLI: Bool {
+        switch self {
+        case .claudeCode, .codex, .openCode: return true
+        case .antigravity, .cursor: return false
+        }
+    }
+
+    public var cliBinaryName: String? {
+        switch self {
+        case .claudeCode: return "claude"
+        case .codex: return "codex"
+        case .openCode: return "opencode"
+        case .antigravity, .cursor: return nil
+        }
+    }
+
+    public var appBundleIds: [String] {
+        switch self {
+        case .antigravity: return ["com.google.antigravity", "com.google.Antigravity"]
+        case .cursor: return ["com.todesktop.230313mzl4w4u92"]
+        case .claudeCode, .codex, .openCode: return []
+        }
     }
 }
 

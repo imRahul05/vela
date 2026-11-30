@@ -92,10 +92,21 @@ public enum BuiltInPluginTemplates {
     public static let gitPluginId = "vela-git"
     public static let meetingsPluginId = "vela-meetings"
     public static let diarizationPluginId = "vela-diarization"
+    public static let handoffPluginId = "vela-handoff"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [handoffManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
+
+    public static let handoffManifest = VelaPluginManifest(
+        id: handoffPluginId,
+        name: "Agent Handoff",
+        version: "1.0.0",
+        description: "1-click Verify, Explain, or Continue context handoff between Claude Code, Codex CLI, OpenCode, Antigravity & Cursor right from the Notch.",
+        sfSymbol: "arrow.triangle.swap",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let diarizationManifest = VelaPluginManifest(
         id: diarizationPluginId,

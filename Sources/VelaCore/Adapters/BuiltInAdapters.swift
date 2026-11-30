@@ -23,6 +23,7 @@ public struct StandardJSONAdapter: AgentAdapter {
         }
 
         let url = firstURL(in: payload.url, fallbackText: payload.message ?? payload.rawOutput)
+        let workspace = normalizeWorkspacePath(payload.workspacePath ?? payload.cwd)
 
         return AgentEvent(
             sessionId: payload.sessionId ?? descriptor.id,
@@ -34,7 +35,8 @@ public struct StandardJSONAdapter: AgentAdapter {
             rawOutput: payload.rawOutput,
             appBundleIds: bundleIds,
             actionURL: url,
-            priority: parsePriority(payload.priority, status: status)
+            priority: parsePriority(payload.priority, status: status),
+            workspacePath: workspace
         )
     }
 
@@ -155,7 +157,8 @@ public struct ClaudeCodeAdapter: AgentAdapter {
             appBundleIds: descriptor.appBundleIds,
             actionURL: url,
             priority: parsePriority(nil, status: status),
-            tokenUsage: tokenUsage
+            tokenUsage: tokenUsage,
+            workspacePath: normalizeWorkspacePath(hook.cwd)
         )
     }
 
@@ -350,7 +353,9 @@ public struct AntigravityAdapter: AgentAdapter {
             priority: parsePriority(nil, status: status),
             parentSessionId: parentSessionKey,
             isSubagent: isSubagent,
-            suppressAlert: suppressAlert
+            suppressAlert: suppressAlert,
+            workspacePath: normalizeWorkspacePath(hook.workspacePaths?.first ?? hook.cwd),
+            transcriptPath: normalizeWorkspacePath(hook.transcriptPath)
         )
     }
 }
@@ -436,7 +441,8 @@ public struct CodexAdapter: AgentAdapter {
             rawOutput: hook.lastAssistantMessage,
             appBundleIds: descriptor.appBundleIds,
             actionURL: firstURL(in: hook.url, fallbackText: body),
-            priority: parsePriority(nil, status: status)
+            priority: parsePriority(nil, status: status),
+            workspacePath: normalizeWorkspacePath(hook.cwd)
         )
     }
 }
@@ -447,6 +453,20 @@ public enum BuiltInAdapters {
             ClaudeCodeAdapter(),
             AntigravityAdapter(),
             CodexAdapter(),
+            StandardJSONAdapter(descriptor: AdapterDescriptor(
+                id: "opencode",
+                displayName: "OpenCode",
+                sfSymbol: "terminal.fill",
+                accentHex: "#F59E0B",
+                appBundleIds: [
+                    "com.mitchellh.ghostty",
+                    "com.googlecode.iterm2",
+                    "com.apple.Terminal",
+                    "dev.warp.Warp-Stable"
+                ],
+                setupSnippet: "vela-notify --adapter opencode --status done --title \"OpenCode finished\"",
+                isBuiltIn: true
+            )),
             StandardJSONAdapter(descriptor: AdapterDescriptor(
                 id: "cursor",
                 displayName: "Cursor",
@@ -472,6 +492,16 @@ public enum BuiltInAdapters {
             ))
         ]
     }
+}
+
+private func normalizeWorkspacePath(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        return nil
+    }
+    if trimmed.hasPrefix("file://"), let url = URL(string: trimmed), url.isFileURL {
+        return url.path
+    }
+    return trimmed
 }
 
 private extension String {

@@ -320,7 +320,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                     store.expand(tab: .ports)
                 } else if pluginId == BuiltInPluginTemplates.scratchpadPluginId {
                     store.expand(tab: .notes)
-                } else if pluginId == BuiltInPluginTemplates.gitPluginId {
+                } else if pluginId == BuiltInPluginTemplates.gitPluginId || pluginId == BuiltInPluginTemplates.handoffPluginId {
                     store.expand(tab: .activity)
                 } else if pluginId == BuiltInPluginTemplates.cleanerPluginId {
                     store.expand(tab: .clean)
