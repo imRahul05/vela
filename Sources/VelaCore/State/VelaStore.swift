@@ -127,8 +127,12 @@ public final class VelaStore {
     public private(set) var isLaunchAtLoginEnabled: Bool = false
     public private(set) var updateInfo: VelaUpdateInfo?
     public private(set) var updateStatusMessage: String?
+    public private(set) var isInstallingUpdate: Bool = false
+    public private(set) var updateInstallProgressMessage: String?
     public private(set) var dismissedUpdateVersion: String?
     public private(set) var isCheckingUpdates: Bool = false
+    public private(set) var isDisplayAsleep: Bool = false
+    public private(set) var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     public private(set) var listeningPorts: [ListeningPort] = []
     public private(set) var isScanningPorts: Bool = false
     public private(set) var scratchpadNotes: [ScratchpadNote] = []
@@ -158,8 +162,16 @@ public final class VelaStore {
     public private(set) var activeHandoffSessionId: String?
     public private(set) var handoffStatusMessage: String?
     public private(set) var handoffResultsBySessionId: [String: HandoffDispatchResult] = [:]
+    public private(set) var liveHandoffOutputBySessionId: [String: String] = [:]
     public private(set) var lastWorkspacePath: String?
     private var activeHandoffTask: Task<Void, Never>?
+
+    // MARK: - Opt-In Focus / Pomodoro Timer Plugin State (`vela-focus`, 0% CPU when idle)
+    public private(set) var focusRemainingSeconds: Int = 25 * 60
+    public private(set) var focusTotalSeconds: Int = 25 * 60
+    public private(set) var isFocusTimerRunning: Bool = false
+    public private(set) var isFocusBreakMode: Bool = false
+    private var focusTimerTask: Task<Void, Never>?
 
     // MARK: - Dependencies
     public let registry: AdapterRegistry
@@ -251,6 +263,7 @@ public final class VelaStore {
         refreshBrowsers()
         loadPhoneSettings()
         loadNotchAppearanceSettings()
+        installPowerAndSleepObservers()
         Task {
             self.adapterDescriptors = await registry.allDescriptors()
             self.integrationStatuses = await integrationManager.autoConnectInstalled()
@@ -299,6 +312,10 @@ public final class VelaStore {
 
     public var isHandoffPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.handoffPluginId })
+    }
+
+    public var isFocusPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.focusPluginId })
     }
 
     public var visibleTabs: [HubTab] {
@@ -478,8 +495,10 @@ public final class VelaStore {
             await refreshOpenPullRequests()
             gitPollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 90_000_000_000)
+                    let sleepNs: UInt64 = (self?.isLowPowerMode == true) ? 180_000_000_000 : 90_000_000_000
+                    try? await Task.sleep(nanoseconds: sleepNs)
                     guard !Task.isCancelled else { break }
+                    if self?.isDisplayAsleep == true { continue }
                     await self?.refreshOpenPullRequests()
                 }
             }
@@ -494,6 +513,10 @@ public final class VelaStore {
             cancelAllHandoffs()
         }
 
+        if !isFocusPluginInstalled {
+            stopFocusTimer()
+        }
+
         meetingPollTask?.cancel()
         meetingPollTask = nil
         if isMeetingsPluginInstalled {
@@ -505,8 +528,10 @@ public final class VelaStore {
             scanForActiveMeeting()
             meetingPollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 12_000_000_000)
+                    let sleepNs: UInt64 = (self?.isLowPowerMode == true) ? 24_000_000_000 : 12_000_000_000
+                    try? await Task.sleep(nanoseconds: sleepNs)
                     guard !Task.isCancelled else { break }
+                    if self?.isDisplayAsleep == true { continue }
                     await MainActor.run {
                         self?.scanForActiveMeeting()
                     }
@@ -772,7 +797,10 @@ public final class VelaStore {
                 cancelAllHandoffs()
                 availableHandoffTargets.removeAll()
                 handoffResultsBySessionId.removeAll()
+                liveHandoffOutputBySessionId.removeAll()
                 handoffStatusMessage = nil
+            } else if id == BuiltInPluginTemplates.focusPluginId {
+                stopFocusTimer()
             }
             syncClipboardWatcher()
             syncPhoneCompanionServer()
@@ -1700,10 +1728,16 @@ public final class VelaStore {
                 context: context,
                 mode: mode,
                 target: target,
-                customInstruction: customInstruction
+                customInstruction: customInstruction,
+                onOutputChunk: { [weak self] chunk in
+                    Task { @MainActor [weak self] in
+                        self?.liveHandoffOutputBySessionId[sessionId] = chunk
+                    }
+                }
             )
             guard !Task.isCancelled else { return }
 
+            self.liveHandoffOutputBySessionId.removeValue(forKey: sessionId)
             self.handoffResultsBySessionId[sessionId] = result
             if self.activeHandoffRunId == runId {
                 self.activeHandoffRunId = nil
@@ -1775,6 +1809,200 @@ public final class VelaStore {
         collapse()
         Task { [handoffService] in
             await handoffService.resumeInTerminal(result: result)
+        }
+    }
+
+    /// Direct Prompt Dispatch from the Notch Ask/Dispatch bar (supports Auto-Mode when `target == nil`).
+    @discardableResult
+    public func dispatchDirectPrompt(
+        _ prompt: String,
+        target: HandoffTarget?,
+        workspaceOverride: String? = nil
+    ) -> (target: HandoffTarget, mode: HandoffMode)? {
+        guard isHandoffPluginInstalled else { return nil }
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if availableHandoffTargets.isEmpty {
+            refreshAvailableHandoffTargets()
+        }
+
+        let resolved: (target: HandoffTarget, mode: HandoffMode)
+        if let target {
+            let inferredMode = AgentHandoffService.routeAutoTarget(for: trimmed, availableTargets: [target])?.mode ?? .verify
+            resolved = (target, inferredMode)
+        } else if let auto = AgentHandoffService.routeAutoTarget(for: trimmed, availableTargets: availableHandoffTargets) {
+            resolved = auto
+        } else {
+            return nil
+        }
+
+        selectedTab = .activity
+        triggerHandoff(
+            from: nil,
+            mode: resolved.mode,
+            target: resolved.target,
+            workspaceOverride: workspaceOverride,
+            customInstruction: trimmed
+        )
+        return resolved
+    }
+
+    // MARK: - 1-Click In-App Self-Updater
+
+    public func installAvailableUpdate() {
+        guard let info = updateInfo, info.isUpdateAvailable, !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        updateInstallProgressMessage = "Starting update…"
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.lifecycleService.downloadAndInstallUpdate(info) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    self?.updateInstallProgressMessage = progress
+                }
+            }
+            switch result {
+            case .success(let msg):
+                self.updateInstallProgressMessage = msg
+            case .failure(let err):
+                self.updateInstallProgressMessage = "Update failed: \(err.localizedDescription)"
+            }
+            self.isInstallingUpdate = false
+        }
+    }
+
+    // MARK: - Sleep & Low-Power Mode Awareness
+
+    private func installPowerAndSleepObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isDisplayAsleep = true
+            }
+        }
+        wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isDisplayAsleep = false
+                if self?.isGitPluginInstalled == true {
+                    await self?.refreshOpenPullRequests()
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+        }
+    }
+
+    // MARK: - Meeting -> Apple Reminders & Agent Handoff Bridge
+
+    public func exportLastMeetingActionItemsToReminders() async {
+        guard let note = lastSavedMeetingNote else { return }
+        let items = note.actionItems.isEmpty ? [note.summary] : note.actionItems
+        meetingStatusMessage = "Adding \(items.count) item(s) to Apple Reminders…"
+        let res = await MeetingTranscriberService.exportActionItemsToAppleReminders(
+            meetingTitle: note.title,
+            items: items
+        )
+        if let err = res.error {
+            meetingStatusMessage = "Reminders: \(err)"
+        } else {
+            meetingStatusMessage = "Added \(res.createdCount) action item(s) to Apple Reminders (Vela Meetings)."
+        }
+    }
+
+    public func handOffLastMeetingToAgent(target: HandoffTarget) {
+        guard isHandoffPluginInstalled, let note = lastSavedMeetingNote else { return }
+        let actionLines = note.actionItems.map { "- \($0)" }.joined(separator: "\n")
+        let instruction = """
+        Follow up on meeting "\(note.title)" (\(note.meetingApp)).
+        Summary: \(note.summary)
+        Action items:
+        \(actionLines.isEmpty ? "- Review meeting notes and propose next technical steps." : actionLines)
+        """
+        selectedTab = .activity
+        triggerHandoff(
+            from: nil,
+            mode: .continueWork,
+            target: target,
+            workspaceOverride: lastWorkspacePath,
+            customInstruction: instruction
+        )
+    }
+
+    // MARK: - Opt-In Ambient Focus / Pomodoro Timer (`vela-focus`)
+
+    public var formattedFocusRemaining: String {
+        let mins = max(0, focusRemainingSeconds) / 60
+        let secs = max(0, focusRemainingSeconds) % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    public func startFocusTimer(minutes: Int = 25, isBreak: Bool = false) {
+        guard isFocusPluginInstalled else { return }
+        isFocusBreakMode = isBreak
+        focusTotalSeconds = max(1, minutes) * 60
+        focusRemainingSeconds = focusTotalSeconds
+        isFocusTimerRunning = true
+        runFocusTimerLoop()
+    }
+
+    public func toggleFocusTimer() {
+        guard isFocusPluginInstalled else { return }
+        if isFocusTimerRunning {
+            isFocusTimerRunning = false
+            focusTimerTask?.cancel()
+            focusTimerTask = nil
+        } else {
+            if focusRemainingSeconds <= 0 {
+                focusRemainingSeconds = focusTotalSeconds
+            }
+            isFocusTimerRunning = true
+            runFocusTimerLoop()
+        }
+    }
+
+    public func resetFocusTimer() {
+        isFocusTimerRunning = false
+        focusTimerTask?.cancel()
+        focusTimerTask = nil
+        focusRemainingSeconds = focusTotalSeconds
+    }
+
+    public func stopFocusTimer() {
+        isFocusTimerRunning = false
+        focusTimerTask?.cancel()
+        focusTimerTask = nil
+    }
+
+    private func runFocusTimerLoop() {
+        focusTimerTask?.cancel()
+        focusTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                guard self.isFocusTimerRunning else { break }
+                if self.focusRemainingSeconds > 1 {
+                    self.focusRemainingSeconds -= 1
+                } else {
+                    self.focusRemainingSeconds = 0
+                    self.isFocusTimerRunning = false
+                    NSSound(named: NSSound.Name("Glass"))?.play()
+                    let doneEvent = AgentEvent(
+                        sessionId: "vela-focus:\(UUID().uuidString.prefix(6))",
+                        adapterId: "terminal",
+                        sourceName: "Vela Focus",
+                        status: .done,
+                        title: self.isFocusBreakMode ? "Break finished — back to focus" : "Focus session complete!",
+                        message: self.isFocusBreakMode
+                            ? "Ready to start your next 25m focus sprint."
+                            : "Great work! Take a 5-minute break.",
+                        priority: .normal
+                    )
+                    await self.commitIngestedEvent(doneEvent)
+                    break
+                }
+            }
         }
     }
 

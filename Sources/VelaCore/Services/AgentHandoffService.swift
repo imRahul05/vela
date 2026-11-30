@@ -660,6 +660,37 @@ public final class AgentHandoffService: Sendable {
         }
     }
 
+    // MARK: - Auto-Mode Intent Router (0 ms deterministic + installed-target fallback)
+
+    public static func routeAutoTarget(
+        for prompt: String,
+        availableTargets: [HandoffTarget]
+    ) -> (target: HandoffTarget, mode: HandoffMode)? {
+        guard !availableTargets.isEmpty else { return nil }
+        let lower = prompt.lowercased()
+
+        func pick(_ preferred: [HandoffTarget]) -> HandoffTarget {
+            for candidate in preferred where availableTargets.contains(candidate) {
+                return candidate
+            }
+            return availableTargets[0]
+        }
+
+        if lower.contains("verify") || lower.contains("review") || lower.contains("audit")
+            || lower.contains("security") || lower.contains("bug") || lower.contains("check") {
+            return (pick([.claudeCode, .codex, .openCode, .antigravity, .cursor]), .verify)
+        }
+        if lower.contains("explain") || lower.contains("summarize") || lower.contains("how does")
+            || lower.contains("why") || lower.contains("walkthrough") {
+            return (pick([.claudeCode, .antigravity, .codex, .openCode, .cursor]), .explain)
+        }
+        if lower.contains("fix") || lower.contains("test") || lower.contains("refactor")
+            || lower.contains("implement") || lower.contains("build") || lower.contains("continue") {
+            return (pick([.codex, .claudeCode, .openCode, .antigravity, .cursor]), .continueWork)
+        }
+        return (pick([.claudeCode, .codex, .openCode, .antigravity, .cursor]), .verify)
+    }
+
     // MARK: - Dispatch (Headless Read-Only for Verify/Explain, Interactive for Continue & GUI)
 
     public func dispatch(
@@ -667,7 +698,8 @@ public final class AgentHandoffService: Sendable {
         context: HandoffContext,
         mode: HandoffMode,
         target: HandoffTarget,
-        customInstruction: String? = nil
+        customInstruction: String? = nil,
+        onOutputChunk: (@Sendable (String) -> Void)? = nil
     ) async -> HandoffDispatchResult {
         let brief = Self.buildBrief(context: context, mode: mode, customInstruction: customInstruction)
 
@@ -721,7 +753,8 @@ public final class AgentHandoffService: Sendable {
             workingDirectory: workingDir,
             stdinPayload: command.stdinPayload,
             timeoutSeconds: 180,
-            maxBytes: 131_072
+            maxBytes: 131_072,
+            onOutputChunk: onOutputChunk
         )
 
         var outputText = ""
@@ -974,7 +1007,8 @@ public final class AgentHandoffService: Sendable {
         workingDirectory: URL?,
         stdinPayload: String?,
         timeoutSeconds: Double,
-        maxBytes: Int
+        maxBytes: Int,
+        onOutputChunk: (@Sendable (String) -> Void)? = nil
     ) async -> ProcessOutput {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
@@ -1012,6 +1046,25 @@ public final class AgentHandoffService: Sendable {
         let stdoutBuffer = Mutex<Data>(Data())
         let stderrBuffer = Mutex<Data>(Data())
         let didResume = Mutex<Bool>(false)
+        let lastStreamEmit = Mutex<Double>(0)
+
+        let emitStreamPreview: @Sendable () -> Void = {
+            guard let onOutputChunk else { return }
+            let now = Date().timeIntervalSinceReferenceDate
+            let shouldEmit = lastStreamEmit.withLock { prev -> Bool in
+                guard now - prev >= 0.2 else { return false }
+                prev = now
+                return true
+            }
+            guard shouldEmit else { return }
+            let snap = stdoutBuffer.withLock { $0 }
+            let errSnap = stderrBuffer.withLock { $0 }
+            let raw = !snap.isEmpty ? (String(data: snap, encoding: .utf8) ?? "") : (String(data: errSnap, encoding: .utf8) ?? "")
+            let cleaned = Self.redactSecrets(Self.stripANSI(raw)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                onOutputChunk(cleaned)
+            }
+        }
 
         stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
@@ -1025,6 +1078,7 @@ public final class AgentHandoffService: Sendable {
                     data.append(chunk.prefix(remaining))
                 }
             }
+            emitStreamPreview()
         }
 
         stderrPipe.fileHandleForReading.readabilityHandler = { handle in
@@ -1039,6 +1093,7 @@ public final class AgentHandoffService: Sendable {
                     data.append(chunk.prefix(remaining))
                 }
             }
+            emitStreamPreview()
         }
 
         await processRegistry.register(process, for: runId)

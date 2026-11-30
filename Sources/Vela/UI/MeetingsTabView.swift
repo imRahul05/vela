@@ -246,7 +246,38 @@ struct MeetingsTabView: View {
                     Text(saved.summary)
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(3)
+                        .lineLimit(2)
+
+                    HStack(spacing: 6) {
+                        Button {
+                            Task { await store.exportLastMeetingActionItemsToReminders() }
+                        } label: {
+                            Label("Add to Reminders", systemImage: "checklist")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#38BDF8"))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Color(hex: "#38BDF8").opacity(0.14), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        if store.isHandoffPluginInstalled, let firstTarget = store.availableHandoffTargets.first {
+                            Button {
+                                store.handOffLastMeetingToAgent(target: firstTarget)
+                            } label: {
+                                Label("Send to \(firstTarget.displayName) ↗", systemImage: "arrow.triangle.swap")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color(hex: "#34D399"))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(Color(hex: "#34D399").opacity(0.14), in: Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer(minLength: 0)
+                    }
                 }
                 .padding(10)
                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))

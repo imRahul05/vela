@@ -1003,3 +1003,65 @@ private final class SystemAudioStreamOutput: NSObject, SCStreamOutput, @unchecke
         return status == noErr ? pcmBuffer : nil
     }
 }
+
+extension MeetingTranscriberService {
+    /// Exports meeting action items directly into Apple Reminders (`Vela Meetings` list) via native `osascript`.
+    public static func exportActionItemsToAppleReminders(
+        meetingTitle: String,
+        items: [String]
+    ) async -> (createdCount: Int, error: String?) {
+        let cleanedItems = items
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !cleanedItems.isEmpty else {
+            return (0, "No action items found in this meeting.")
+        }
+
+        func escapeAS(_ s: String) -> String {
+            s.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+                .replacingOccurrences(of: "\n", with: " ")
+        }
+
+        let safeTitle = escapeAS(meetingTitle)
+        let makeLines = cleanedItems.map { item in
+            let safeName = escapeAS(item)
+            return "make new reminder with properties {name:\"\(safeName)\", body:\"From Vela Meeting: \(safeTitle)\"} at end of targetList"
+        }.joined(separator: "\n        ")
+
+        let script = """
+        tell application "Reminders"
+            if not (exists list "Vela Meetings") then
+                make new list with properties {name:"Vela Meetings"}
+            end if
+            set targetList to list "Vela Meetings"
+            \(makeLines)
+        end tell
+        """
+
+        return await Task.detached(priority: .utility) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            proc.arguments = ["-"]
+            let inPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardInput = inPipe
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = errPipe
+            do {
+                try proc.run()
+                inPipe.fileHandleForWriting.write(Data(script.utf8))
+                try? inPipe.fileHandleForWriting.close()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                if proc.terminationStatus == 0 {
+                    return (cleanedItems.count, nil)
+                }
+                let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (0, errText?.isEmpty == false ? errText : "Reminders automation permission denied.")
+            } catch {
+                return (0, error.localizedDescription)
+            }
+        }.value
+    }
+}

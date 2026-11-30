@@ -8,9 +8,13 @@ APP_BUNDLE="$BUILD_DIR/Vela.app"
 
 echo "Building Vela ($CONFIG)..."
 cd "$ROOT_DIR"
-swift build -c "$CONFIG"
-
-BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+if [ "$CONFIG" = "release" ]; then
+  swift build -c release -Xswiftc -Osize
+  BIN_DIR="$(swift build -c release -Xswiftc -Osize --show-bin-path)"
+else
+  swift build -c "$CONFIG"
+  BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+fi
 VELA_BIN="$BIN_DIR/Vela"
 CLI_BIN="$BIN_DIR/vela-notify"
 
@@ -19,6 +23,9 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$VELA_BIN" "$APP_BUNDLE/Contents/MacOS/Vela"
 cp "$CLI_BIN" "$APP_BUNDLE/Contents/MacOS/vela-notify"
+if [ "$CONFIG" = "release" ]; then
+  strip -x "$APP_BUNDLE/Contents/MacOS/Vela" "$APP_BUNDLE/Contents/MacOS/vela-notify" 2>/dev/null || true
+fi
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 if [ -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
   cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"

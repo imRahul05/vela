@@ -93,10 +93,21 @@ public enum BuiltInPluginTemplates {
     public static let meetingsPluginId = "vela-meetings"
     public static let diarizationPluginId = "vela-diarization"
     public static let handoffPluginId = "vela-handoff"
+    public static let focusPluginId = "vela-focus"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [handoffManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
     }
+
+    public static let focusManifest = VelaPluginManifest(
+        id: focusPluginId,
+        name: "Focus Timer",
+        version: "1.0.0",
+        description: "Ambient Pomodoro & Focus countdown (25m Focus / 5m Break) in the collapsed Notch wing with a gentle completion chime (0% CPU when idle).",
+        sfSymbol: "timer",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let handoffManifest = VelaPluginManifest(
         id: handoffPluginId,

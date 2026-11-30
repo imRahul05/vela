@@ -4,6 +4,7 @@ import VelaCore
 struct AskTabView: View {
     @Bindable var store: VelaStore
     @FocusState private var isInputFocused: Bool
+    @State private var dispatchSelection: String = "apple" // "apple", "auto", or HandoffTarget.rawValue
 
     private let suggestions = [
         "Open localhost:3000 in Brave",
@@ -11,21 +12,52 @@ struct AskTabView: View {
         "Focus Antigravity"
     ]
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Command input powered by Apple Intelligence (FoundationModels)
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(store.aiAvailable ? Color(hex: "#93C5FD") : .white.opacity(0.4))
+    private func submitPrompt() {
+        let prompt = store.askPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        if store.isHandoffPluginInstalled && dispatchSelection != "apple" {
+            let explicitTarget: HandoffTarget? = (dispatchSelection == "auto") ? nil : HandoffTarget(rawValue: dispatchSelection)
+            store.askPrompt = ""
+            _ = store.dispatchDirectPrompt(prompt, target: explicitTarget, workspaceOverride: store.lastWorkspacePath)
+        } else {
+            Task { await store.runAskCommand() }
+        }
+    }
 
-                TextField("Ask Vela (e.g. \"open localhost:3000 in Brave\")…", text: $store.askPrompt)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if store.isHandoffPluginInstalled {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        routePill(id: "apple", label: "Apple AI", symbol: "sparkles", tint: Color(hex: "#93C5FD"))
+                        routePill(id: "auto", label: "Auto Route", symbol: "arrow.triangle.branch", tint: Color(hex: "#34D399"))
+                        ForEach(store.availableHandoffTargets) { target in
+                            routePill(id: target.rawValue, label: target.displayName, symbol: nil, tint: Color(hex: target.accentHex))
+                        }
+                    }
+                }
+            }
+
+            // Command input powered by Apple Intelligence (FoundationModels) or Direct Agent Dispatch
+            HStack(spacing: 8) {
+                Image(systemName: dispatchSelection == "apple" ? "sparkles" : "arrow.triangle.swap")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(dispatchSelection == "apple"
+                        ? (store.aiAvailable ? Color(hex: "#93C5FD") : .white.opacity(0.4))
+                        : Color(hex: "#34D399"))
+
+                TextField(
+                    dispatchSelection == "apple"
+                        ? "Ask Vela (e.g. \"open localhost:3000 in Brave\")…"
+                        : "Dispatch task (e.g. \"verify auth diff\" or \"fix failing test\")…",
+                    text: $store.askPrompt
+                )
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(.white)
                     .focused($isInputFocused)
                     .onSubmit {
-                        Task { await store.runAskCommand() }
+                        submitPrompt()
                     }
 
                 if store.isAskRunning {
@@ -50,11 +82,11 @@ struct AskTabView: View {
 
                     if !store.askPrompt.isEmpty {
                         Button {
-                            Task { await store.runAskCommand() }
+                            submitPrompt()
                         } label: {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 16))
-                                .foregroundStyle(Color(hex: "#93C5FD"))
+                                .foregroundStyle(dispatchSelection == "apple" ? Color(hex: "#93C5FD") : Color(hex: "#34D399"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -120,5 +152,33 @@ struct AskTabView: View {
                 Spacer()
             }
         }
+    }
+
+    private func routePill(id: String, label: String, symbol: String?, tint: Color) -> some View {
+        let active = dispatchSelection == id
+        return Button {
+            dispatchSelection = id
+        } label: {
+            HStack(spacing: 4) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(active ? tint : .white.opacity(0.55))
+                } else {
+                    Circle()
+                        .fill(tint)
+                        .frame(width: 5, height: 5)
+                }
+                Text(label)
+                    .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? .white : .white.opacity(0.62))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(active ? tint.opacity(0.22) : Color.white.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? tint.opacity(0.5) : Color.clear, lineWidth: 0.75))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -31,7 +31,7 @@ struct NotchRootView: View {
     }
 
     private var hasActiveStatus: Bool {
-        store.overallStatus != .idle || store.isRecordingMeeting
+        store.overallStatus != .idle || store.isRecordingMeeting || store.isFocusTimerRunning
     }
 
     /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
@@ -115,10 +115,11 @@ struct NotchRootView: View {
         case .activity:
             let count = max(store.orderedSessions.count, store.events.count)
             let gitExtra: CGFloat = store.isGitPluginInstalled ? 44 : 0
+            let focusExtra: CGFloat = store.isFocusPluginInstalled ? 42 : 0
             if count == 0 {
-                return 224 + gitExtra + extra
+                return 224 + gitExtra + focusExtra + extra
             }
-            return min(364, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra) + extra
+            return min(388, max(214, 146 + CGFloat(min(count, 3)) * 62) + gitExtra + focusExtra) + extra
         case .browsers:
             return (store.activeTabPeekEnabled ? 236 : 196) + extra
         case .ask:
@@ -372,6 +373,21 @@ struct NotchRootView: View {
                             .foregroundStyle(Color(hex: "#FCA5A5"))
                             .lineLimit(1)
                             .padding(.trailing, 11)
+                    }
+                } else if store.isFocusTimerRunning {
+                    HStack(spacing: 4) {
+                        Image(systemName: store.isFocusBreakMode ? "cup.and.saucer.fill" : "timer")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                        Text(store.formattedFocusRemaining)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                            .lineLimit(1)
+                    }
+                    .padding(.trailing, 11)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        store.expand(tab: .activity)
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 } else if hasActiveStatus || isHoveringCollapsed {
@@ -714,23 +730,30 @@ struct NotchRootView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Color(hex: "#34D399"))
-                    Text("New version available: Vela v\(update.latestVersion)")
+                    Text(store.updateInstallProgressMessage ?? "New version available: Vela v\(update.latestVersion)")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                     Spacer()
-                    Button {
-                        store.openEventURL(update.downloadURL)
-                    } label: {
-                        Text("Update")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(hex: "#34D399"), in: Capsule())
-                            .contentShape(Capsule())
+                    if store.isInstallingUpdate {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(Color(hex: "#34D399"))
+                    } else {
+                        Button {
+                            store.installAvailableUpdate()
+                        } label: {
+                            Text("Install Now")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color(hex: "#34D399"), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Downloads Vela.dmg, verifies SHA-256, updates & relaunches automatically")
                     }
-                    .buttonStyle(.plain)
 
                     Button {
                         store.openEventURL(update.releaseURL)

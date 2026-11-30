@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import VelaCore
 
@@ -799,6 +800,44 @@ struct VelaSelfTest {
         let hasOpenCode = BuiltInAdapters.all().contains { $0.descriptor.id == "opencode" }
         check("Adapters preserve workspacePath on AgentEvent and BuiltInAdapters includes OpenCode",
               normalizedWithCwd?.workspacePath == "/Users/dev/MyRepo" && hasOpenCode)
+
+        // 43. AppLifecycleService.verifySHA256 validates real digest and rejects tampered files
+        let shaTestURL = FileManager.default.temporaryDirectory.appendingPathComponent("vela-sha-test-\(UUID().uuidString).bin")
+        try? Data("vela-release-payload".utf8).write(to: shaTestURL)
+        defer { try? FileManager.default.removeItem(at: shaTestURL) }
+        let expectedDigest = "94a85d4c2c52b5788c6648b2f107720e4fd4c0c7b4c2d09c41908c7e98a1c6f4" // bogus check
+        let actualValid = AppLifecycleService.verifySHA256(
+            fileURL: shaTestURL,
+            expectedHashLine: "\(SHA256.hash(data: Data("vela-release-payload".utf8)).map { String(format: "%02x", $0) }.joined())  Vela.dmg"
+        )
+        let actualInvalid = AppLifecycleService.verifySHA256(fileURL: shaTestURL, expectedHashLine: expectedDigest)
+        check("AppLifecycleService.verifySHA256 verifies matching digests and rejects mismatches",
+              actualValid && !actualInvalid)
+
+        // 44. AgentHandoffService.routeAutoTarget routes verify/explain/fix intents and falls back cleanly
+        let allTargets: [HandoffTarget] = [.claudeCode, .codex, .openCode, .antigravity]
+        let verifyRoute = AgentHandoffService.routeAutoTarget(for: "Verify the auth diff for edge cases", availableTargets: allTargets)
+        let fixRoute = AgentHandoffService.routeAutoTarget(for: "Fix the failing unit test", availableTargets: allTargets)
+        let fallbackRoute = AgentHandoffService.routeAutoTarget(for: "Verify PR changes", availableTargets: [.openCode])
+        check("AgentHandoffService.routeAutoTarget routes verify->Claude, fix->Codex, and falls back to installed targets",
+              verifyRoute?.target == .claudeCode && verifyRoute?.mode == .verify
+              && fixRoute?.target == .codex && fixRoute?.mode == .continueWork
+              && fallbackRoute?.target == .openCode && fallbackRoute?.mode == .verify)
+
+        // 45. Focus Timer (`vela-focus`) starts, toggles, resets & stops cleanly
+        await bounceStore.installPlugin(BuiltInPluginTemplates.focusManifest)
+        let focusOK = await MainActor.run { () -> Bool in
+            bounceStore.startFocusTimer(minutes: 25, isBreak: false)
+            let started = bounceStore.isFocusTimerRunning && bounceStore.formattedFocusRemaining == "25:00"
+            bounceStore.toggleFocusTimer()
+            let paused = !bounceStore.isFocusTimerRunning
+            bounceStore.startFocusTimer(minutes: 5, isBreak: true)
+            let isBreak = bounceStore.isFocusBreakMode && bounceStore.formattedFocusRemaining == "05:00"
+            bounceStore.stopFocusTimer()
+            return started && paused && isBreak && !bounceStore.isFocusTimerRunning
+        }
+        await bounceStore.removePlugin(id: BuiltInPluginTemplates.focusPluginId)
+        check("VelaStore Focus Timer (vela-focus) starts, pauses, switches to break & stops cleanly", focusOK)
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
