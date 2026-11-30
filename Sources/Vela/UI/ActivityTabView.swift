@@ -165,11 +165,10 @@ struct ActivityTabView: View {
 
     private var gitPRStrip: some View {
         HStack(spacing: 6) {
-            Image(systemName: "arrow.triangle.pull")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color(hex: "#A78BFA"))
-
             if store.openPullRequests.isEmpty {
+                Image(systemName: "arrow.triangle.pull")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#A78BFA"))
                 Text(store.isLoadingPullRequests ? "Checking open PRs…" : "No open PRs")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))

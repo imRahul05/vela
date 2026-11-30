@@ -269,12 +269,18 @@ struct NotchRootView: View {
         .spring(response: 0.36, dampingFraction: 0.86, blendDuration: 0.08)
     }
 
+    private var effectiveBatteryLevel: Int? {
+        store.previewBatteryOverride?.level ?? store.powerState.batteryLevel
+    }
+
+    private var effectiveIsPluggedIn: Bool {
+        store.previewBatteryOverride?.isPluggedIn ?? store.powerState.isPluggedIn
+    }
+
     private var panelShadowColor: Color {
         if store.showsThunderBurst {
-            let pct = store.powerState.batteryLevel ?? 100
-            if pct >= 50 { return Color(hex: "#34D399").opacity(0.28) }
-            if pct > 20 { return Color(hex: "#FBBF24").opacity(0.26) }
-            return Color(hex: "#F87171").opacity(0.28)
+            let pct = effectiveBatteryLevel ?? 100
+            return BatteryFillTheme.accentColor(for: (!effectiveIsPluggedIn && pct <= 20) ? 14 : pct).opacity(0.28)
         }
         return Color.black.opacity(store.displayMode == .collapsed ? 0.14 : 0.26)
     }
@@ -283,8 +289,9 @@ struct NotchRootView: View {
     private var batteryFillOverlay: some View {
         if isShowingChargingDropDown {
             FullNotchBatteryFillView(
-                batteryLevel: store.powerState.batteryLevel,
-                isPluggedIn: store.powerState.isPluggedIn,
+                batteryLevel: effectiveBatteryLevel,
+                isPluggedIn: effectiveIsPluggedIn,
+                timeToFullMinutes: store.previewBatteryOverride == nil ? store.powerState.timeToFullMinutes : nil,
                 notchHeight: notchHeight,
                 earInset: notchEarRadius,
                 surgeTrigger: store.chargingSurgeCount
@@ -359,8 +366,7 @@ struct NotchRootView: View {
                     bottomCornerRadius: bottomCornerRadius,
                     isThunderActive: store.showsThunderBurst,
                     chargeProgress: store.chargingEdgeProgress,
-                    surgeTrigger: store.chargingSurgeCount,
-                    batteryLevel: store.powerState.batteryLevel
+                    batteryLevel: effectiveBatteryLevel
                 )
             )
             .overlay(alignment: .bottomTrailing) {
@@ -418,7 +424,6 @@ struct NotchRootView: View {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
-                        isCharging: false,
                         animateMotion: store.botMotionEnabled && !isShowingChargingDropDown,
                         onTapBot: { _ in
                             store.expand(tab: .activity)

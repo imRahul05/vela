@@ -214,9 +214,13 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         chargingBorderItem.state = store.chargingBorderEnabled ? .on : .off
         menu.addItem(chargingBorderItem)
 
-        let previewChargeItem = NSMenuItem(title: "Preview Plug-In Thunder (4.5s)", action: #selector(previewCharging), keyEquivalent: "")
+        let previewChargeItem = NSMenuItem(title: "Preview Battery Fill (4.5s)", action: #selector(previewCharging), keyEquivalent: "")
         previewChargeItem.target = self
         menu.addItem(previewChargeItem)
+
+        let previewLowItem = NSMenuItem(title: "Preview Low Battery Alert (14%)", action: #selector(previewLowBattery), keyEquivalent: "")
+        previewLowItem.target = self
+        menu.addItem(previewLowItem)
 
         let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
         dndItem.target = self
@@ -368,7 +372,13 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func previewCharging() {
+        store.collapse()
         store.triggerThunderBurst(durationSeconds: 4.5)
+    }
+
+    @objc private func previewLowBattery() {
+        store.collapse()
+        store.triggerThunderBurst(durationSeconds: 4.5, previewOverride: (level: 14, isPluggedIn: false))
     }
 
     @objc private func toggleDND() {

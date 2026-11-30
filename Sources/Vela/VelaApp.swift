@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import Foundation
 import VelaCore
 
@@ -25,7 +24,6 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        registerBundledFonts()
         installAppIcon()
         installStandardEditMenu()
 
@@ -123,16 +121,6 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let image = NSImage(contentsOf: icnsURL) {
             NSApp.applicationIconImage = image
-        }
-    }
-
-    private func registerBundledFonts() {
-        guard let fontsURL = Bundle.main.resourceURL?.appendingPathComponent("Fonts", isDirectory: true),
-              let files = try? FileManager.default.contentsOfDirectory(at: fontsURL, includingPropertiesForKeys: nil) else {
-            return
-        }
-        for file in files where file.pathExtension.lowercased() == "ttf" || file.pathExtension.lowercased() == "otf" {
-            CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)
         }
     }
 

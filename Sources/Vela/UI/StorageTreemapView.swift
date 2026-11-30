@@ -59,7 +59,7 @@ struct StorageTreemapView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 4) {
                                     Text(tile.node.name)
-                                        .font(.custom("RobotoMono-Medium", size: w > 130 ? 12 : 10))
+                                        .font(.system(size: w > 130 ? 12 : 10, weight: .medium, design: .monospaced))
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
 
@@ -67,7 +67,7 @@ struct StorageTreemapView: View {
 
                                     if w > 120 && h > 56 {
                                         Text(tile.node.kind.rawValue)
-                                            .font(.custom("RobotoMono-Regular", size: 8.5))
+                                            .font(.system(size: 8.5, weight: .regular, design: .monospaced))
                                             .foregroundStyle(.white.opacity(0.85))
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 1.5)
@@ -76,13 +76,13 @@ struct StorageTreemapView: View {
                                 }
 
                                 Text(CleanerService.formatBytes(tile.node.bytes))
-                                    .font(.custom("RobotoMono-Medium", size: w > 130 ? 13.5 : 10.5))
+                                    .font(.system(size: w > 130 ? 13.5 : 10.5, weight: .medium, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.95))
 
                                 if h > 76 && w > 110 {
                                     Spacer(minLength: 0)
                                     Text("\(tile.node.itemCount) items · Click to inspect")
-                                        .font(.custom("RobotoMono-Regular", size: 8.5))
+                                        .font(.system(size: 8.5, weight: .regular, design: .monospaced))
                                         .foregroundStyle(.white.opacity(0.72))
                                         .lineLimit(1)
                                 }
@@ -90,7 +90,7 @@ struct StorageTreemapView: View {
                             .padding(w > 110 ? 10 : 6)
                         } else if w > 34 && h > 22 {
                             Text(CleanerService.formatBytes(tile.node.bytes))
-                                .font(.custom("RobotoMono-Regular", size: 8.5))
+                                .font(.system(size: 8.5, weight: .regular, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.9))
                                 .lineLimit(1)
                                 .padding(4)

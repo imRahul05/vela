@@ -127,6 +127,7 @@ public final class VelaStore {
     public private(set) var powerState: PowerState = PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)
     public private(set) var isThunderBurstActive: Bool = false
     public private(set) var chargingSurgeCount: Int = 0
+    public private(set) var previewBatteryOverride: (level: Int, isPluggedIn: Bool)? = nil
 
     // MARK: - Lifecycle, Updates & Optional Power Plugins (Ports, Scratchpad, Git PRs)
     public private(set) var isLaunchAtLoginEnabled: Bool = false
@@ -1259,8 +1260,12 @@ public final class VelaStore {
         return max(0.04, min(0.99, Double(level) / 100.0))
     }
 
-    public func triggerThunderBurst(durationSeconds: Double = 4.5) {
+    public func triggerThunderBurst(
+        durationSeconds: Double = 4.5,
+        previewOverride: (level: Int, isPluggedIn: Bool)? = nil
+    ) {
         thunderBurstTask?.cancel()
+        previewBatteryOverride = previewOverride
         isThunderBurstActive = true
         chargingSurgeCount += 1
         let nanos = UInt64(durationSeconds * 1_000_000_000)
@@ -1269,6 +1274,7 @@ public final class VelaStore {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 self?.isThunderBurstActive = false
+                self?.previewBatteryOverride = nil
             }
         }
     }
@@ -1276,6 +1282,7 @@ public final class VelaStore {
     public func stopThunderBurst() {
         thunderBurstTask?.cancel()
         isThunderBurstActive = false
+        previewBatteryOverride = nil
     }
 
     // MARK: - Derived Status & Multi-Chat Sessions

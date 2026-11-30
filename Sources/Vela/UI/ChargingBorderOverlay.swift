@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// Shared single source of truth for dynamic battery-percentage colors across border, fill, and shadow.
+enum BatteryFillTheme {
+    static func accentColor(for percent: Int) -> Color {
+        if percent >= 50 { return Color(hex: "#34D399") }
+        if percent > 20 { return Color(hex: "#FBBF24") }
+        return Color(hex: "#F87171")
+    }
+
+    static func gradientColors(for percent: Int) -> [Color] {
+        if percent >= 50 {
+            return [Color(hex: "#047857"), Color(hex: "#10B981"), Color(hex: "#34D399")]
+        }
+        if percent > 20 {
+            return [Color(hex: "#B45309"), Color(hex: "#D97706"), Color(hex: "#FBBF24")]
+        }
+        return [Color(hex: "#991B1B"), Color(hex: "#DC2626"), Color(hex: "#F87171")]
+    }
+}
+
 /// Contained, zero-overflow charging border system that traces the exact active notch geometry
 /// (concave ears for `.notch`, crisp corners for `.square`, full pill for `.pill`) in lockstep
 /// with SwiftUI's morph spring — completely steady, zero shaking, 0% CPU.
@@ -9,7 +28,6 @@ struct ChargingBorderOverlay: View {
     let bottomCornerRadius: CGFloat
     let isThunderActive: Bool
     let chargeProgress: Double?
-    let surgeTrigger: Int
     var batteryLevel: Int? = nil
 
     private var trackShape: NotchChargeTrackShape {
@@ -22,9 +40,7 @@ struct ChargingBorderOverlay: View {
 
     private var dynamicChargeColor: Color {
         let pct = batteryLevel ?? Int((chargeProgress ?? 1.0) * 100)
-        if pct >= 50 { return Color(hex: "#34D399") }
-        if pct > 20 { return Color(hex: "#FBBF24") }
-        return Color(hex: "#F87171")
+        return BatteryFillTheme.accentColor(for: pct)
     }
 
     var body: some View {
@@ -128,6 +144,7 @@ struct NotchChargeTrackShape: Shape {
 struct FullNotchBatteryFillView: View {
     let batteryLevel: Int?
     let isPluggedIn: Bool
+    let timeToFullMinutes: Int?
     let notchHeight: CGFloat
     var earInset: CGFloat = 0
     let surgeTrigger: Int
@@ -148,13 +165,17 @@ struct FullNotchBatteryFillView: View {
     }
 
     private var gradientColors: [Color] {
-        if isLowBatteryAlert || clampedPercent <= 20 {
-            return [Color(hex: "#991B1B"), Color(hex: "#DC2626"), Color(hex: "#F87171")]
+        BatteryFillTheme.gradientColors(for: isLowBatteryAlert ? 14 : clampedPercent)
+    }
+
+    private var formattedTimeLeft: String? {
+        guard isPluggedIn, clampedPercent < 100, let mins = timeToFullMinutes, mins > 0 else { return nil }
+        let hours = mins / 60
+        let rem = mins % 60
+        if hours > 0 {
+            return rem > 0 ? "\(hours)h \(rem)m left" : "\(hours)h left"
         }
-        if clampedPercent >= 50 {
-            return [Color(hex: "#047857"), Color(hex: "#10B981"), Color(hex: "#34D399")]
-        }
-        return [Color(hex: "#B45309"), Color(hex: "#D97706"), Color(hex: "#FBBF24")]
+        return "\(mins)m left"
     }
 
     private var captionText: String {
@@ -163,6 +184,9 @@ struct FullNotchBatteryFillView: View {
         }
         if clampedPercent >= 100 {
             return "Fully Charged"
+        }
+        if let timeLeft = formattedTimeLeft {
+            return "Charging · \(timeLeft)"
         }
         if clampedPercent <= 20 {
             return "Charging · Low"
