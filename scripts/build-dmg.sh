@@ -19,7 +19,7 @@ hdiutil create \
   -volname "Vela" \
   -srcfolder "$STAGING_DIR" \
   -ov \
-  -format UDZO \
+  -format ULMO \
   "$DMG_PATH" >/dev/null
 
 rm -rf "$STAGING_DIR"
