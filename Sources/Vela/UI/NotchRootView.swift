@@ -325,7 +325,7 @@ struct NotchRootView: View {
                     topCornerRadius: topCornerRadius,
                     bottomCornerRadius: bottomCornerRadius,
                     isThunderActive: store.showsThunderBurst,
-                    chargeProgress: store.displayMode == .collapsed ? nil : store.chargingEdgeProgress,
+                    chargeProgress: store.chargingEdgeProgress,
                     surgeTrigger: store.chargingSurgeCount
                 )
             )

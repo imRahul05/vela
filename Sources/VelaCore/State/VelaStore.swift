@@ -249,13 +249,16 @@ public final class VelaStore {
         powerMonitor.start { [weak self] newState in
             guard let self else { return }
             let wasPluggedIn = self.powerState.isPluggedIn
+            let wasCharging = self.powerState.isCharging
             self.powerState = newState
 
-            // Trigger thunder burst ONLY on fresh plug-in when not already at 100%
-            let isFull = (newState.batteryLevel ?? 0) >= 100
-            if !wasPluggedIn && newState.isPluggedIn && !isFull && self.chargingBorderEnabled {
+            // Trigger 4.5s plug-in thunder burst on fresh plug-in (at any battery %, including 100%)
+            // OR when USB-C/MagSafe finishes negotiating and active charging begins.
+            let freshPlugIn = !wasPluggedIn && newState.isPluggedIn
+            let startedCharging = !wasCharging && newState.isCharging
+            if (freshPlugIn || startedCharging) && self.chargingBorderEnabled {
                 self.triggerThunderBurst(durationSeconds: 4.5)
-            } else if !newState.isPluggedIn || isFull {
+            } else if !newState.isPluggedIn {
                 self.stopThunderBurst()
             }
         }
