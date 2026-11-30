@@ -48,6 +48,8 @@ public final class NotchWindowController {
             }
         )
         self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingView.sizingOptions = []
+        self.hostingView.autoresizingMask = [.width, .height]
         self.hostingView.wantsLayer = true
         self.hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
@@ -105,6 +107,7 @@ public final class NotchWindowController {
             NSRect(x: originX, y: originY, width: currentSize.width, height: currentSize.height),
             display: true
         )
+        hostingView.frame = NSRect(origin: .zero, size: currentSize)
     }
 
     private func observeDisplayMode() {
@@ -296,7 +299,8 @@ public final class NotchWindowController {
             self.swipeAccumulatedX += dx
             if abs(self.swipeAccumulatedX) >= 34 {
                 self.swipeTriggeredInGesture = true
-                let goNext = self.swipeAccumulatedX < 0
+                // Two-finger swipe right -> next tab (right); swipe left -> previous tab (left)
+                let goNext = self.swipeAccumulatedX > 0
                 self.swipeAccumulatedX = 0
                 Task { @MainActor [weak self] in
                     if goNext {

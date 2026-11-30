@@ -858,6 +858,19 @@ struct VelaSelfTest {
         }
         check("VelaStore.dismissActivityEvent removes a single card cleanly & VelaUpdateError fails closed", dismissOK && afterDismissOK)
 
+        // 47. Universal Voice Dictation plugin template, space normalization & opt-in AI polish toggle
+        let dictationTemplateOK = BuiltInPluginTemplates.allTemplates.contains(where: { $0.id == BuiltInPluginTemplates.dictationPluginId })
+        let normalizedDictation = UniversalDictationService.normalizeSpaces("  ngl   this  \n  works   fr  ")
+        let dictationToggleOK = await MainActor.run { () -> Bool in
+            let initial = bounceStore.dictationAIPolishEnabled
+            bounceStore.dictationAIPolishEnabled = true
+            let turnedOn = bounceStore.dictationAIPolishEnabled
+            bounceStore.dictationAIPolishEnabled = initial
+            return turnedOn && bounceStore.dictationPhase == .idle
+        }
+        check("UniversalDictationService normalizes text, ships opt-in template & toggles AI polish cleanly",
+              dictationTemplateOK && normalizedDictation == "ngl this works fr" && dictationToggleOK)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

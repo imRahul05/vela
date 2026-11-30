@@ -35,7 +35,11 @@ struct NotchRootView: View {
     }
 
     private var isShowingChargingDropDown: Bool {
-        store.displayMode == .collapsed && store.showsThunderBurst
+        store.displayMode == .collapsed && store.showsThunderBurst && !store.dictationPhase.isActive
+    }
+
+    private var isShowingDictationDropDown: Bool {
+        store.displayMode == .collapsed && store.dictationPhase.isActive
     }
 
     /// Always groups live sessions by agent (`1 icon per agent + ×N pill`) so multi-chat & multi-agent states stay consistent.
@@ -169,9 +173,32 @@ struct NotchRootView: View {
         return notchHeight + 76
     }
 
+    private var dictationWordCount: Int {
+        store.dictationLiveText
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .count
+    }
+
+    private var dictationTranscriptHeight: CGFloat {
+        switch store.dictationPhase {
+        case .listening:
+            let count = store.dictationLiveText.count
+            if count > 112 { return 72 }
+            if count > 52 { return 52 }
+            return 34
+        case .inserted(let preview, _):
+            return preview.count > 52 ? 52 : 34
+        default:
+            return 34
+        }
+    }
+
     private var targetWidth: CGFloat {
         switch store.displayMode {
         case .collapsed:
+            if isShowingDictationDropDown {
+                return max(notchWidth + 276, 472)
+            }
             if hasActiveStatus || isHoveringCollapsed {
                 // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
                 let badgeCount = collapsedLiveBots.count
@@ -202,6 +229,9 @@ struct NotchRootView: View {
     private var targetHeight: CGFloat {
         switch store.displayMode {
         case .collapsed:
+            if isShowingDictationDropDown {
+                return notchHeight + dictationTranscriptHeight + 36
+            }
             return isShowingChargingDropDown ? notchHeight + 16 : notchHeight
         case .compactAlert:
             return compactAlertHeight
@@ -226,7 +256,7 @@ struct NotchRootView: View {
             }
         case .notch:
             switch store.displayMode {
-            case .collapsed: return isShowingChargingDropDown ? 16 : 14
+            case .collapsed: return isShowingDictationDropDown ? 18 : (isShowingChargingDropDown ? 16 : 14)
             case .compactAlert: return 20
             case .expandedHub: return 24
             }
@@ -304,6 +334,201 @@ struct NotchRootView: View {
         }
     }
 
+    @ViewBuilder
+    private var dictationDropDownOverlay: some View {
+        if isShowingDictationDropDown {
+            VStack(spacing: 0) {
+                // 1. Camera-safe Top Wings (explicit dead-zone keeps buttons 100% clear of physical camera)
+                HStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        switch store.dictationPhase {
+                        case .listening(let engine):
+                            MeetingRecWaveView(audioLevel: store.dictationAudioLevel)
+                            Text(engine == .neuralSpeech ? "Neural" : "Dictation")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: "#6EE7B7"))
+                                .lineLimit(1)
+                        case .polishing:
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#A78BFA"))
+                            Text("Polishing")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: "#C4B5FD"))
+                        case .inserted(_, let autoPasted):
+                            Image(systemName: autoPasted ? "checkmark.circle.fill" : "doc.on.clipboard.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(autoPasted ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                            Text(autoPasted ? "Typed" : "Copied · ⌘V")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
+                        case .error:
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#F87171"))
+                            Text("Dictation")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(hex: "#FCA5A5"))
+                        case .idle:
+                            EmptyView()
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if hasHardwareNotch {
+                        Color.clear
+                            .frame(width: notchWidth + 14)
+                    }
+
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        if case .listening = store.dictationPhase {
+                            Button {
+                                store.toggleUniversalDictation()
+                            } label: {
+                                Text("Done · ⌥D")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 8.5)
+                                    .padding(.vertical, 3)
+                                    .background(Color.white, in: Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Finish & insert text (⌥D)")
+
+                            Button {
+                                store.cancelUniversalDictation()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.65))
+                                    .frame(width: 18, height: 18)
+                                    .background(Color.white.opacity(0.10), in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Cancel dictation")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(.horizontal, 14 + notchEarRadius)
+                .frame(height: notchHeight)
+
+                // 2. Auto-Growing Multi-Line Live Transcript Area
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 0) {
+                            dictationTranscriptText
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id("dictation-tail")
+                        }
+                        .padding(.horizontal, 16 + notchEarRadius)
+                        .padding(.vertical, 6)
+                    }
+                    .frame(height: dictationTranscriptHeight)
+                    .onChange(of: store.dictationLiveText) { _, _ in
+                        proxy.scrollTo("dictation-tail", anchor: .bottom)
+                    }
+                }
+
+                // 3. Dedicated Bottom Action Bar (100% clear of physical camera)
+                HStack(spacing: 8) {
+                    if store.aiAvailable {
+                        Button {
+                            store.dictationAIPolishEnabled.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(store.dictationAIPolishEnabled ? "AI Polish: On" : "AI Polish: Off")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(store.dictationAIPolishEnabled ? Color.black : Color.white.opacity(0.75))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                store.dictationAIPolishEnabled ? Color(hex: "#34D399") : Color.white.opacity(0.10),
+                                in: Capsule()
+                            )
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Toggle on-device Apple Intelligence polish before inserting")
+                    } else {
+                        Text("On-Device Speech")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Text(dictationBottomMetaLabel)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.48))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 14 + notchEarRadius)
+                .frame(height: 36)
+                .background(Color.white.opacity(0.035))
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.09))
+                        .frame(height: 0.75)
+                }
+            }
+            .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
+            .background(Color.black)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var dictationTranscriptText: some View {
+        switch store.dictationPhase {
+        case .listening:
+            Text(store.dictationLiveText.isEmpty ? "Listening… speak naturally, press ⌥D when done" : store.dictationLiveText)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .lineSpacing(2.5)
+                .foregroundStyle(store.dictationLiveText.isEmpty ? .white.opacity(0.45) : .white.opacity(0.95))
+                .multilineTextAlignment(.leading)
+        case .polishing:
+            Text("✦ Refining punctuation & formatting with on-device Apple Intelligence…")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(Color(hex: "#C4B5FD"))
+        case .inserted(let preview, let autoPasted):
+            Text(autoPasted ? "✓ Typed: “\(preview)”" : "Copied — press ⌘V to paste")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .lineSpacing(2)
+                .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
+        case .error(let msg):
+            Text(msg)
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .foregroundStyle(Color(hex: "#FCA5A5"))
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    private var dictationBottomMetaLabel: String {
+        switch store.dictationPhase {
+        case .listening:
+            let w = dictationWordCount
+            return "\(w) \(w == 1 ? "word" : "words") · On-device"
+        case .polishing:
+            return "Apple Intelligence"
+        case .inserted(_, let autoPasted):
+            let mode = store.dictationAIPolishEnabled ? "Polished" : "Raw"
+            return autoPasted ? "\(mode) · Auto-pasted" : "\(mode) · Copied"
+        case .error:
+            return "Check permissions"
+        case .idle:
+            return ""
+        }
+    }
+
     var body: some View {
         let shape = NotchEarShape(
             topEarRadius: notchEarRadius,
@@ -316,30 +541,28 @@ struct NotchRootView: View {
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                // 1. Collapsed micro-wings (fades out cleanly while Full-Notch Battery Fill is active)
-                collapsedOverlay
-                    .frame(width: targetWidth, height: notchHeight)
-                    .opacity(store.displayMode == .collapsed && !isShowingChargingDropDown ? 1 : 0)
-                    .allowsHitTesting(store.displayMode == .collapsed && !isShowingChargingDropDown)
-
-                // 2. Compact toast alert (fixed inner width prevents text reflow during spring morph)
-                compactAlertContent
-                    .frame(width: compactAlertWidth, alignment: .top)
-                    .opacity(store.displayMode == .compactAlert ? 1 : 0)
-                    .scaleEffect(store.displayMode == .compactAlert ? 1 : 0.96, anchor: .top)
-                    .allowsHitTesting(store.displayMode == .compactAlert)
-
-                // 3. Expanded hub (fixed inner width prevents text jump/reflow during spring morph)
-                expandedHubContent
-                    .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
-                    .opacity(store.displayMode == .expandedHub ? 1 : 0)
-                    .scaleEffect(store.displayMode == .expandedHub ? 1 : 0.97, anchor: .top)
-                    .allowsHitTesting(store.displayMode == .expandedHub)
+                switch store.displayMode {
+                case .collapsed:
+                    // 1. Collapsed micro-wings (ONLY mounted in collapsed mode so 612pt expanded hub never fights panel width)
+                    if !isShowingChargingDropDown && !isShowingDictationDropDown {
+                        collapsedOverlay
+                            .frame(width: targetWidth, height: notchHeight)
+                    }
+                case .compactAlert:
+                    // 2. Compact toast alert
+                    compactAlertContent
+                        .frame(width: compactAlertWidth, alignment: .top)
+                case .expandedHub:
+                    // 3. Expanded hub
+                    expandedHubContent
+                        .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
+                }
             }
             .padding(.horizontal, notchEarRadius)
             .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
             .background(shape.fill(Color.black))
             .overlay(batteryFillOverlay)
+            .overlay(dictationDropDownOverlay)
             .clipShape(shape)
             .overlay(
                 NotchChargeTrackShape(
@@ -387,11 +610,13 @@ struct NotchRootView: View {
             .animation(morphSpring, value: store.notchShapeStyle)
             .animation(morphSpring, value: store.activeInlineDrawer)
             .animation(morphSpring, value: store.isShowingOnboardingTour)
-            .animation(.easeOut(duration: 0.24), value: isShowingChargingDropDown)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isHoveringCollapsed)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.overallStatus)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.activeWorkingCount)
-            .animation(.easeInOut(duration: 0.35), value: store.showsThunderBurst)
+            .animation(.easeOut(duration: 0.22), value: isShowingChargingDropDown)
+            .animation(.easeOut(duration: 0.22), value: isShowingDictationDropDown)
+            .animation(.easeOut(duration: 0.20), value: dictationTranscriptHeight)
+            .animation(.easeOut(duration: 0.20), value: isHoveringCollapsed)
+            .animation(.easeOut(duration: 0.20), value: store.overallStatus)
+            .animation(.easeOut(duration: 0.20), value: store.activeWorkingCount)
+            .animation(.easeInOut(duration: 0.25), value: store.showsThunderBurst)
 
             Spacer(minLength: 0)
         }
@@ -424,7 +649,6 @@ struct NotchRootView: View {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
-                        animateMotion: store.botMotionEnabled && !isShowingChargingDropDown,
                         onTapBot: { _ in
                             store.expand(tab: .activity)
                         }
@@ -876,43 +1100,77 @@ struct NotchRootView: View {
                 .padding(.horizontal, 14)
             }
 
-            // Segmented Pill Navigation (scrollable when dense/compact) + pinned `+` Plugins button
+            // Segmented Pill Navigation (scrollable when dense/compact) + subtle overflow arrow + pinned `+` Plugins button
             let isDenseTabs = store.visibleTabs.count >= 6
+            let hasOverflowTabs = store.visibleTabs.count > 7
+            let isAtLastTab = store.selectedTab == store.visibleTabs.last
             HStack(spacing: isDenseTabs ? 3 : 4) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: isDenseTabs ? 3 : 4) {
-                        ForEach(store.visibleTabs) { tab in
-                            let isSelected = store.selectedTab == tab
-                            Button {
-                                withAnimation(.snappy(duration: 0.22)) {
-                                    store.selectedTab = tab
-                                    if tab == .browsers && store.activeTabPeekEnabled {
-                                        store.refreshActiveTabsOnDemand()
-                                    } else if tab == .ports {
-                                        Task { await store.refreshListeningPorts() }
+                ScrollViewReader { tabScrollProxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: isDenseTabs ? 3 : 4) {
+                            ForEach(store.visibleTabs) { tab in
+                                let isSelected = store.selectedTab == tab
+                                Button {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        store.selectedTab = tab
+                                        if tab == .browsers && store.activeTabPeekEnabled {
+                                            store.refreshActiveTabsOnDemand()
+                                        } else if tab == .ports {
+                                            Task { await store.refreshListeningPorts() }
+                                        }
                                     }
+                                } label: {
+                                    HStack(spacing: isDenseTabs ? 3.5 : 5) {
+                                        Image(systemName: tab.sfSymbol)
+                                            .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
+                                        Text(tab.rawValue)
+                                            .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                                    .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
+                                    .padding(.horizontal, isDenseTabs ? 7 : 10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 }
-                            } label: {
-                                HStack(spacing: isDenseTabs ? 3.5 : 5) {
-                                    Image(systemName: tab.sfSymbol)
-                                        .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
-                                    Text(tab.rawValue)
-                                        .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                                .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                                .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
-                                .padding(.horizontal, isDenseTabs ? 7 : 10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .buttonStyle(.plain)
+                                .id(tab)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
+                    .onChange(of: store.selectedTab) { _, newTab in
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            tabScrollProxy.scrollTo(newTab, anchor: .center)
+                        }
+                    }
+                }
+
+                if hasOverflowTabs {
+                    Button {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            if isAtLastTab {
+                                store.selectPreviousTab()
+                            } else {
+                                store.selectNextTab()
+                            }
+                        }
+                    } label: {
+                        Image(systemName: isAtLastTab ? "chevron.left" : "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .frame(width: 22, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.white.opacity(0.055))
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(isAtLastTab ? "Previous tab" : "More tabs →")
                 }
 
                 Button {
@@ -1274,25 +1532,8 @@ struct NotchRootView: View {
                 .font(.system(size: 9.5))
                 .foregroundStyle(.white.opacity(0.45))
 
-            // Quick Guide & Motion Actions
+            // Quick Guide Actions
             HStack(spacing: 8) {
-                Button {
-                    store.botMotionEnabled.toggle()
-                } label: {
-                    Label(store.botMotionEnabled ? "Bot Motion: On" : "Bot Motion: Still", systemImage: store.botMotionEnabled ? "figure.walk" : "pause.circle")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(store.botMotionEnabled ? Color(hex: "#34D399") : .white.opacity(0.65))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            (store.botMotionEnabled ? Color(hex: "#34D399").opacity(0.14) : Color.white.opacity(0.08)),
-                            in: Capsule()
-                        )
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Toggle the robot eye pendulum & bounce animation")
-
                 Button {
                     withAnimation(morphSpring) {
                         store.startOnboardingTour()

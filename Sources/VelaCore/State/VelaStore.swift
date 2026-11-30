@@ -41,6 +41,16 @@ public final class VelaStore {
             UserDefaults.standard.set(botMotionEnabled, forKey: "vela.notch.botMotionEnabled")
         }
     }
+    /// Strictly opt-in: when true, Universal Voice Dictation runs a local Apple Intelligence polish pass before pasting.
+    public var dictationAIPolishEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(dictationAIPolishEnabled, forKey: "vela.dictation.aiPolishEnabled")
+        }
+    }
+    public private(set) var dictationPhase: DictationPhase = .idle
+    public private(set) var dictationLiveText: String = ""
+    public private(set) var dictationAudioLevel: Double = 0
+    public var onDictationPluginStateChanged: ((Bool) -> Void)?
     public var isShowingOnboardingTour: Bool = false
     public var onboardingStep: Int = 0
     public private(set) var hasCompletedOnboardingTour: Bool = false
@@ -77,7 +87,11 @@ public final class VelaStore {
     public private(set) var aiAvailable: Bool = false
 
     // MARK: - Optional Plugins & Cleaner State
-    public private(set) var installedPlugins: [VelaPluginManifest] = []
+    public private(set) var installedPlugins: [VelaPluginManifest] = [] {
+        didSet {
+            onDictationPluginStateChanged?(isDictationPluginInstalled)
+        }
+    }
     public private(set) var diskSpace: DiskSpaceSummary?
     public private(set) var velaFootprint: VelaFootprint?
     public private(set) var cleanerResults: [CleanerScanItem] = []
@@ -189,6 +203,8 @@ public final class VelaStore {
     public let aiService: AppleIntelligenceService
     public let idleMonitor: IdleMonitor
     public let powerMonitor: PowerMonitor
+    public let dictationService = UniversalDictationService()
+    private var dictationResetTask: Task<Void, Never>?
     public let relayDispatcher: RelayDispatcher
     public let approvalBroker: PendingApprovalBroker
     public let lifecycleService: AppLifecycleService
@@ -338,6 +354,110 @@ public final class VelaStore {
 
     public var isFocusPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.focusPluginId })
+    }
+
+    public var isDictationPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.dictationPluginId })
+    }
+
+    // MARK: - Universal On-Device Voice Dictation (⌥D)
+
+    public func toggleUniversalDictation() {
+        dictationResetTask?.cancel()
+
+        if case .listening = dictationPhase {
+            Task { [weak self] in
+                await self?.finishUniversalDictation()
+            }
+            return
+        }
+
+        if case .polishing = dictationPhase {
+            return
+        }
+
+        // Collapse hub if open so the user's target app stays in focus while dictating
+        if displayMode != .collapsed {
+            collapse()
+        }
+        if isNotchHidden {
+            isNotchHidden = false
+        }
+
+        dictationLiveText = ""
+        dictationAudioLevel = 0
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let engine = try await self.dictationService.startListening(
+                    onTranscript: { [weak self] text in
+                        self?.dictationLiveText = text
+                    },
+                    onAudioLevel: { [weak self] level in
+                        self?.dictationAudioLevel = level
+                    }
+                )
+                self.dictationPhase = .listening(engine: engine)
+            } catch {
+                self.dictationPhase = .error(error.localizedDescription)
+                self.scheduleDictationReset(afterSeconds: 3.2)
+            }
+        }
+    }
+
+    public func cancelUniversalDictation() {
+        dictationResetTask?.cancel()
+        Task { [weak self] in
+            await self?.dictationService.cancel()
+            await MainActor.run { [weak self] in
+                self?.dictationLiveText = ""
+                self?.dictationAudioLevel = 0
+                self?.dictationPhase = .idle
+            }
+        }
+    }
+
+    public func requestDictationAccessibility() {
+        UniversalDictationService.requestAccessibilityPermissionPrompt()
+    }
+
+    private func finishUniversalDictation() async {
+        let rawText = await dictationService.stopAndFinalize()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        dictationAudioLevel = 0
+
+        guard !rawText.isEmpty else {
+            dictationPhase = .idle
+            dictationLiveText = ""
+            return
+        }
+
+        let finalText: String
+        if dictationAIPolishEnabled && aiAvailable {
+            dictationPhase = .polishing
+            finalText = await aiService.polishDictatedText(rawText)
+        } else {
+            finalText = rawText
+        }
+
+        dictationLiveText = finalText
+        let autoPasted = dictationService.insertIntoFocusedApp(finalText)
+        let preview = finalText.count > 44 ? String(finalText.prefix(44)) + "…" : finalText
+        dictationPhase = .inserted(preview: preview, autoPasted: autoPasted)
+        scheduleDictationReset(afterSeconds: autoPasted ? 1.8 : 2.8)
+    }
+
+    private func scheduleDictationReset(afterSeconds seconds: Double) {
+        dictationResetTask?.cancel()
+        let nanos = UInt64(seconds * 1_000_000_000)
+        dictationResetTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.dictationPhase = .idle
+                self?.dictationLiveText = ""
+            }
+        }
     }
 
     public var visibleTabs: [HubTab] {
@@ -1622,6 +1742,9 @@ public final class VelaStore {
         }
         if defaults.object(forKey: "vela.notch.botMotionEnabled") != nil {
             self.botMotionEnabled = defaults.bool(forKey: "vela.notch.botMotionEnabled")
+        }
+        if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
+            self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")
         }
         self.hasCompletedOnboardingTour = defaults.bool(forKey: "vela.onboarding.completed")
     }

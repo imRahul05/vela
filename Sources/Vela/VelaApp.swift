@@ -47,6 +47,19 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
             store?.toggleHub()
         }
 
+        let syncDictationHotKey: (Bool) -> Void = { [weak hotKey, weak store] enabled in
+            guard let hotKey else { return }
+            if enabled {
+                hotKey.register(id: 2, shortcut: .optionD) { [weak store] in
+                    store?.toggleUniversalDictation()
+                }
+            } else {
+                hotKey.unregister(id: 2)
+            }
+        }
+        store.onDictationPluginStateChanged = syncDictationHotKey
+        syncDictationHotKey(store.isDictationPluginInstalled)
+
         let shortcutLabel = hotKey.currentShortcut.displayLabel
         let setupController = SetupWindowController(store: store)
         let cleanerController = CleanerWindowController(store: store)

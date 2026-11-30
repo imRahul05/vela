@@ -150,12 +150,6 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         resetSizeItem.target = self
         appearanceMenu.addItem(resetSizeItem)
 
-        appearanceMenu.addItem(.separator())
-        let botMotionItem = NSMenuItem(title: "Animate Bot Doodle (Eye Pendulum)", action: #selector(toggleBotMotion), keyEquivalent: "")
-        botMotionItem.target = self
-        botMotionItem.state = store.botMotionEnabled ? .on : .off
-        appearanceMenu.addItem(botMotionItem)
-
         let appearanceRoot = NSMenuItem(title: "Notch Appearance", action: nil, keyEquivalent: "")
         appearanceRoot.submenu = appearanceMenu
         menu.addItem(appearanceRoot)
@@ -221,6 +215,33 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         let previewLowItem = NSMenuItem(title: "Preview Low Battery Alert (14%)", action: #selector(previewLowBattery), keyEquivalent: "")
         previewLowItem.target = self
         menu.addItem(previewLowItem)
+
+        if store.isDictationPluginInstalled {
+            let dictationRoot = NSMenuItem(title: "Universal Dictation (⌥D)", action: nil, keyEquivalent: "")
+            let dictationMenu = NSMenu()
+            let toggleTitle: String = {
+                if case .listening = store.dictationPhase { return "Stop & Insert Text (⌥D)" }
+                return "Start Dictation (⌥D)"
+            }()
+            let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleUniversalDictation), keyEquivalent: "")
+            toggleItem.target = self
+            dictationMenu.addItem(toggleItem)
+
+            let polishItem = NSMenuItem(title: "Polish with Apple Intelligence (Opt-in)", action: #selector(toggleDictationAIPolish), keyEquivalent: "")
+            polishItem.target = self
+            polishItem.state = store.dictationAIPolishEnabled ? .on : .off
+            polishItem.isEnabled = store.aiAvailable
+            dictationMenu.addItem(polishItem)
+
+            if !UniversalDictationService.hasAccessibilityPermission {
+                dictationMenu.addItem(.separator())
+                let axItem = NSMenuItem(title: "Enable Auto-Paste (Accessibility)…", action: #selector(requestDictationAccessibility), keyEquivalent: "")
+                axItem.target = self
+                dictationMenu.addItem(axItem)
+            }
+            dictationRoot.submenu = dictationMenu
+            menu.addItem(dictationRoot)
+        }
 
         let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
         dndItem.target = self
@@ -379,6 +400,18 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func previewLowBattery() {
         store.collapse()
         store.triggerThunderBurst(durationSeconds: 4.5, previewOverride: (level: 14, isPluggedIn: false))
+    }
+
+    @objc private func toggleUniversalDictation() {
+        store.toggleUniversalDictation()
+    }
+
+    @objc private func toggleDictationAIPolish() {
+        store.dictationAIPolishEnabled.toggle()
+    }
+
+    @objc private func requestDictationAccessibility() {
+        store.requestDictationAccessibility()
     }
 
     @objc private func toggleDND() {
