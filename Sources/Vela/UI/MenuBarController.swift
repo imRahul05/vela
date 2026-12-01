@@ -283,6 +283,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(NSMenuItem.sectionHeader(title: "App"))
         let setupItem = NSMenuItem(title: "Setup & Permissions…", action: #selector(openSetupWindow), keyEquivalent: ",")
+        setupItem.keyEquivalentModifierMask = [.control, .option]
         setupItem.target = self
         menu.addItem(setupItem)
 
@@ -298,6 +299,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
             "⌘1 … ⌘7  —  Jump Directly to Tab",
             "⌘[ / ⌘] or ⌃Tab  —  Prev / Next Tab",
             "⌘↩ / ⌘⌫  —  Allow / Deny Approval Banner",
+            "⌃⌥,  —  Setup & Permissions",
             "Esc  —  Collapse Notch"
         ]
         for row in shortcutRows {

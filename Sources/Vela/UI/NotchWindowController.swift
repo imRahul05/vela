@@ -354,6 +354,8 @@ public final class NotchWindowController {
             // Ignore momentum scroll after finger lift so 1 swipe never skips multiple tabs
             guard event.momentumPhase == [] else { return event }
             guard !self.swipeTriggeredInGesture else { return event }
+            // Let horizontally-overflowing strips (open PRs, tab bar, chips) scroll instead of switching tabs
+            guard !Self.isOverHorizontalScroller(event) else { return event }
 
             let dx = event.scrollingDeltaX
             let dy = event.scrollingDeltaY
@@ -376,6 +378,22 @@ public final class NotchWindowController {
             }
             return event
         }
+    }
+
+    /// True when the pointer is over a scroll view whose content is wider than its visible area.
+    private static func isOverHorizontalScroller(_ event: NSEvent) -> Bool {
+        guard let contentView = event.window?.contentView else { return false }
+        let point = contentView.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        var view = contentView.hitTest(point)
+        while let current = view {
+            if let scrollView = current as? NSScrollView,
+               let documentWidth = scrollView.documentView?.frame.width,
+               documentWidth > scrollView.contentView.bounds.width + 1 {
+                return true
+            }
+            view = current.superview
+        }
+        return false
     }
 
     private func removeOutsideClickMonitor() {

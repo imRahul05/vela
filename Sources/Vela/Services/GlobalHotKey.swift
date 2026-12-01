@@ -24,6 +24,13 @@ public final class GlobalHotKey {
             displayLabel: "⌥Space"
         )
 
+        /// Setup & Permissions: Control + Option + Comma (works even when Vela isn't the active app)
+        public static let controlOptionComma = Shortcut(
+            keyCode: UInt32(kVK_ANSI_Comma),
+            modifiers: UInt32(controlKey | optionKey),
+            displayLabel: "⌃⌥,"
+        )
+
         /// Universal Voice Dictation toggle: Option + D
         public static let optionD = Shortcut(
             keyCode: UInt32(kVK_ANSI_D),

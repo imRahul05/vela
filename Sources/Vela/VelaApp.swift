@@ -67,6 +67,9 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         self.setupController = setupController
         self.cleanerController = cleanerController
         self.phoneController = phoneController
+        hotKey.register(id: 3, shortcut: .controlOptionComma) { [weak setupController] in
+            setupController?.show()
+        }
 
         self.notchController = NotchWindowController(
             store: store,
