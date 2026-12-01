@@ -175,14 +175,12 @@ struct NowPlayingBubbleView: View {
         .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .onTapGesture(perform: onTap)
-        .scaleEffect(isShown ? 1 : 0.4)
-        .offset(x: isShown ? 0 : edgeShift)
+        .scaleEffect(isShown || reduceMotion ? 1 : 0.4)
+        .offset(x: isShown || reduceMotion ? 0 : edgeShift)
         .opacity(isShown ? 1 : 0)
         .allowsHitTesting(isShown)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.72), value: isShown)
-        .accessibilityElement()
-        .accessibilityLabel("Now playing: \(info.title)")
-        .accessibilityAddTraits(.isButton)
+        .animation(reduceMotion ? VelaMotion.fade : .spring(response: 0.42, dampingFraction: 0.72), value: isShown)
+        .velaA11y(label: "Now playing \(info.title)\(info.artist.map { " by \($0)" } ?? "")", hint: "Opens the player card", button: true, children: .ignore)
     }
 
     @ViewBuilder
@@ -326,7 +324,7 @@ struct NowPlayingCardView: View {
     }
 
     private var dropAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.82)
+        VelaMotion.morph(reduceMotion: reduceMotion)
     }
 
     var body: some View {
@@ -501,6 +499,7 @@ struct NowPlayingCardView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .velaA11y(label: "Switch to \(player.name)", selected: isSelected)
         .help(player.name)
     }
 
@@ -582,6 +581,12 @@ struct NowPlayingCardView: View {
             .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(.secondary)
         }
+        .velaA11y(label: "Playback position", value: "\(NowPlayingPresentation.clock(elapsed)) of \(NowPlayingPresentation.clock(duration))", children: .ignore)
+        .accessibilityAdjustableAction { direction in
+            guard !readOnly else { return }
+            let delta: TimeInterval = direction == .increment ? 10 : -10
+            store.nowPlayingCommand(.seek(min(max(0, elapsed + delta), duration)))
+        }
     }
 
     private var controls: some View {
@@ -592,6 +597,7 @@ struct NowPlayingCardView: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
+                .velaA11y(label: "Previous track")
 
                 Button { store.nowPlayingCommand(.toggle) } label: {
                     Image(systemName: info.isPlaying ? "pause.fill" : "play.fill")
@@ -600,6 +606,7 @@ struct NowPlayingCardView: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .tint(visuals.accent)
+                .velaA11y(label: info.isPlaying ? "Pause" : "Play")
                 .keyboardShortcut(.space, modifiers: [])
 
                 Button { store.nowPlayingCommand(.next) } label: {
@@ -607,6 +614,7 @@ struct NowPlayingCardView: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
+                .velaA11y(label: "Next track")
             }
         }
     }

@@ -115,6 +115,16 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         approvalRoot.submenu = approvalMenu
         menu.addItem(approvalRoot)
 
+        let hapticItem = NSMenuItem(title: "Haptic Feedback", action: #selector(toggleHaptics), keyEquivalent: "")
+        hapticItem.target = self
+        hapticItem.state = store.hapticsEnabled ? .on : .off
+        menu.addItem(hapticItem)
+
+        let peekItem = NSMenuItem(title: "Hover Peek", action: #selector(toggleHoverPeek), keyEquivalent: "")
+        peekItem.target = self
+        peekItem.state = store.hoverPeekEnabled ? .on : .off
+        menu.addItem(peekItem)
+
         let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
         dndItem.target = self
         dndItem.state = store.isDoNotDisturb ? .on : .off
@@ -478,6 +488,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func requestDictationAccessibility() {
         store.requestDictationAccessibility()
+    }
+
+    @objc private func toggleHaptics() {
+        store.hapticsEnabled.toggle()
+    }
+
+    @objc private func toggleHoverPeek() {
+        store.hoverPeekEnabled.toggle()
     }
 
     @objc private func toggleDND() {

@@ -4,13 +4,15 @@ import VelaCore
 
 struct ActivityTabView: View {
     let store: VelaStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var displayedItems: [AgentEvent] {
+    private var displayedItems: [GroupedEvent] {
         // Show each active/recent chat session cleanly without duplicate spam
         if !store.orderedSessions.isEmpty {
-            return Array(store.orderedSessions.prefix(12))
+            return store.orderedSessions.prefix(12).map { GroupedEvent(event: $0, count: 1) }
         }
-        return Array(store.events.prefix(12))
+        // History feed: consecutive repeats from the same session collapse into one "×N" row.
+        return Array(EventGrouping.group(Array(store.events.prefix(30))).prefix(12))
     }
 
     var body: some View {
@@ -28,9 +30,12 @@ struct ActivityTabView: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 6) {
-                        ForEach(displayedItems) { event in
+                        ForEach(displayedItems) { group in
+                            let event = group.event
                             EventRowCard(
                                 event: event,
+                                repeatCount: group.count,
+                                onSnooze: { store.snoozeAlerts(for: event) },
                                 descriptor: store.descriptor(for: event.adapterId),
                                 isHandoffEnabled: store.isHandoffPluginInstalled,
                                 availableTargets: store.availableHandoffTargets,
@@ -45,8 +50,8 @@ struct ActivityTabView: View {
                                 liveHandoffOutput: store.liveHandoffOutputBySessionId[event.sessionId],
                                 onFocus: { store.focusSource(of: event) },
                                 onOpenURL: { url in store.openEventURL(url) },
-                                onApprove: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .allow) } : nil,
-                                onDeny: event.approvalId != nil ? { store.resolveApproval(for: event, decision: .deny) } : nil,
+                                onApprove: (event.approvalId != nil && !ApprovalAlertGuard.isStaleApproval(event)) ? { store.resolveApproval(for: event, decision: .allow) } : nil,
+                                onDeny: (event.approvalId != nil && !ApprovalAlertGuard.isStaleApproval(event)) ? { store.resolveApproval(for: event, decision: .deny) } : nil,
                                 onHandoff: { mode, target, workspaceOverride, customNote in
                                     store.triggerHandoff(
                                         from: event,
@@ -66,7 +71,7 @@ struct ActivityTabView: View {
                                     store.resumeHandoffInTerminal(for: event.sessionId)
                                 },
                                 onDismiss: {
-                                    withAnimation(.snappy(duration: 0.2)) {
+                                    withAnimation(VelaMotion.snap(reduceMotion, 0.2)) {
                                         store.dismissActivityEvent(event)
                                     }
                                 }
@@ -85,7 +90,7 @@ struct ActivityTabView: View {
                         .foregroundStyle(.white.opacity(0.45))
                     Spacer()
                     Button("Clear") {
-                        withAnimation(.snappy(duration: 0.22)) {
+                        withAnimation(VelaMotion.snap(reduceMotion, 0.22)) {
                             store.clearHistory()
                         }
                     }
@@ -156,6 +161,7 @@ struct ActivityTabView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .velaA11y(label: "Reset focus timer")
             .help("Reset Focus Timer")
         }
         .padding(.horizontal, 9)
@@ -202,6 +208,7 @@ struct ActivityTabView: View {
                                 .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .velaA11y(label: "Pull request \(pr.number): \(pr.title)", value: "\(pr.state.rawValue)\(pr.ciState == .none ? "" : ", CI \(pr.ciState.rawValue)")")
                             .help("\(pr.repoName) #\(pr.number) · \(pr.state.rawValue.capitalized)\(pr.ciState == .none ? "" : " · CI \(pr.ciState.rawValue)")")
                         }
                     }
@@ -218,6 +225,7 @@ struct ActivityTabView: View {
                     .foregroundStyle(.white.opacity(0.5))
             }
             .buttonStyle(.plain)
+            .velaA11y(label: "Refresh pull requests")
             .help("Refresh GitHub PRs")
         }
         .padding(.horizontal, 9)
@@ -315,7 +323,10 @@ struct ActivityTabView: View {
 }
 
 private struct EventRowCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let event: AgentEvent
+    var repeatCount: Int = 1
+    var onSnooze: (() -> Void)? = nil
     let descriptor: AdapterDescriptor?
     let isHandoffEnabled: Bool
     let availableTargets: [HandoffTarget]
@@ -380,6 +391,7 @@ private struct EventRowCard: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .velaA11y(label: "\(event.sourceName), \(event.status.displayLabel): \(event.title)", hint: "Opens \(event.sourceName)", value: event.message, button: true, children: .contain)
         .onTapGesture {
             if !isShowingHandoffPicker && !isShowingFullResult {
                 if let result = handoffResult, !result.isInteractiveLaunch, result.target.isCLI {
@@ -418,11 +430,20 @@ private struct EventRowCard: View {
 
                     Spacer()
 
+                    if repeatCount > 1 {
+                        Text("×\(repeatCount)")
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.1), in: Capsule())
+                    }
+
                     if event.status == .working, let start = event.startedAt {
-                        TimelineView(.periodic(from: .now, by: DisplayActivity.shared.isLive ? 1 : 3600)) { ctx in
-                            let elapsed = max(0, Int(ctx.date.timeIntervalSince(start)))
-                            Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        // Minute granularity: a 30 s tick is plenty, and the row only exists while the Activity tab is visible.
+                        TimelineView(.periodic(from: .now, by: DisplayActivity.shared.isLive ? 30 : 3600)) { ctx in
+                            Text("working · \(ElapsedFormat.compact(ctx.date.timeIntervalSince(start)))")
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                                 .foregroundStyle(Color(hex: "#6EA8FF"))
                         }
                     } else {
@@ -452,6 +473,7 @@ private struct EventRowCard: View {
         if let onApprove, let onDeny {
             HStack(spacing: 5) {
                 Button {
+                    VelaHaptics.decision()
                     onDeny()
                 } label: {
                     Text("Deny")
@@ -464,6 +486,7 @@ private struct EventRowCard: View {
                 .buttonStyle(.plain)
 
                 Button {
+                    VelaHaptics.decision()
                     onApprove()
                 } label: {
                     Text("Allow")
@@ -498,7 +521,7 @@ private struct EventRowCard: View {
                         ? Color(hex: "#FBBF24").opacity(0.16)
                         : (isShowingHandoffPicker ? Color(hex: "#6EA8FF").opacity(0.18) : Color.white.opacity(0.08))
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) {
+                        withAnimation(VelaMotion.snap(reduceMotion, 0.2)) {
                             if isRateLimited {
                                 selectedHandoffMode = .continueWork
                             }
@@ -534,6 +557,21 @@ private struct EventRowCard: View {
                 }
 
                 if isHovered && event.status != .working {
+                    if event.approvalId == nil {
+                        if let onSnooze {
+                            Button { onSnooze() } label: {
+                                Image(systemName: "moon.zzz.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.white.opacity(0.6))
+                                    .frame(width: 18, height: 18)
+                                    .background(Color.white.opacity(0.08), in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Snooze alerts from this session for 10 min")
+                            .velaA11y(label: "Snooze alerts for 10 minutes")
+                        }
+                    }
                     Button {
                         onDismiss()
                     } label: {
@@ -545,6 +583,7 @@ private struct EventRowCard: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .velaA11y(label: "Dismiss")
                     .help("Dismiss card")
                     .transition(.opacity)
                 }
@@ -556,7 +595,7 @@ private struct EventRowCard: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) {
+                    withAnimation(VelaMotion.snap(reduceMotion, 0.2)) {
                         isShowingFullResult.toggle()
                     }
                 } label: {

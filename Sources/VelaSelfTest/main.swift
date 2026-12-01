@@ -1244,6 +1244,38 @@ struct VelaSelfTest {
         let afterRelaunch = await relaunch.autoConnectInstalled()
         check("Zero-config install writes all 7 hook events; a user-disconnected integration is not re-added on relaunch",
               fresh7 && afterRelaunch.first?.isConnected == false)
+        // ===== notch experience tests =====
+        do {
+        check("ElapsedFormat: <1m, minutes, hours", ElapsedFormat.compact(20) == "<1m" && ElapsedFormat.compact(185) == "3m" && ElapsedFormat.compact(3900) == "1h 05m")
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let workingEv = AgentEvent(sessionId: "claude:a", adapterId: "claude-code", sourceName: "Claude Code", status: .working, title: "t", message: "m", timestamp: t0)
+        let attnEv = AgentEvent(sessionId: "claude:a", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "t", message: "m", timestamp: t0.addingTimeInterval(60))
+        let resumed = AgentEvent(sessionId: "claude:a", adapterId: "claude-code", sourceName: "Claude Code", status: .working, title: "t", message: "m", timestamp: t0.addingTimeInterval(90))
+        let doneEv = AgentEvent(sessionId: "claude:a", adapterId: "claude-code", sourceName: "Claude Code", status: .done, title: "t", message: "m", timestamp: t0.addingTimeInterval(100))
+        check("TurnTiming keeps the turn start across an approval pause", TurnTiming.resolvedStart(existing: workingEv.withStartedAt(t0), incoming: attnEv) == t0)
+        check("TurnTiming keeps the start when work resumes after needsAttention", TurnTiming.resolvedStart(existing: attnEv.withStartedAt(t0), incoming: resumed) == t0)
+        check("TurnTiming starts a new turn after done", TurnTiming.resolvedStart(existing: doneEv, incoming: resumed) == resumed.startedAt)
+        var snooze = AlertSnooze()
+        snooze.snooze("s1", for: 600, now: t0)
+        check("AlertSnooze suppresses within 10 min and expires after",
+              snooze.isSnoozed("s1", now: t0.addingTimeInterval(599)) && !snooze.isSnoozed("s1", now: t0.addingTimeInterval(601)) && !snooze.isSnoozed("other", now: t0))
+        func ev(_ sid: String, _ title: String) -> AgentEvent {
+            AgentEvent(sessionId: sid, adapterId: "claude-code", sourceName: "Claude Code", status: .done, title: title, message: "")
+        }
+        let grouped = EventGrouping.group([ev("a", "Done"), ev("a", "Done"), ev("a", "Done"), ev("b", "Done"), ev("a", "Done")])
+        check("EventGrouping collapses consecutive same-session same-title events only", grouped.map(\.count) == [3, 1, 1])
+        check("EventGrouping keeps distinct titles apart", EventGrouping.group([ev("a", "X"), ev("a", "Y")]).count == 2)
+        let notice = AgentEvent(sessionId: "claude:a", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approval expired · Bash", message: "Approval expired — answer in the terminal")
+        let staleApproval = AgentEvent(sessionId: "claude:a", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Bash", message: "m", timestamp: t0, approvalId: UUID())
+        check("Expired notice vs stale approval detection",
+              ApprovalAlertGuard.isExpiredNotice(notice) && !ApprovalAlertGuard.isExpiredNotice(staleApproval)
+              && ApprovalAlertGuard.isStaleApproval(staleApproval, now: t0.addingTimeInterval(60)) && !ApprovalAlertGuard.isStaleApproval(staleApproval, now: t0.addingTimeInterval(10)))
+        check("HoverPeek priority: approval > working agent (+elapsed) > now playing > nothing",
+              HoverPeek.line(pendingApprovalSource: "Claude Code", workingAgent: ("Codex", t0), nowPlaying: "Song", now: t0) == "Claude Code needs approval"
+              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: ("Codex", t0), nowPlaying: "Song", now: t0.addingTimeInterval(190)) == "Codex working · 3m"
+              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: "Song", now: t0) == "Song"
+              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil, now: t0) == nil)
+        }
         // ===== end v1.8.1 tests =====
 
         print("\nResults: \(passed) passed, \(failed) failed.")

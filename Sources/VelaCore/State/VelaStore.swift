@@ -36,6 +36,15 @@ public final class VelaStore {
             UserDefaults.standard.set(notchHeightOffset, forKey: "vela.notch.heightOffset")
         }
     }
+    /// Trackpad haptics for user-initiated notch actions (same key `VelaHaptics` reads).
+    public var hapticsEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "vela.haptics.enabled") }
+    }
+    /// Pointer rests on the collapsed notch -> show the most relevant line without expanding.
+    public var hoverPeekEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(hoverPeekEnabled, forKey: "vela.notch.hoverPeekEnabled") }
+    }
+    private var alertSnooze = AlertSnooze()
     public var botMotionEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(botMotionEnabled, forKey: "vela.notch.botMotionEnabled")
@@ -1628,10 +1637,9 @@ public final class VelaStore {
         guard sessionIngestSeq[incoming.sessionId] == nextSeq else { return }
 
         // Preserve original startedAt timestamp while a session remains running
-        if let existing = sessions[finalEvent.sessionId],
-           existing.status == .working,
-           let originalStart = existing.startedAt,
-           (finalEvent.status == .working || finalEvent.status == .needsAttention) {
+        // (an approval pause inside the same turn keeps the original start too)
+        if let originalStart = TurnTiming.resolvedStart(existing: sessions[finalEvent.sessionId], incoming: finalEvent),
+           originalStart != finalEvent.startedAt {
             finalEvent = finalEvent.withStartedAt(originalStart)
         }
 
@@ -1697,7 +1705,9 @@ public final class VelaStore {
 
         // Working updates silently animate the bot doodle in the notch;
         // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
-        let shouldAlert = !isDoNotDisturb && !isNotchHidden && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle
+        // Snoozed sessions stay silent, except approvals: an unanswered Allow/Deny would stall the agent.
+        let snoozed = finalEvent.approvalId == nil && alertSnooze.isSnoozed(finalEvent.sessionId)
+        let shouldAlert = !isDoNotDisturb && !isNotchHidden && !snoozed && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle
         // A pending Allow/Deny prompt must never be replaced or collapsed by another event.
         let disposition = shouldAlert
             ? ApprovalAlertGuard.disposition(incoming: finalEvent, active: activeAlert)
@@ -1835,6 +1845,7 @@ public final class VelaStore {
             actionURL: event.actionURL,
             priority: event.priority,
             timestamp: Date(),
+            startedAt: event.startedAt,
             summarizedByAI: event.summarizedByAI,
             approvalId: nil,
             parentSessionId: event.parentSessionId,
@@ -1975,6 +1986,12 @@ public final class VelaStore {
         }
         if defaults.object(forKey: "vela.notch.botMotionEnabled") != nil {
             self.botMotionEnabled = defaults.bool(forKey: "vela.notch.botMotionEnabled")
+        }
+        if defaults.object(forKey: "vela.haptics.enabled") != nil {
+            self.hapticsEnabled = defaults.bool(forKey: "vela.haptics.enabled")
+        }
+        if defaults.object(forKey: "vela.notch.hoverPeekEnabled") != nil {
+            self.hoverPeekEnabled = defaults.bool(forKey: "vela.notch.hoverPeekEnabled")
         }
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")
@@ -2483,6 +2500,15 @@ public final class VelaStore {
         _ = browserService.focusApp(bundleIds: event.appBundleIds, fallbackName: event.sourceName)
         collapse()
     }
+
+    /// Silences non-approval alerts from this session for 10 minutes.
+    public func snoozeAlerts(for event: AgentEvent) {
+        alertSnooze.prune()
+        alertSnooze.snooze(event.sessionId)
+        if activeAlert?.id == event.id, event.approvalId == nil { dismissActiveAlert() }
+    }
+
+    public func isSnoozed(_ event: AgentEvent) -> Bool { alertSnooze.isSnoozed(event.sessionId) }
 
     public func openEventURL(_ url: URL, in browser: InstalledBrowser? = nil) {
         if let target = browser ?? selectedBrowser {

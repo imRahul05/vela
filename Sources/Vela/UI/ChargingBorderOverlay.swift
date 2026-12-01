@@ -151,6 +151,7 @@ struct FullNotchBatteryFillView: View {
 
     @State private var animatedFraction: CGFloat = 0
     @State private var lowPulse: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var clampedPercent: Int {
         min(100, max(0, batteryLevel ?? 100))
@@ -242,7 +243,7 @@ struct FullNotchBatteryFillView: View {
             triggerFill()
         }
         .onChange(of: clampedPercent) { _, _ in
-            withAnimation(.easeOut(duration: 0.45)) {
+            withAnimation(reduceMotion ? VelaMotion.fade : .easeOut(duration: 0.45)) {
                 animatedFraction = targetFraction
             }
         }
@@ -256,10 +257,11 @@ struct FullNotchBatteryFillView: View {
             lowPulse = false
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.85)) {
+            // Reduce Motion: short crossfade to the level instead of the sweep; no repeating low-battery pulse.
+            withAnimation(reduceMotion ? VelaMotion.fade : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.85)) {
                 animatedFraction = targetFraction
             }
-            if isLowBatteryAlert {
+            if isLowBatteryAlert && !reduceMotion {
                 withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
                     lowPulse = true
                 }
