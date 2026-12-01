@@ -1270,15 +1270,20 @@ struct VelaSelfTest {
         check("Expired notice vs stale approval detection",
               ApprovalAlertGuard.isExpiredNotice(notice) && !ApprovalAlertGuard.isExpiredNotice(staleApproval)
               && ApprovalAlertGuard.isStaleApproval(staleApproval, now: t0.addingTimeInterval(60)) && !ApprovalAlertGuard.isStaleApproval(staleApproval, now: t0.addingTimeInterval(10)))
-        check("HoverPeek priority: approval > working agent (+elapsed) > now playing > nothing",
-              HoverPeek.line(pendingApprovalSource: "Claude Code", workingAgent: ("Codex", t0), nowPlaying: "Song", now: t0) == "Claude Code needs approval"
-              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: ("Codex", t0), nowPlaying: "Song", now: t0.addingTimeInterval(190)) == "Codex working · 3m"
-              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: "Song", now: t0) == "Song"
-              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil, now: t0) == nil)
-        check("HoverPeek quiet notch: last event with age, else idle line",
-              HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil,
-                             lastEvent: ("Claude Code", "Done", t0), idleLine: "All quiet", now: t0.addingTimeInterval(300)) == "Claude Code · Done · 5m ago"
-              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil, idleLine: "All quiet", now: t0) == "All quiet")
+        check("HoverPeek priority: approval > working agent (+elapsed) > now playing, split across wings",
+              HoverPeek.make(pendingApprovalSource: "Claude Code", workingAgent: ("Codex", t0), nowPlaying: ("Song", nil), now: t0)
+                == HoverPeek(leading: "Claude Code", trailing: "needs approval")
+              && HoverPeek.make(pendingApprovalSource: nil, workingAgent: ("Codex", t0), nowPlaying: ("Song", nil), now: t0.addingTimeInterval(190))
+                == HoverPeek(leading: "Codex", trailing: "working · 3m")
+              && HoverPeek.make(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: ("Song", "Artist"), now: t0)
+                == HoverPeek(leading: "Song", trailing: "Artist")
+              && HoverPeek.make(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil, now: t0) == nil)
+        check("HoverPeek quiet notch: last event (what | who · age), else idle; single-line form",
+              HoverPeek.make(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil,
+                             lastEvent: ("Claude Code", "Done", t0), idle: ("All quiet", "6 adapters ready"), now: t0.addingTimeInterval(300))
+                == HoverPeek(leading: "Done", trailing: "Claude Code · 5m ago")
+              && HoverPeek.make(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil, idle: ("All quiet", "6 adapters ready"), now: t0)?.line
+                == "All quiet · 6 adapters ready")
         }
         // ===== end v1.8.1 tests =====
 

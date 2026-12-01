@@ -152,17 +152,15 @@ struct NotchRootView: View {
         return store.activeAlert?.sourceName ?? store.events.first(where: { $0.approvalId != nil })?.sourceName ?? "Agent"
     }
 
-    private var peekLine: String? {
+    private var peek: HoverPeek? {
         let working = store.activeLiveSessions.first(where: { $0.status == .working })
-        let music: String? = isMusicAvailable ? store.nowPlaying.map { info in
-            info.artist.map { "\(info.title) · \($0)" } ?? info.title
-        } : nil
-        return HoverPeek.line(
+        let music: (title: String, artist: String?)? = isMusicAvailable ? store.nowPlaying.map { ($0.title, $0.artist) } : nil
+        return HoverPeek.make(
             pendingApprovalSource: pendingApprovalSource,
             workingAgent: working.map { ($0.sourceName, $0.startedAt) },
             nowPlaying: music,
             lastEvent: store.events.first.map { ($0.sourceName, $0.title, $0.timestamp) },
-            idleLine: "All quiet · \(store.adapterDescriptors.count) adapters ready"
+            idle: ("All quiet", "\(store.adapterDescriptors.count) adapters ready")
         )
     }
 
@@ -170,26 +168,55 @@ struct NotchRootView: View {
     private var isPeeking: Bool {
         peekReady && store.hoverPeekEnabled && store.displayMode == .collapsed
             && !isShowingChargingDropDown && !isShowingDictationDropDown && !store.isRecordingMeeting
-            && peekLine != nil
+            && peek != nil
     }
 
+    private static let peekFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+
+    private static func peekTextWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: peekFont]).width)
+    }
+
+    /// Width of ONE wing. Both wings get the same width so the camera stays centred; the longer side decides.
+    /// Without a camera notch the line is shown whole, so half of it goes to each side.
     private var peekWing: CGFloat {
-        min(240, max(130, CGFloat(peekLine?.count ?? 0) * 6.4 + 30))
+        guard let peek else { return 90 }
+        let widest = hasHardwareNotch
+            ? max(Self.peekTextWidth(peek.leading), Self.peekTextWidth(peek.trailing))
+            : Self.peekTextWidth(peek.line) / 2
+        return min(220, max(90, widest + 30))
     }
 
+    private func peekText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    /// Dynamic-Island style: "what" left of the camera, "state / when" right of it, nothing under the camera.
     private var peekContent: some View {
         HStack(spacing: 0) {
-            Text(peekLine ?? "")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.horizontal, 14)
-                .frame(width: peekWing, alignment: .leading)
-            if hasHardwareNotch { Color.clear.frame(width: notchWidth + 12) }
-            Spacer(minLength: 0)
+            if let peek {
+                if hasHardwareNotch {
+                    peekText(peek.leading)
+                        .foregroundStyle(.white.opacity(0.94))
+                        .padding(.leading, 16).padding(.trailing, 10)
+                        .frame(width: peekWing, alignment: .trailing)
+                    Color.clear.frame(width: notchWidth)
+                    peekText(peek.trailing)
+                        .foregroundStyle(.white.opacity(0.62))
+                        .padding(.leading, 10).padding(.trailing, 16)
+                        .frame(width: peekWing, alignment: .leading)
+                } else {
+                    peekText(peek.line)
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity)
+                }
+            }
         }
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// One-line spoken summary of the collapsed notch for VoiceOver.

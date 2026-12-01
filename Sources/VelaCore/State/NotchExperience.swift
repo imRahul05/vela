@@ -86,28 +86,41 @@ public extension ApprovalAlertGuard {
     }
 }
 
-/// The single most relevant line for the hover peek on the collapsed notch.
-public enum HoverPeek {
-    public static func line(
+/// The most relevant status for the hover peek on the collapsed notch, split for the two wings:
+/// `leading` sits left of the camera (what), `trailing` sits right of it (state / when).
+public struct HoverPeek: Equatable, Sendable {
+    public let leading: String
+    public let trailing: String
+
+    public init(leading: String, trailing: String) {
+        self.leading = leading
+        self.trailing = trailing
+    }
+
+    /// Single-line form for VoiceOver and displays without a camera notch.
+    public var line: String { trailing.isEmpty ? leading : "\(leading) · \(trailing)" }
+
+    public static func make(
         pendingApprovalSource: String?,
         workingAgent: (name: String, startedAt: Date?)?,
-        nowPlaying: String?,
+        nowPlaying: (title: String, artist: String?)?,
         lastEvent: (source: String, title: String, at: Date)? = nil,
-        idleLine: String? = nil,
+        idle: (leading: String, trailing: String)? = nil,
         now: Date = Date()
-    ) -> String? {
-        if let src = pendingApprovalSource { return "\(src) needs approval" }
+    ) -> HoverPeek? {
+        if let src = pendingApprovalSource { return HoverPeek(leading: src, trailing: "needs approval") }
         if let agent = workingAgent {
-            if let start = agent.startedAt {
-                return "\(agent.name) working · \(ElapsedFormat.compact(now.timeIntervalSince(start)))"
-            }
-            return "\(agent.name) working"
+            let elapsed = agent.startedAt.map { " · " + ElapsedFormat.compact(now.timeIntervalSince($0)) } ?? ""
+            return HoverPeek(leading: agent.name, trailing: "working" + elapsed)
         }
-        if let nowPlaying, !nowPlaying.isEmpty { return nowPlaying }
+        if let music = nowPlaying, !music.title.isEmpty {
+            return HoverPeek(leading: music.title, trailing: music.artist ?? "Now playing")
+        }
         // Quiet notch: still answer the hover with the latest activity, or a calm idle line.
         if let last = lastEvent {
-            return "\(last.source) · \(last.title) · \(ElapsedFormat.compact(now.timeIntervalSince(last.at))) ago"
+            return HoverPeek(leading: last.title,
+                             trailing: "\(last.source) · \(ElapsedFormat.compact(now.timeIntervalSince(last.at))) ago")
         }
-        return idleLine
+        return idle.map { HoverPeek(leading: $0.leading, trailing: $0.trailing) }
     }
 }
