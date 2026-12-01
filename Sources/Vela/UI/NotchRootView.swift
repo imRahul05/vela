@@ -568,149 +568,164 @@ struct NotchRootView: View {
     }
 
     @ViewBuilder
+    private var dictationTopBar: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                switch store.dictationPhase {
+                case .listening(let engine):
+                    MeetingRecWaveView(audioLevel: store.dictationAudioLevel)
+                    Text(engine == .neuralSpeech ? "Neural" : "Dictation")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: "#6EE7B7"))
+                        .lineLimit(1)
+                case .polishing:
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#A78BFA"))
+                    Text("Polishing")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: "#C4B5FD"))
+                case .inserted(_, let autoPasted):
+                    Image(systemName: autoPasted ? "checkmark.circle.fill" : "doc.on.clipboard.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(autoPasted ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
+                    Text(autoPasted ? "Typed" : "Copied · ⌘V")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
+                case .error:
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#F87171"))
+                    Text("Dictation")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(hex: "#FCA5A5"))
+                case .idle:
+                    EmptyView()
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if hasHardwareNotch {
+                Color.clear
+                    .frame(width: notchWidth + 14)
+            }
+
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                if case .listening = store.dictationPhase {
+                    Button {
+                        store.toggleUniversalDictation()
+                    } label: {
+                        Text("Done · ⌥D")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 3)
+                            .background(Color.white, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Finish & insert text (⌥D)")
+
+                    Button {
+                        store.cancelUniversalDictation()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 18, height: 18)
+                            .background(Color.white.opacity(0.10), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Cancel dictation")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 14 + notchEarRadius)
+        .frame(height: notchHeight)
+    }
+
+    @ViewBuilder
+    private var dictationTranscriptArea: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 0) {
+                    dictationTranscriptText
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id("dictation-tail")
+                }
+                .padding(.horizontal, 16 + notchEarRadius)
+                .padding(.vertical, 6)
+            }
+            .frame(height: dictationTranscriptHeight)
+            .onChange(of: store.dictationLiveText) { _, _ in
+                proxy.scrollTo("dictation-tail", anchor: .bottom)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var dictationBottomBar: some View {
+        HStack(spacing: 8) {
+            if store.aiAvailable {
+                Button {
+                    store.dictationAIPolishEnabled.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text(store.dictationAIPolishEnabled ? "AI Polish: On" : "AI Polish: Off")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(store.dictationAIPolishEnabled ? Color.black : Color.white.opacity(0.75))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        store.dictationAIPolishEnabled ? Color(hex: "#34D399") : Color.white.opacity(0.10),
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Toggle on-device Apple Intelligence polish before inserting")
+            } else {
+                Text("On-Device Speech")
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+
+            Spacer(minLength: 6)
+
+            Text(dictationBottomMetaLabel)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.48))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14 + notchEarRadius)
+        .frame(height: 36)
+        .background(Color.white.opacity(0.035))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.white.opacity(0.09))
+                .frame(height: 0.75)
+        }
+    }
+
+    @ViewBuilder
     private var dictationDropDownOverlay: some View {
         if isShowingDictationDropDown {
             VStack(spacing: 0) {
                 // 1. Camera-safe Top Wings (explicit dead-zone keeps buttons 100% clear of physical camera)
-                HStack(spacing: 0) {
-                    HStack(spacing: 6) {
-                        switch store.dictationPhase {
-                        case .listening(let engine):
-                            MeetingRecWaveView(audioLevel: store.dictationAudioLevel)
-                            Text(engine == .neuralSpeech ? "Neural" : "Dictation")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(hex: "#6EE7B7"))
-                                .lineLimit(1)
-                        case .polishing:
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#A78BFA"))
-                            Text("Polishing")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(hex: "#C4B5FD"))
-                        case .inserted(_, let autoPasted):
-                            Image(systemName: autoPasted ? "checkmark.circle.fill" : "doc.on.clipboard.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(autoPasted ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
-                            Text(autoPasted ? "Typed" : "Copied · ⌘V")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
-                        case .error:
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#F87171"))
-                            Text("Dictation")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(hex: "#FCA5A5"))
-                        case .idle:
-                            EmptyView()
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if hasHardwareNotch {
-                        Color.clear
-                            .frame(width: notchWidth + 14)
-                    }
-
-                    HStack(spacing: 6) {
-                        Spacer(minLength: 0)
-                        if case .listening = store.dictationPhase {
-                            Button {
-                                store.toggleUniversalDictation()
-                            } label: {
-                                Text("Done · ⌥D")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 8.5)
-                                    .padding(.vertical, 3)
-                                    .background(Color.white, in: Capsule())
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Finish & insert text (⌥D)")
-
-                            Button {
-                                store.cancelUniversalDictation()
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white.opacity(0.65))
-                                    .frame(width: 18, height: 18)
-                                    .background(Color.white.opacity(0.10), in: Circle())
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Cancel dictation")
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .padding(.horizontal, 14 + notchEarRadius)
-                .frame(height: notchHeight)
+                dictationTopBar
 
                 // 2. Auto-Growing Multi-Line Live Transcript Area
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 0) {
-                            dictationTranscriptText
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id("dictation-tail")
-                        }
-                        .padding(.horizontal, 16 + notchEarRadius)
-                        .padding(.vertical, 6)
-                    }
-                    .frame(height: dictationTranscriptHeight)
-                    .onChange(of: store.dictationLiveText) { _, _ in
-                        proxy.scrollTo("dictation-tail", anchor: .bottom)
-                    }
-                }
+                dictationTranscriptArea
 
                 // 3. Dedicated Bottom Action Bar (100% clear of physical camera)
-                HStack(spacing: 8) {
-                    if store.aiAvailable {
-                        Button {
-                            store.dictationAIPolishEnabled.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                Text(store.dictationAIPolishEnabled ? "AI Polish: On" : "AI Polish: Off")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            }
-                            .foregroundStyle(store.dictationAIPolishEnabled ? Color.black : Color.white.opacity(0.75))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                store.dictationAIPolishEnabled ? Color(hex: "#34D399") : Color.white.opacity(0.10),
-                                in: Capsule()
-                            )
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Toggle on-device Apple Intelligence polish before inserting")
-                    } else {
-                        Text("On-Device Speech")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.5))
-                    }
-
-                    Spacer(minLength: 6)
-
-                    Text(dictationBottomMetaLabel)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 14 + notchEarRadius)
-                .frame(height: 36)
-                .background(Color.white.opacity(0.035))
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.09))
-                        .frame(height: 0.75)
-                }
+                dictationBottomBar
             }
             .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
             .background(Color.black)
@@ -1325,6 +1340,356 @@ struct NotchRootView: View {
         }
     }
 
+    @ViewBuilder
+    private var hubUpdateChip: some View {
+        if let update = store.updateInfo, update.isUpdateAvailable {
+            Button {
+                store.openEventURL(update.downloadURL)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 9))
+                    Text("v\(update.latestVersion)")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                }
+                .foregroundStyle(.black)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2.5)
+                .background(Color(hex: "#34D399"), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("New update available: Vela v\(update.latestVersion) — click to download")
+        }
+    }
+
+    @ViewBuilder
+    private var hubDisplayMenu: some View {
+        if displayManager.displays.count > 1 {
+            Menu {
+                ForEach(displayManager.displays) { display in
+                    Button {
+                        displayManager.selectDisplay(display.id)
+                    } label: {
+                        HStack {
+                            Text(display.isBuiltIn ? "\(display.name) (Built-in)" : display.name)
+                            if displayManager.activeDisplay?.id == display.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "display.2")
+                        .font(.system(size: 10))
+                    Text(displayManager.activeDisplay?.isBuiltIn == true ? "Built-in" : "Ext")
+                        .font(.system(size: 10, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.09), in: Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private var hubAppearanceButton: some View {
+        Button {
+            withAnimation(morphSpring) {
+                store.toggleInlineDrawer(.appearance)
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF") : .white.opacity(0.62))
+                .frame(width: 24, height: 24)
+                .background(
+                    (store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF").opacity(0.18) : Color.white.opacity(0.08)),
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .velaA11y(label: "Appearance and settings", value: store.activeInlineDrawer == .appearance ? "Open" : "Closed")
+        .help("Notch Size, Shape & Quick Guide")
+    }
+
+    @ViewBuilder
+    private var hubDNDButton: some View {
+        Button {
+            store.isDoNotDisturb.toggle()
+        } label: {
+            Image(systemName: store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(store.isDoNotDisturb ? Color(hex: "#FBBF24") : .white.opacity(0.6))
+                .frame(width: 24, height: 24)
+                .background(Color.white.opacity(0.08), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .velaA11y(label: "Do Not Disturb", value: store.isDoNotDisturb ? "On" : "Off")
+        .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
+    }
+
+    @ViewBuilder
+    private var hubHideButton: some View {
+        Button {
+            store.hideNotch()
+        } label: {
+            Image(systemName: "eye.slash.fill")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.58))
+                .frame(width: 24, height: 24)
+                .background(Color.white.opacity(0.08), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .velaA11y(label: "Hide notch")
+        .help("Hide Notch (Vela stays running in Menu Bar)")
+    }
+
+    @ViewBuilder
+    private var hubShortcutHint: some View {
+        if displayManager.displays.count <= 1 && store.updateInfo?.isUpdateAvailable != true {
+            Text(shortcutLabel)
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.38))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .help("Shortcuts: ⌃⌥Space Toggle • ←/→ or Two-Finger Swipe Tabs • ⌘1–⌘7 Jump • ⌘↩/⌘⌫ Approve/Deny • Esc Close")
+        }
+    }
+
+    @ViewBuilder
+    private var hubHeaderRightWing: some View {
+        HStack(spacing: 6) {
+            hubUpdateChip
+
+            hubDisplayMenu
+
+            hubAppearanceButton
+
+            hubDNDButton
+
+            hubHideButton
+
+            hubShortcutHint
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.trailing, 14)
+    }
+
+    @ViewBuilder
+    private var hubUpdateBanner: some View {
+        if let update = store.updateInfo, store.shouldShowUpdateBanner {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#34D399"))
+                Text(store.updateInstallProgressMessage ?? "New version available: Vela v\(update.latestVersion)")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                Spacer()
+                if store.isInstallingUpdate {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Color(hex: "#34D399"))
+                } else {
+                    Button {
+                        store.installAvailableUpdate()
+                    } label: {
+                        Text("Install Now")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(hex: "#34D399"), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Downloads Vela.dmg, verifies SHA-256, updates & relaunches automatically")
+                }
+
+                Button {
+                    store.openEventURL(update.releaseURL)
+                } label: {
+                    Text("Notes")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    withAnimation(VelaMotion.snap(reduceMotion, 0.2)) {
+                        store.dismissUpdateBanner()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .velaA11y(label: "Dismiss update banner")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color(hex: "#34D399").opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color(hex: "#34D399").opacity(0.32), lineWidth: 0.75)
+            )
+            .padding(.horizontal, 14)
+        }
+    }
+
+    @ViewBuilder
+    private func hubTabPill(_ tab: HubTab, isDenseTabs: Bool) -> some View {
+        let isSelected = store.selectedTab == tab
+        Button {
+            if store.selectedTab != tab { VelaHaptics.tabSwitch() }
+            withAnimation(VelaMotion.snap(reduceMotion, 0.22)) {
+                store.selectedTab = tab
+                if tab == .browsers && store.activeTabPeekEnabled {
+                    store.refreshActiveTabsOnDemand()
+                } else if tab == .ports {
+                    Task { await store.refreshListeningPorts() }
+                }
+            }
+        } label: {
+            HStack(spacing: isDenseTabs ? 3.5 : 5) {
+                Image(systemName: tab.sfSymbol)
+                    .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
+                Text(tab.rawValue)
+                    .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+            .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
+            .padding(.horizontal, isDenseTabs ? 7 : 10)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .velaA11y(label: tab.rawValue, selected: isSelected)
+        .id(tab)
+    }
+
+    @ViewBuilder
+    private var hubTabBar: some View {
+        let isDenseTabs = store.visibleTabs.count >= 6
+        let hasOverflowTabs = store.visibleTabs.count > 7
+        let isAtLastTab = store.selectedTab == store.visibleTabs.last
+        HStack(spacing: isDenseTabs ? 3 : 4) {
+            ScrollViewReader { tabScrollProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: isDenseTabs ? 3 : 4) {
+                        ForEach(store.visibleTabs) { tab in
+                            hubTabPill(tab, isDenseTabs: isDenseTabs)
+                        }
+                    }
+                }
+                .onChange(of: store.selectedTab) { _, newTab in
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        tabScrollProxy.scrollTo(newTab, anchor: .center)
+                    }
+                }
+            }
+
+            if hasOverflowTabs {
+                Button {
+                    withAnimation(VelaMotion.snap(reduceMotion, 0.22)) {
+                        if isAtLastTab {
+                            store.selectPreviousTab()
+                        } else {
+                            store.selectNextTab()
+                        }
+                    }
+                } label: {
+                    Image(systemName: isAtLastTab ? "chevron.left" : "chevron.right")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .frame(width: 22, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.white.opacity(0.055))
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .velaA11y(label: isAtLastTab ? "Previous tab" : "Next tab")
+                .help(isAtLastTab ? "Previous tab" : "More tabs →")
+            }
+
+            Button {
+                withAnimation(morphSpring) {
+                    store.toggleInlineDrawer(.plugins)
+                }
+            } label: {
+                Image(systemName: store.activeInlineDrawer == .plugins ? "xmark" : "plus")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399") : .white.opacity(0.72))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399").opacity(0.18) : Color.white.opacity(0.06))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .velaA11y(label: store.activeInlineDrawer == .plugins ? "Close plugins" : "Plugins", hint: "\(store.installedPlugins.count) installed")
+            .help("Install or Remove Plugins (\(store.installedPlugins.count) installed)")
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        )
+        .padding(.horizontal, 14)
+    }
+
+    @ViewBuilder
+    private var hubTabContent: some View {
+        Group {
+            switch store.selectedTab {
+            case .activity:
+                ActivityTabView(store: store)
+            case .browsers:
+                BrowsersTabView(store: store)
+            case .ask:
+                AskTabView(store: store)
+            case .clipboard:
+                ClipboardTabView(store: store)
+            case .meetings:
+                MeetingsTabView(store: store)
+            case .ports:
+                PortsTabView(store: store)
+            case .notes:
+                ScratchpadTabView(store: store)
+            case .clean:
+                CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 14)
+    }
+
     // MARK: - Expanded Hub (True Notch-Wing Header)
     private var expandedHubContent: some View {
         VStack(spacing: 10) {
@@ -1348,119 +1713,7 @@ struct NotchRootView: View {
                 }
 
                 // Right Wing
-                HStack(spacing: 6) {
-                    if let update = store.updateInfo, update.isUpdateAvailable {
-                        Button {
-                            store.openEventURL(update.downloadURL)
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.down.circle.fill")
-                                    .font(.system(size: 9))
-                                Text("v\(update.latestVersion)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(Color(hex: "#34D399"), in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("New update available: Vela v\(update.latestVersion) — click to download")
-                    }
-
-                    if displayManager.displays.count > 1 {
-                        Menu {
-                            ForEach(displayManager.displays) { display in
-                                Button {
-                                    displayManager.selectDisplay(display.id)
-                                } label: {
-                                    HStack {
-                                        Text(display.isBuiltIn ? "\(display.name) (Built-in)" : display.name)
-                                        if displayManager.activeDisplay?.id == display.id {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "display.2")
-                                    .font(.system(size: 10))
-                                Text(displayManager.activeDisplay?.isBuiltIn == true ? "Built-in" : "Ext")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white.opacity(0.75))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.09), in: Capsule())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                    }
-
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.toggleInlineDrawer(.appearance)
-                        }
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF") : .white.opacity(0.62))
-                            .frame(width: 24, height: 24)
-                            .background(
-                                (store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF").opacity(0.18) : Color.white.opacity(0.08)),
-                                in: Circle()
-                            )
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .velaA11y(label: "Appearance and settings", value: store.activeInlineDrawer == .appearance ? "Open" : "Closed")
-                    .help("Notch Size, Shape & Quick Guide")
-
-                    Button {
-                        store.isDoNotDisturb.toggle()
-                    } label: {
-                        Image(systemName: store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(store.isDoNotDisturb ? Color(hex: "#FBBF24") : .white.opacity(0.6))
-                            .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .velaA11y(label: "Do Not Disturb", value: store.isDoNotDisturb ? "On" : "Off")
-                    .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
-
-                    Button {
-                        store.hideNotch()
-                    } label: {
-                        Image(systemName: "eye.slash.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.white.opacity(0.58))
-                            .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .velaA11y(label: "Hide notch")
-                    .help("Hide Notch (Vela stays running in Menu Bar)")
-
-                    if displayManager.displays.count <= 1 && store.updateInfo?.isUpdateAvailable != true {
-                        Text(shortcutLabel)
-                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.38))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .help("Shortcuts: ⌃⌥Space Toggle • ←/→ or Two-Finger Swipe Tabs • ⌘1–⌘7 Jump • ⌘↩/⌘⌫ Approve/Deny • Esc Close")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 14)
+                hubHeaderRightWing
             }
             .frame(height: notchHeight)
 
@@ -1471,171 +1724,10 @@ struct NotchRootView: View {
             }
 
             // Prominent top update banner whenever a newer GitHub Release is available
-            if let update = store.updateInfo, store.shouldShowUpdateBanner {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#34D399"))
-                    Text(store.updateInstallProgressMessage ?? "New version available: Vela v\(update.latestVersion)")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                    Spacer()
-                    if store.isInstallingUpdate {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(Color(hex: "#34D399"))
-                    } else {
-                        Button {
-                            store.installAvailableUpdate()
-                        } label: {
-                            Text("Install Now")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color(hex: "#34D399"), in: Capsule())
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Downloads Vela.dmg, verifies SHA-256, updates & relaunches automatically")
-                    }
-
-                    Button {
-                        store.openEventURL(update.releaseURL)
-                    } label: {
-                        Text("Notes")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        withAnimation(VelaMotion.snap(reduceMotion, 0.2)) {
-                            store.dismissUpdateBanner()
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .frame(width: 18, height: 18)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .velaA11y(label: "Dismiss update banner")
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(hex: "#34D399").opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color(hex: "#34D399").opacity(0.32), lineWidth: 0.75)
-                )
-                .padding(.horizontal, 14)
-            }
+            hubUpdateBanner
 
             // Segmented Pill Navigation (scrollable when dense/compact) + subtle overflow arrow + pinned `+` Plugins button
-            let isDenseTabs = store.visibleTabs.count >= 6
-            let hasOverflowTabs = store.visibleTabs.count > 7
-            let isAtLastTab = store.selectedTab == store.visibleTabs.last
-            HStack(spacing: isDenseTabs ? 3 : 4) {
-                ScrollViewReader { tabScrollProxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: isDenseTabs ? 3 : 4) {
-                            ForEach(store.visibleTabs) { tab in
-                                let isSelected = store.selectedTab == tab
-                                Button {
-                                    if store.selectedTab != tab { VelaHaptics.tabSwitch() }
-                                    withAnimation(VelaMotion.snap(reduceMotion, 0.22)) {
-                                        store.selectedTab = tab
-                                        if tab == .browsers && store.activeTabPeekEnabled {
-                                            store.refreshActiveTabsOnDemand()
-                                        } else if tab == .ports {
-                                            Task { await store.refreshListeningPorts() }
-                                        }
-                                    }
-                                } label: {
-                                    HStack(spacing: isDenseTabs ? 3.5 : 5) {
-                                        Image(systemName: tab.sfSymbol)
-                                            .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
-                                        Text(tab.rawValue)
-                                            .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
-                                            .lineLimit(1)
-                                            .fixedSize(horizontal: true, vertical: false)
-                                    }
-                                    .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                                    .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
-                                    .padding(.horizontal, isDenseTabs ? 7 : 10)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
-                                    )
-                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .velaA11y(label: tab.rawValue, selected: isSelected)
-                                .id(tab)
-                            }
-                        }
-                    }
-                    .onChange(of: store.selectedTab) { _, newTab in
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            tabScrollProxy.scrollTo(newTab, anchor: .center)
-                        }
-                    }
-                }
-
-                if hasOverflowTabs {
-                    Button {
-                        withAnimation(VelaMotion.snap(reduceMotion, 0.22)) {
-                            if isAtLastTab {
-                                store.selectPreviousTab()
-                            } else {
-                                store.selectNextTab()
-                            }
-                        }
-                    } label: {
-                        Image(systemName: isAtLastTab ? "chevron.left" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .frame(width: 22, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.white.opacity(0.055))
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .velaA11y(label: isAtLastTab ? "Previous tab" : "Next tab")
-                    .help(isAtLastTab ? "Previous tab" : "More tabs →")
-                }
-
-                Button {
-                    withAnimation(morphSpring) {
-                        store.toggleInlineDrawer(.plugins)
-                    }
-                } label: {
-                    Image(systemName: store.activeInlineDrawer == .plugins ? "xmark" : "plus")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399") : .white.opacity(0.72))
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399").opacity(0.18) : Color.white.opacity(0.06))
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .velaA11y(label: store.activeInlineDrawer == .plugins ? "Close plugins" : "Plugins", hint: "\(store.installedPlugins.count) installed")
-                .help("Install or Remove Plugins (\(store.installedPlugins.count) installed)")
-            }
-            .padding(3)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-            )
-            .padding(.horizontal, 14)
+            hubTabBar
 
             // Inline Drawers (Plugins or Appearance & Guide) — stay 100% inside the Notch panel
             if store.activeInlineDrawer == .plugins {
@@ -1649,29 +1741,7 @@ struct NotchRootView: View {
             }
 
             // Active Tab Content
-            Group {
-                switch store.selectedTab {
-                case .activity:
-                    ActivityTabView(store: store)
-                case .browsers:
-                    BrowsersTabView(store: store)
-                case .ask:
-                    AskTabView(store: store)
-                case .clipboard:
-                    ClipboardTabView(store: store)
-                case .meetings:
-                    MeetingsTabView(store: store)
-                case .ports:
-                    PortsTabView(store: store)
-                case .notes:
-                    ScratchpadTabView(store: store)
-                case .clean:
-                    CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            hubTabContent
         }
     }
 
@@ -1782,6 +1852,105 @@ struct NotchRootView: View {
         )
     }
 
+    @ViewBuilder
+    private func pluginRow(_ template: VelaPluginManifest) -> some View {
+        let installed = store.isPluginInstalled(template.id)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(template.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                Text(template.description)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Button {
+                Task {
+                    if installed {
+                        await store.removePlugin(id: template.id)
+                    } else {
+                        if template.id == BuiltInPluginTemplates.diarizationPluginId && !store.isMeetingsPluginInstalled {
+                            await store.installPlugin(BuiltInPluginTemplates.meetingsManifest)
+                        }
+                        await store.installPlugin(template)
+                    }
+                }
+            } label: {
+                Text(installed ? "Installed" : "Install")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(installed ? Color(hex: "#34D399") : .black)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        installed ? Color(hex: "#34D399").opacity(0.16) : Color.white.opacity(0.9),
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .velaA11y(label: installed ? "Remove \(template.name)" : "Install \(template.name)")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func shapeChip(_ style: NotchShapeStyle) -> some View {
+        let active = store.notchShapeStyle == style
+        Button {
+            withAnimation(morphSpring) {
+                store.notchShapeStyle = style
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: style.sfSymbol)
+                    .font(.system(size: 9.5))
+                Text(style.displayName)
+                    .font(.system(size: 10, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? .white : .white.opacity(0.65))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(
+                active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func sizeChip(_ preset: NotchSizePreset) -> some View {
+        let active = store.activeNotchSizePreset == preset
+        Button {
+            withAnimation(morphSpring) {
+                store.applyNotchSizePreset(preset)
+            }
+        } label: {
+            Text(preset.displayName)
+                .font(.system(size: 10, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? .white : .white.opacity(0.65))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(
+                    active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Inline Plugins Manager Drawer (`+` Button)
     private var pluginsInlineDrawer: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -1816,47 +1985,7 @@ struct NotchRootView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 3)
                     ForEach(group.templates, id: \.id) { template in
-                        let installed = store.isPluginInstalled(template.id)
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1.5) {
-                                Text(template.name)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                Text(template.description)
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.5))
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 6)
-                            Button {
-                                Task {
-                                    if installed {
-                                        await store.removePlugin(id: template.id)
-                                    } else {
-                                        if template.id == BuiltInPluginTemplates.diarizationPluginId && !store.isMeetingsPluginInstalled {
-                                            await store.installPlugin(BuiltInPluginTemplates.meetingsManifest)
-                                        }
-                                        await store.installPlugin(template)
-                                    }
-                                }
-                            } label: {
-                                Text(installed ? "Installed" : "Install")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(installed ? Color(hex: "#34D399") : .black)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3.5)
-                                    .background(
-                                        installed ? Color(hex: "#34D399").opacity(0.16) : Color.white.opacity(0.9),
-                                        in: Capsule()
-                                    )
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .velaA11y(label: installed ? "Remove \(template.name)" : "Install \(template.name)")
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        pluginRow(template)
                     }
                     }
                 }
@@ -1869,6 +1998,108 @@ struct NotchRootView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
         )
+    }
+
+    @ViewBuilder
+    private var appearanceShapeRow: some View {
+        HStack(spacing: 6) {
+            Text("Shape")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
+                .frame(width: 42, alignment: .leading)
+            ForEach(NotchShapeStyle.allCases) { style in
+                shapeChip(style)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var appearanceSizeRow: some View {
+        HStack(spacing: 6) {
+            Text("Size")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
+                .frame(width: 42, alignment: .leading)
+            ForEach(NotchSizePreset.allCases) { preset in
+                sizeChip(preset)
+            }
+            if store.activeNotchSizePreset == nil {
+                Button {
+                    withAnimation(morphSpring) {
+                        store.resetNotchSize()
+                    }
+                } label: {
+                    Text("Reset Custom")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(Color(hex: "#FBBF24"))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: "#FBBF24").opacity(0.14), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var appearanceFeelRow: some View {
+        HStack(spacing: 6) {
+            Text("Feel")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
+                .frame(width: 42, alignment: .leading)
+            feelToggle("Haptic Feedback", symbol: "hand.tap", isOn: store.hapticsEnabled) {
+                store.hapticsEnabled.toggle()
+                if store.hapticsEnabled { VelaHaptics.tabSwitch() }
+            }
+            feelToggle("Hover Peek", symbol: "eye", isOn: store.hoverPeekEnabled) {
+                store.hoverPeekEnabled.toggle()
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var appearanceGuideActions: some View {
+        HStack(spacing: 8) {
+            Button {
+                withAnimation(morphSpring) {
+                    store.startOnboardingTour()
+                }
+            } label: {
+                Label("3-Step Guide", systemImage: "book.pages")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(Color.white.opacity(0.09), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                store.activeInlineDrawer = .none
+                store.sendDemoAlert()
+            } label: {
+                Label("Demo Alert", systemImage: "bell.badge")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#6EA8FF"))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(Color(hex: "#6EA8FF").opacity(0.14), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Text("\(shortcutLabel) · Swipe · ⌘1–7 · Esc")
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.38))
+        }
     }
 
     // MARK: - Inline Appearance & Quick Guide Drawer (`slider.horizontal.3` Button)
@@ -1893,146 +2124,20 @@ struct NotchRootView: View {
             }
 
             // Shape Row
-            HStack(spacing: 6) {
-                Text("Shape")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(width: 42, alignment: .leading)
-                ForEach(NotchShapeStyle.allCases) { style in
-                    let active = store.notchShapeStyle == style
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.notchShapeStyle = style
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: style.sfSymbol)
-                                .font(.system(size: 9.5))
-                            Text(style.displayName)
-                                .font(.system(size: 10, weight: active ? .semibold : .medium))
-                        }
-                        .foregroundStyle(active ? .white : .white.opacity(0.65))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer(minLength: 0)
-            }
+            appearanceShapeRow
 
             // Size Row
-            HStack(spacing: 6) {
-                Text("Size")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(width: 42, alignment: .leading)
-                ForEach(NotchSizePreset.allCases) { preset in
-                    let active = store.activeNotchSizePreset == preset
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.applyNotchSizePreset(preset)
-                        }
-                    } label: {
-                        Text(preset.displayName)
-                            .font(.system(size: 10, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? .white : .white.opacity(0.65))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4.5)
-                            .background(
-                                active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                if store.activeNotchSizePreset == nil {
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.resetNotchSize()
-                        }
-                    } label: {
-                        Text("Reset Custom")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(Color(hex: "#FBBF24"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(hex: "#FBBF24").opacity(0.14), in: Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer(minLength: 0)
-            }
+            appearanceSizeRow
 
             // Feedback toggles
-            HStack(spacing: 6) {
-                Text("Feel")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(width: 42, alignment: .leading)
-                feelToggle("Haptic Feedback", symbol: "hand.tap", isOn: store.hapticsEnabled) {
-                    store.hapticsEnabled.toggle()
-                    if store.hapticsEnabled { VelaHaptics.tabSwitch() }
-                }
-                feelToggle("Hover Peek", symbol: "eye", isOn: store.hoverPeekEnabled) {
-                    store.hoverPeekEnabled.toggle()
-                }
-                Spacer(minLength: 0)
-            }
+            appearanceFeelRow
 
             Text("Tip: Drag the bottom-right corner of the notch to resize freely • Double-click grip to reset.")
                 .font(.system(size: 9.5))
                 .foregroundStyle(.white.opacity(0.45))
 
             // Quick Guide Actions
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(morphSpring) {
-                        store.startOnboardingTour()
-                    }
-                } label: {
-                    Label("3-Step Guide", systemImage: "book.pages")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(Color.white.opacity(0.09), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.activeInlineDrawer = .none
-                    store.sendDemoAlert()
-                } label: {
-                    Label("Demo Alert", systemImage: "bell.badge")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6EA8FF"))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(Color(hex: "#6EA8FF").opacity(0.14), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Text("\(shortcutLabel) · Swipe · ⌘1–7 · Esc")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.38))
-            }
+            appearanceGuideActions
         }
         .padding(10)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
