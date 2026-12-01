@@ -32,8 +32,9 @@ jobs:
           restore-keys: |
             spm-macos-26-
 
-      - name: Run VelaCore self-tests
-        run: swift run VelaSelfTest
-
       - name: Verify release app bundle builds cleanly
         run: ./scripts/build-app.sh
+
+      # Same configuration and flags as build-app.sh, so VelaCore is compiled once and reused
+      - name: Run VelaCore self-tests (release build, reuses compiled modules)
+        run: swift run -c release -Xswiftc -Osize -Xlinker -dead_strip VelaSelfTest

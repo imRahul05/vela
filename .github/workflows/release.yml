@@ -88,13 +88,14 @@ jobs:
         run: |
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ steps.meta.outputs.version }}" Resources/Info.plist
 
-      - name: Run VelaCore self-tests
-        if: steps.meta.outputs.should_release == 'true'
-        run: swift run VelaSelfTest
-
       - name: Build Vela.dmg
         if: steps.meta.outputs.should_release == 'true'
         run: ./scripts/build-dmg.sh
+
+      # Same configuration and flags as build-app.sh, so VelaCore is compiled once and reused
+      - name: Run VelaCore self-tests (release build, reuses compiled modules)
+        if: steps.meta.outputs.should_release == 'true'
+        run: swift run -c release -Xswiftc -Osize -Xlinker -dead_strip VelaSelfTest
 
       - name: Generate SHA-256 checksum
         if: steps.meta.outputs.should_release == 'true'
