@@ -649,15 +649,21 @@ struct NotchRootView: View {
         }
     }
 
+    private var rimTopOpacityValue: Double {
+        if store.displayMode == .collapsed {
+            if hasActiveStatus { return 0.36 }
+            return isHoveringCollapsed ? 0.18 : 0.06
+        }
+        return hasActiveStatus ? 0.28 : 0.16
+    }
+
     var body: some View {
         let shape = NotchEarShape(
             topEarRadius: notchEarRadius,
             topCornerRadius: topCornerRadius,
             bottomCornerRadius: bottomCornerRadius
         )
-        let rimTopOpacity: Double = store.displayMode == .collapsed
-            ? (hasActiveStatus ? 0.36 : (isHoveringCollapsed ? 0.18 : 0.06))
-            : (hasActiveStatus ? 0.28 : 0.16)
+        let rimTopOpacity: Double = rimTopOpacityValue
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {

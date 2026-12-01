@@ -46,10 +46,49 @@ struct AskTabView: View {
         return Color(hex: "#34D399")
     }
 
+    private var askSendTint: Color {
+        dispatchSelection == "apple" ? Color(hex: "#93C5FD") : Color(hex: "#34D399")
+    }
+
     private var askInputPlaceholder: String {
         dispatchSelection == "apple"
             ? "Ask Vela (e.g. \"open localhost:3000 in Brave\")…"
             : "Dispatch task (e.g. \"verify auth diff\" or \"fix failing test\")…"
+    }
+
+    @ViewBuilder
+    private var askTrailingControls: some View {
+        if store.isAskRunning {
+            ProgressView()
+                .controlSize(.small)
+                .tint(.white)
+        } else {
+            Button {
+                isInputFocused = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
+                }
+            } label: {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .frame(width: 20, height: 20)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Speak with macOS Dictation")
+
+            if !store.askPrompt.isEmpty {
+                Button {
+                    submitPrompt()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(askSendTint)
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     @ViewBuilder
@@ -68,37 +107,7 @@ struct AskTabView: View {
                     submitPrompt()
                 }
 
-            if store.isAskRunning {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(.white)
-            } else {
-                Button {
-                    isInputFocused = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                        NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
-                    }
-                } label: {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.68))
-                        .frame(width: 20, height: 20)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Speak with macOS Dictation")
-
-                if !store.askPrompt.isEmpty {
-                    Button {
-                        submitPrompt()
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundStyle(dispatchSelection == "apple" ? Color(hex: "#93C5FD") : Color(hex: "#34D399"))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            askTrailingControls
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

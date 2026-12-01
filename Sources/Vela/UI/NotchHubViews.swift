@@ -432,30 +432,39 @@ struct HubPluginsDrawer: View {
         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
+    private var pluginsTitle: String {
+        "Opt-In Plugins (\(store.installedPlugins.count)/\(BuiltInPluginTemplates.allTemplates.count))"
+    }
+
+    @ViewBuilder
+    private var pluginsHeader: some View {
+        HStack {
+            Label(pluginsTitle, systemImage: "puzzlepiece.extension.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+            Spacer()
+            Text("0% CPU until enabled")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.42))
+            Button {
+                withAnimation(morphSpring) {
+                    store.activeInlineDrawer = .none
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     // MARK: - Inline Plugins Manager Drawer (`+` Button)
     @ViewBuilder
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label("Opt-In Plugins (\(store.installedPlugins.count)/\(BuiltInPluginTemplates.allTemplates.count))", systemImage: "puzzlepiece.extension.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                Spacer()
-                Text("0% CPU until enabled")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.42))
-                Button {
-                    withAnimation(morphSpring) {
-                        store.activeInlineDrawer = .none
-                    }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-            }
+            pluginsHeader
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 5) {

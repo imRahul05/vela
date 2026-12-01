@@ -363,20 +363,25 @@ private struct EventRowCard: View {
         Color(hex: descriptor?.accentHex ?? "#6EA8FF")
     }
 
+    @ViewBuilder
+    private var liveOutputPanel: some View {
+        if isActiveHandoff, let live = liveHandoffOutput, !live.isEmpty {
+            ScrollView(.vertical, showsIndicators: false) {
+                Text(live)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color(hex: "#93C5FD").opacity(0.9))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 84)
+            .padding(6)
+            .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             headerRow
-            if isActiveHandoff, let live = liveHandoffOutput, !live.isEmpty {
-                ScrollView(.vertical, showsIndicators: false) {
-                    Text(live)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Color(hex: "#93C5FD").opacity(0.9))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 84)
-                .padding(6)
-                .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            }
+            liveOutputPanel
             if let result = handoffResult, !result.isInteractiveLaunch {
                 handoffOutputSection(result)
             }
@@ -388,16 +393,24 @@ private struct EventRowCard: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white.opacity(isHovered ? 0.09 : 0.045))
+                .fill(cardFillColor)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(isHovered ? 0.14 : 0.06), lineWidth: 0.75)
+                .strokeBorder(cardStrokeColor, lineWidth: 0.75)
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .velaA11y(label: accessibilityLabelText, hint: "Opens \(event.sourceName)", value: event.message, button: true, children: .contain)
         .onTapGesture(perform: handleTap)
+    }
+
+    private var cardFillColor: Color {
+        Color.white.opacity(isHovered ? 0.09 : 0.045)
+    }
+
+    private var cardStrokeColor: Color {
+        Color.white.opacity(isHovered ? 0.14 : 0.06)
     }
 
     private var accessibilityLabelText: String {

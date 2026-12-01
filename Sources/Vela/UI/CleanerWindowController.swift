@@ -429,6 +429,34 @@ private struct CleanerInspectorView: View {
     }
 
     @ViewBuilder
+    private var advisorSendButton: some View {
+        let hasText = !store.cleanerQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        Button {
+            Task { await store.askCleanerQuestion() }
+        } label: {
+            HStack(spacing: 4) {
+                if store.isAnsweringCleanerQuestion {
+                    ProgressView().controlSize(.mini).tint(.black)
+                } else {
+                    Text("Ask")
+                        .font(VelaFont.medium(10.5))
+                    Image(systemName: "return")
+                        .font(.system(size: 9.5, weight: .medium))
+                }
+            }
+            .foregroundStyle(hasText ? .black : .white.opacity(0.4))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                hasText ? Color.white : Color.white.opacity(0.08),
+                in: Capsule()
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!hasText || store.isAnsweringCleanerQuestion)
+    }
+
+    @ViewBuilder
     private var advisorInputPill: some View {
         HStack(spacing: 8) {
             TextField(
@@ -460,30 +488,7 @@ private struct CleanerInspectorView: View {
             .help("Speak with macOS Dictation")
 
             // Always-visible Send / Enter Button
-            let hasText = !store.cleanerQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            Button {
-                Task { await store.askCleanerQuestion() }
-            } label: {
-                HStack(spacing: 4) {
-                    if store.isAnsweringCleanerQuestion {
-                        ProgressView().controlSize(.mini).tint(.black)
-                    } else {
-                        Text("Ask")
-                            .font(VelaFont.medium(10.5))
-                        Image(systemName: "return")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                }
-                .foregroundStyle(hasText ? .black : .white.opacity(0.4))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    hasText ? Color.white : Color.white.opacity(0.08),
-                    in: Capsule()
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(!hasText || store.isAnsweringCleanerQuestion)
+            advisorSendButton
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)
