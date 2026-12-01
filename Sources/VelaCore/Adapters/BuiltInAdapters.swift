@@ -89,6 +89,24 @@ public struct ClaudeCodeAdapter: AgentAdapter {
         let last_assistant_message: String?
         let status: String?
         let url: String?
+        /// Present only when the hook fired inside a subagent (Task tool).
+        let agent_id: String?
+        let agent_type: String?
+    }
+
+    /// Explicit Claude `Notification` mapping. `nil` means informational (never an alert, never a status change).
+    static func notificationStatus(type: String?, message: String?) -> AgentStatus? {
+        switch type?.lowercased() {
+        case "permission_prompt", "idle_prompt", "elicitation_dialog":
+            return .needsAttention
+        case .some:
+            return nil // auth_success and any unknown type
+        case .none:
+            // Older Claude builds send no type; fall back to the message text.
+            let text = message?.lowercased() ?? ""
+            if text.contains("permission") || text.contains("waiting for your input") { return .needsAttention }
+            return nil
+        }
     }
 
     public func normalize(rawData: Data) throws -> AgentEvent {
@@ -96,6 +114,7 @@ public struct ClaudeCodeAdapter: AgentAdapter {
         let projectName = hook.cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
 
         let status: AgentStatus
+        var heartbeat: ClaudeHeartbeatKind?
         if let explicitStatus = hook.status {
             status = parseStatus(explicitStatus)
         } else {
@@ -103,20 +122,31 @@ public struct ClaudeCodeAdapter: AgentAdapter {
             case "permissionrequest":
                 status = .needsAttention
             case "notification":
-                if hook.notification_type?.lowercased().contains("permission") == true
-                    || hook.notification_type?.lowercased().contains("idle") == true {
-                    status = .needsAttention
+                if let mapped = Self.notificationStatus(type: hook.notification_type, message: hook.message) {
+                    status = mapped
                 } else {
-                    status = .done
+                    status = .working
+                    heartbeat = .informational
                 }
-            case "pretooluse", "userpromptsubmit":
+            case "pretooluse":
                 status = .working
-            case "stop", "subagentstop":
+                heartbeat = .preToolUse
+            case "userpromptsubmit":
+                status = .working
+            case "subagentstop":
+                // A subagent finishing is never the parent finishing.
+                status = .working
+                heartbeat = .subagentStop
+            case "sessionend":
+                status = .idle
+                heartbeat = .sessionEnd
+            case "stop":
                 status = .done
             default:
                 status = .done
             }
         }
+        let agentType = hook.agent_type?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
 
         let defaultHeadline: String
         switch status {
@@ -140,7 +170,10 @@ public struct ClaudeCodeAdapter: AgentAdapter {
         let commandPreview = Self.extractCommandPreview(from: rawObj)
         let tokenUsage = Self.extractTokenUsage(from: rawObj)
 
-        let title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
+        var title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
+        if status == .needsAttention, hook.hook_event_name?.lowercased() == "permissionrequest", let agentType {
+            title += " · subagent: \(agentType)"
+        }
         let rawBody = hook.message?.nonEmpty ?? commandPreview?.nonEmpty ?? hook.last_assistant_message?.nonEmpty
         let message = rawBody ?? (projectName.map { "Finished task in \($0)." } ?? "Task completed.")
         let url = firstURL(in: hook.url, fallbackText: rawBody)
@@ -152,12 +185,13 @@ public struct ClaudeCodeAdapter: AgentAdapter {
             status: status,
             title: title,
             message: message,
-            rawOutput: hook.last_assistant_message,
+            rawOutput: heartbeat?.marker ?? hook.last_assistant_message,
             commandPreview: commandPreview,
             appBundleIds: descriptor.appBundleIds,
             actionURL: url,
-            priority: parsePriority(nil, status: status),
+            priority: heartbeat != nil ? .low : parsePriority(nil, status: status),
             tokenUsage: tokenUsage,
+            suppressAlert: heartbeat != nil,
             workspacePath: normalizeWorkspacePath(hook.cwd)
         )
     }
@@ -243,102 +277,56 @@ public struct AntigravityAdapter: AgentAdapter {
     public func normalize(rawData: Data) throws -> AgentEvent {
         let hook = try JSONDecoder().decode(AntigravityHookPayload.self, from: rawData)
 
-        // Identify exact Antigravity product from transcriptPath
-        let productName: String
-        if let path = hook.transcriptPath?.lowercased() {
-            if path.contains("antigravity-cli") {
-                productName = "Antigravity CLI"
-            } else if path.contains("antigravity-ide") {
-                productName = "Antigravity IDE"
-            } else {
-                productName = "Antigravity"
-            }
-        } else {
-            productName = descriptor.displayName
-        }
-
-        let workspaceName: String? = (hook.workspacePaths?.first ?? hook.cwd)
-            .map { URL(fileURLWithPath: $0).lastPathComponent }
-            .flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
+        let productName: String = resolveProductName(hook)
+        let workspaceName: String? = resolveWorkspaceName(hook)
 
         // Detect subagent trajectory so child completions never falsely announce that the parent chat finished
-        let hasParent = hook.parentConversationId?.nonEmpty != nil
-        let hasDistinctRoot = hook.rootConversationId?.nonEmpty != nil && hook.rootConversationId != hook.conversationId
-        let isSubagentCaller = hook.callerContext?.lowercased().contains("subagent") == true
-        let isSubagent = hasParent || hasDistinctRoot || isSubagentCaller
+        let hasParent: Bool = hook.parentConversationId?.nonEmpty != nil
+        let hasDistinctRoot: Bool = hook.rootConversationId?.nonEmpty != nil && hook.rootConversationId != hook.conversationId
+        let isSubagentCaller: Bool = hook.callerContext?.lowercased().contains("subagent") == true
+        let isSubagent: Bool = hasParent || hasDistinctRoot || isSubagentCaller
 
-        let rootId = hook.rootConversationId?.nonEmpty ?? hook.parentConversationId?.nonEmpty
-        let parentSessionKey = isSubagent ? rootId.map { "antigravity:\($0)" } : nil
+        let rootId: String? = hook.rootConversationId?.nonEmpty ?? hook.parentConversationId?.nonEmpty
+        let parentSessionKey: String? = isSubagent ? rootId.map { "antigravity:\($0)" } : nil
 
-        let reasonUpper = hook.terminationReason?.uppercased() ?? ""
-        let isTransientPauseReason = ["EARLY_CONTINUE", "CHAINED", "HALTED_STEP"].contains(reasonUpper)
-        let isLimitReason = ["MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"].contains(reasonUpper)
+        let reasonUpper: String = hook.terminationReason?.uppercased() ?? ""
+        let isTransientPauseReason: Bool = ["EARLY_CONTINUE", "CHAINED", "HALTED_STEP"].contains(reasonUpper)
+        let isLimitReason: Bool = ["MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"].contains(reasonUpper)
 
-        let status: AgentStatus
-        if let explicit = hook.status {
-            status = parseStatus(explicit)
-        } else {
-            switch hook.hookEventName {
-            case "PreInvocation", "PreToolUse":
-                status = .working
-            case "Stop":
-                if let err = hook.error, !err.isEmpty {
-                    status = .error
-                } else if reasonUpper == "ERROR" || isLimitReason {
-                    status = .error
-                } else if reasonUpper == "USER_CANCELED" {
-                    status = .idle
-                } else if isTransientPauseReason || hook.fullyIdle == false || hook.continuationActive == true {
-                    // Parent paused while subagents or background tasks are still running
-                    status = .working
-                } else {
-                    status = .done
-                }
-            default:
-                status = .done
-            }
-        }
+        let status: AgentStatus = resolveStatus(
+            hook,
+            reasonUpper: reasonUpper,
+            isTransientPauseReason: isTransientPauseReason,
+            isLimitReason: isLimitReason
+        )
 
-        let promptSnippet = hook.lastUserInput?
+        let promptSnippet: String? = hook.lastUserInput?
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .prefix(72)
             .description
 
-        let defaultHeadline: String
-        switch status {
-        case .working:
-            if hook.fullyIdle == false || hook.continuationActive == true {
-                defaultHeadline = workspaceName.map { "Running background work in \($0)" } ?? "\(productName) waiting on tasks"
-            } else {
-                defaultHeadline = workspaceName.map { "Working in \($0)" } ?? "\(productName) working"
-            }
-        case .done:
-            if isSubagent {
-                defaultHeadline = "\(hook.agentName?.nonEmpty ?? "Subagent") finished"
-            } else {
-                defaultHeadline = workspaceName.map { "Finished in \($0)" } ?? "\(productName) finished"
-            }
-        case .error:
-            if isLimitReason {
-                defaultHeadline = workspaceName.map { "Hit step limit in \($0)" } ?? "\(productName) hit step limit"
-            } else {
-                defaultHeadline = workspaceName.map { "Error in \($0)" } ?? "\(productName) hit an error"
-            }
-        case .needsAttention:
-            defaultHeadline = "\(productName) needs input"
-        case .idle:
-            defaultHeadline = "\(productName) canceled"
-        }
+        let defaultHeadline: String = resolveHeadline(
+            hook,
+            status: status,
+            productName: productName,
+            workspaceName: workspaceName,
+            isSubagent: isSubagent,
+            isLimitReason: isLimitReason
+        )
 
-        let title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
-        let bodyText = hook.message?.nonEmpty
+        let trimmedTitle: String? = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        let title: String = trimmedTitle ?? defaultHeadline
+        let promptBody: String? = promptSnippet?.nonEmpty.map { "Task: \($0)" }
+        let bodyText: String = hook.message?.nonEmpty
             ?? hook.error?.nonEmpty
-            ?? (promptSnippet?.nonEmpty.map { "Task: \($0)" })
+            ?? promptBody
             ?? "\(productName) updated."
 
-        let sessionKey = hook.conversationId.map { "antigravity:\($0)" } ?? descriptor.id
-        let suppressAlert = isSubagent && status != .error
+        let sessionKey: String = hook.conversationId.map { "antigravity:\($0)" } ?? descriptor.id
+        let suppressAlert: Bool = isSubagent && status != .error
+        let workspacePath: String? = normalizeWorkspacePath(hook.workspacePaths?.first ?? hook.cwd)
+        let transcript: String? = normalizeWorkspacePath(hook.transcriptPath)
 
         return AgentEvent(
             sessionId: sessionKey,
@@ -354,9 +342,84 @@ public struct AntigravityAdapter: AgentAdapter {
             parentSessionId: parentSessionKey,
             isSubagent: isSubagent,
             suppressAlert: suppressAlert,
-            workspacePath: normalizeWorkspacePath(hook.workspacePaths?.first ?? hook.cwd),
-            transcriptPath: normalizeWorkspacePath(hook.transcriptPath)
+            workspacePath: workspacePath,
+            transcriptPath: transcript
         )
+    }
+
+    /// Identify exact Antigravity product from transcriptPath
+    private func resolveProductName(_ hook: AntigravityHookPayload) -> String {
+        guard let path = hook.transcriptPath?.lowercased() else { return descriptor.displayName }
+        if path.contains("antigravity-cli") { return "Antigravity CLI" }
+        if path.contains("antigravity-ide") { return "Antigravity IDE" }
+        return "Antigravity"
+    }
+
+    private func resolveWorkspaceName(_ hook: AntigravityHookPayload) -> String? {
+        guard let path: String = hook.workspacePaths?.first ?? hook.cwd else { return nil }
+        let last: String = URL(fileURLWithPath: path).lastPathComponent
+        return (last.isEmpty || last == "/") ? nil : last
+    }
+
+    private func resolveStatus(
+        _ hook: AntigravityHookPayload,
+        reasonUpper: String,
+        isTransientPauseReason: Bool,
+        isLimitReason: Bool
+    ) -> AgentStatus {
+        if let explicit = hook.status {
+            return parseStatus(explicit)
+        }
+        switch hook.hookEventName {
+        case "PreInvocation", "PreToolUse":
+            return .working
+        case "Stop":
+            if let err = hook.error, !err.isEmpty {
+                return .error
+            } else if reasonUpper == "ERROR" || isLimitReason {
+                return .error
+            } else if reasonUpper == "USER_CANCELED" {
+                return .idle
+            } else if isTransientPauseReason || hook.fullyIdle == false || hook.continuationActive == true {
+                // Parent paused while subagents or background tasks are still running
+                return .working
+            } else {
+                return .done
+            }
+        default:
+            return .done
+        }
+    }
+
+    private func resolveHeadline(
+        _ hook: AntigravityHookPayload,
+        status: AgentStatus,
+        productName: String,
+        workspaceName: String?,
+        isSubagent: Bool,
+        isLimitReason: Bool
+    ) -> String {
+        switch status {
+        case .working:
+            if hook.fullyIdle == false || hook.continuationActive == true {
+                return workspaceName.map { "Running background work in \($0)" } ?? "\(productName) waiting on tasks"
+            }
+            return workspaceName.map { "Working in \($0)" } ?? "\(productName) working"
+        case .done:
+            if isSubagent {
+                return "\(hook.agentName?.nonEmpty ?? "Subagent") finished"
+            }
+            return workspaceName.map { "Finished in \($0)" } ?? "\(productName) finished"
+        case .error:
+            if isLimitReason {
+                return workspaceName.map { "Hit step limit in \($0)" } ?? "\(productName) hit step limit"
+            }
+            return workspaceName.map { "Error in \($0)" } ?? "\(productName) hit an error"
+        case .needsAttention:
+            return "\(productName) needs input"
+        case .idle:
+            return "\(productName) canceled"
+        }
     }
 }
 

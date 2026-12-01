@@ -229,6 +229,7 @@ public final class NotchWindowController {
                           self.store.displayMode == .compactAlert,
                           let alert = self.store.activeAlert,
                           alert.approvalId != nil else { return }
+                    VelaHaptics.decision()
                     self.store.resolveApproval(for: alert, decision: .allow)
                 }
             } else if event.keyCode == 51 { // ⌘⌫ Deny
@@ -237,6 +238,7 @@ public final class NotchWindowController {
                           self.store.displayMode == .compactAlert,
                           let alert = self.store.activeAlert,
                           alert.approvalId != nil else { return }
+                    VelaHaptics.decision()
                     self.store.resolveApproval(for: alert, decision: .deny)
                 }
             }
@@ -257,6 +259,7 @@ public final class NotchWindowController {
                 guard let self, self.store.displayMode == .expandedHub else { return }
                 let mouseLocation = NSEvent.mouseLocation
                 if !self.isPointInteractive(mouseLocation) {
+                    VelaHaptics.expandCollapse()
                     self.store.collapse()
                 }
             }
@@ -267,6 +270,7 @@ public final class NotchWindowController {
             // Escape -> collapse hub
             if event.keyCode == 53 {
                 Task { @MainActor [weak self] in
+                    if self?.store.displayMode == .expandedHub { VelaHaptics.expandCollapse() }
                     self?.store.collapse()
                 }
                 return nil
@@ -287,20 +291,20 @@ public final class NotchWindowController {
                 ]
                 if let tabIndex = numberKeyMap[event.keyCode] {
                     Task { @MainActor [weak self] in
-                        self?.store.selectTab(at: tabIndex)
+                        VelaHaptics.tabSwitch(); self?.store.selectTab(at: tabIndex)
                     }
                     return nil
                 }
                 // ⌘[ / ⌘] -> previous / next tab
                 if event.keyCode == 33 { // [
                     Task { @MainActor [weak self] in
-                        self?.store.selectPreviousTab()
+                        VelaHaptics.tabSwitch(); self?.store.selectPreviousTab()
                     }
                     return nil
                 }
                 if event.keyCode == 30 { // ]
                     Task { @MainActor [weak self] in
-                        self?.store.selectNextTab()
+                        VelaHaptics.tabSwitch(); self?.store.selectNextTab()
                     }
                     return nil
                 }
@@ -311,9 +315,9 @@ public final class NotchWindowController {
                 let isReverse = flags.contains(.shift)
                 Task { @MainActor [weak self] in
                     if isReverse {
-                        self?.store.selectPreviousTab()
+                        VelaHaptics.tabSwitch(); self?.store.selectPreviousTab()
                     } else {
-                        self?.store.selectNextTab()
+                        VelaHaptics.tabSwitch(); self?.store.selectNextTab()
                     }
                 }
                 return nil
@@ -327,9 +331,9 @@ public final class NotchWindowController {
                     let goNext = (event.keyCode == 124)
                     Task { @MainActor [weak self] in
                         if goNext {
-                            self?.store.selectNextTab()
+                            VelaHaptics.tabSwitch(); self?.store.selectNextTab()
                         } else {
-                            self?.store.selectPreviousTab()
+                            VelaHaptics.tabSwitch(); self?.store.selectPreviousTab()
                         }
                     }
                     return nil
@@ -354,6 +358,8 @@ public final class NotchWindowController {
             // Ignore momentum scroll after finger lift so 1 swipe never skips multiple tabs
             guard event.momentumPhase == [] else { return event }
             guard !self.swipeTriggeredInGesture else { return event }
+            // Let horizontally-overflowing strips (open PRs, tab bar, chips) scroll instead of switching tabs
+            guard !Self.isOverHorizontalScroller(event) else { return event }
 
             let dx = event.scrollingDeltaX
             let dy = event.scrollingDeltaY
@@ -367,15 +373,31 @@ public final class NotchWindowController {
                 self.swipeAccumulatedX = 0
                 Task { @MainActor [weak self] in
                     if goNext {
-                        self?.store.selectNextTab()
+                        VelaHaptics.tabSwitch(); self?.store.selectNextTab()
                     } else {
-                        self?.store.selectPreviousTab()
+                        VelaHaptics.tabSwitch(); self?.store.selectPreviousTab()
                     }
                 }
                 return nil
             }
             return event
         }
+    }
+
+    /// True when the pointer is over a scroll view whose content is wider than its visible area.
+    private static func isOverHorizontalScroller(_ event: NSEvent) -> Bool {
+        guard let contentView = event.window?.contentView else { return false }
+        let point = contentView.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        var view = contentView.hitTest(point)
+        while let current = view {
+            if let scrollView = current as? NSScrollView,
+               let documentWidth = scrollView.documentView?.frame.width,
+               documentWidth > scrollView.contentView.bounds.width + 1 {
+                return true
+            }
+            view = current.superview
+        }
+        return false
     }
 
     private func removeOutsideClickMonitor() {

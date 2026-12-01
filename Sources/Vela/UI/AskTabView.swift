@@ -24,123 +24,153 @@ struct AskTabView: View {
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if store.isHandoffPluginInstalled {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        routePill(id: "apple", label: "Apple AI", symbol: "sparkles", tint: Color(hex: "#93C5FD"))
-                        routePill(id: "auto", label: "Auto Route", symbol: "arrow.triangle.branch", tint: Color(hex: "#34D399"))
-                        ForEach(store.availableHandoffTargets) { target in
-                            routePill(id: target.rawValue, label: target.displayName, symbol: nil, tint: Color(hex: target.accentHex))
-                        }
+    @ViewBuilder
+    private var askRoutePills: some View {
+        if store.isHandoffPluginInstalled {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    routePill(id: "apple", label: "Apple AI", symbol: "sparkles", tint: Color(hex: "#93C5FD"))
+                    routePill(id: "auto", label: "Auto Route", symbol: "arrow.triangle.branch", tint: Color(hex: "#34D399"))
+                    ForEach(store.availableHandoffTargets) { target in
+                        routePill(id: target.rawValue, label: target.displayName, symbol: nil, tint: Color(hex: target.accentHex))
                     }
                 }
             }
+        }
+    }
 
-            // Command input powered by Apple Intelligence (FoundationModels) or Direct Agent Dispatch
-            HStack(spacing: 8) {
-                Image(systemName: dispatchSelection == "apple" ? "sparkles" : "arrow.triangle.swap")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(dispatchSelection == "apple"
-                        ? (store.aiAvailable ? Color(hex: "#93C5FD") : .white.opacity(0.4))
-                        : Color(hex: "#34D399"))
+    private var askLeadingIconColor: Color {
+        if dispatchSelection == "apple" {
+            return store.aiAvailable ? Color(hex: "#93C5FD") : Color.white.opacity(0.4)
+        }
+        return Color(hex: "#34D399")
+    }
 
-                TextField(
-                    dispatchSelection == "apple"
-                        ? "Ask Vela (e.g. \"open localhost:3000 in Brave\")…"
-                        : "Dispatch task (e.g. \"verify auth diff\" or \"fix failing test\")…",
-                    text: $store.askPrompt
-                )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white)
-                    .focused($isInputFocused)
-                    .onSubmit {
-                        submitPrompt()
-                    }
+    private var askSendTint: Color {
+        dispatchSelection == "apple" ? Color(hex: "#93C5FD") : Color(hex: "#34D399")
+    }
 
-                if store.isAskRunning {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.white)
-                } else {
-                    Button {
-                        isInputFocused = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                            NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
-                        }
-                    } label: {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.68))
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Speak with macOS Dictation")
+    private var askInputPlaceholder: String {
+        dispatchSelection == "apple"
+            ? "Ask Vela (e.g. \"open localhost:3000 in Brave\")…"
+            : "Dispatch task (e.g. \"verify auth diff\" or \"fix failing test\")…"
+    }
 
-                    if !store.askPrompt.isEmpty {
+    @ViewBuilder
+    private var askTrailingControls: some View {
+        if store.isAskRunning {
+            ProgressView()
+                .controlSize(.small)
+                .tint(.white)
+        } else {
+            Button {
+                isInputFocused = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
+                }
+            } label: {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .frame(width: 20, height: 20)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Speak with macOS Dictation")
+
+            if !store.askPrompt.isEmpty {
+                Button {
+                    submitPrompt()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(askSendTint)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var askInputRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: dispatchSelection == "apple" ? "sparkles" : "arrow.triangle.swap")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(askLeadingIconColor)
+
+            TextField(askInputPlaceholder, text: $store.askPrompt)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(.white)
+                .focused($isInputFocused)
+                .onSubmit {
+                    submitPrompt()
+                }
+
+            askTrailingControls
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+        )
+    }
+
+    @ViewBuilder
+    private var askReplyOrSuggestions: some View {
+        if let reply = store.askReply, !reply.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hex: "#34D399"))
+                Text(reply)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(2)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.white.opacity(0.05))
+            )
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(suggestions, id: \.self) { chip in
                         Button {
-                            submitPrompt()
+                            store.askPrompt = chip
+                            Task { await store.runAskCommand() }
                         } label: {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(dispatchSelection == "apple" ? Color(hex: "#93C5FD") : Color(hex: "#34D399"))
+                            Text(chip)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Color.white.opacity(0.06), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
-            )
+        }
+    }
 
-            if let reply = store.askReply, !reply.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(hex: "#34D399"))
-                    Text(reply)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .lineLimit(2)
-                    Spacer()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
-                )
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(suggestions, id: \.self) { chip in
-                            Button {
-                                store.askPrompt = chip
-                                Task { await store.runAskCommand() }
-                            } label: {
-                                Text(chip)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.72))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(Color.white.opacity(0.06), in: Capsule())
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            askRoutePills
+
+            // Command input powered by Apple Intelligence (FoundationModels) or Direct Agent Dispatch
+            askInputRow
+
+            askReplyOrSuggestions
 
             HStack(spacing: 5) {
                 Circle()

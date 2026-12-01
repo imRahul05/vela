@@ -115,6 +115,16 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         approvalRoot.submenu = approvalMenu
         menu.addItem(approvalRoot)
 
+        let hapticItem = NSMenuItem(title: "Haptic Feedback", action: #selector(toggleHaptics), keyEquivalent: "")
+        hapticItem.target = self
+        hapticItem.state = store.hapticsEnabled ? .on : .off
+        menu.addItem(hapticItem)
+
+        let peekItem = NSMenuItem(title: "Hover Peek", action: #selector(toggleHoverPeek), keyEquivalent: "")
+        peekItem.target = self
+        peekItem.state = store.hoverPeekEnabled ? .on : .off
+        menu.addItem(peekItem)
+
         let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
         dndItem.target = self
         dndItem.state = store.isDoNotDisturb ? .on : .off
@@ -283,6 +293,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(NSMenuItem.sectionHeader(title: "App"))
         let setupItem = NSMenuItem(title: "Setup & Permissions…", action: #selector(openSetupWindow), keyEquivalent: ",")
+        setupItem.keyEquivalentModifierMask = [.control, .option]
         setupItem.target = self
         menu.addItem(setupItem)
 
@@ -298,6 +309,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
             "⌘1 … ⌘7  —  Jump Directly to Tab",
             "⌘[ / ⌘] or ⌃Tab  —  Prev / Next Tab",
             "⌘↩ / ⌘⌫  —  Allow / Deny Approval Banner",
+            "⌃⌥,  —  Setup & Permissions",
             "Esc  —  Collapse Notch"
         ]
         for row in shortcutRows {
@@ -476,6 +488,16 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func requestDictationAccessibility() {
         store.requestDictationAccessibility()
+    }
+
+    @objc private func toggleHaptics() {
+        store.hapticsEnabled.toggle()
+        // Test pulse so the user can feel it right away (only while a finger rests on the trackpad).
+        if store.hapticsEnabled { VelaHaptics.expandCollapse() }
+    }
+
+    @objc private func toggleHoverPeek() {
+        store.hoverPeekEnabled.toggle()
     }
 
     @objc private func toggleDND() {

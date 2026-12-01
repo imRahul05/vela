@@ -138,12 +138,36 @@ public final class ClipboardService {
         self.onOCRReady = onOCRReady
         self.lastChangeCount = NSPasteboard.general.changeCount
 
-        let t = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.pollPasteboard()
+        lastActivity = Date()
+        scheduleNextTick()
+    }
+
+    /// Fast while the user is active or just copied something, slow when idle. Only started while the
+    /// Smart Clipboard plugin is installed (see `VelaStore.syncClipboardWatcher`).
+    private static let activeInterval: TimeInterval = 0.6
+    private static let idleInterval: TimeInterval = 2.0
+    private static let activeWindow: TimeInterval = 30
+    private var lastActivity = Date()
+
+    private func scheduleNextTick() {
+        timer?.invalidate()
+        let recentlyActive = Date().timeIntervalSince(lastActivity) < Self.activeWindow
+        let userActive = CGEventSource.secondsSinceLastEventType(
+            .combinedSessionState, eventType: CGEventType(rawValue: ~0) ?? .mouseMoved
+        ) < 5
+        let interval = (recentlyActive || userActive) ? Self.activeInterval : Self.idleInterval
+        let t = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Cheap synchronous compare; only do real work when the pasteboard actually changed.
+                if NSPasteboard.general.changeCount != self.lastChangeCount {
+                    self.lastActivity = Date()
+                    self.pollPasteboard()
+                }
+                if self.onNewItem != nil { self.scheduleNextTick() }
             }
         }
-        t.tolerance = 0.25
+        t.tolerance = interval * 0.5
         self.timer = t
     }
 

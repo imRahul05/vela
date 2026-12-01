@@ -29,17 +29,26 @@ public final class SetupWindowController {
 
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 468, height: 650),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = "Vela Setup & Permissions"
         win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
-        win.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 1.0)
-        win.appearance = NSAppearance(named: .darkAqua)
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.contentMinSize = NSSize(width: 468, height: 420)
+        win.contentMaxSize = NSSize(width: 468, height: 1200)
+        // Whole window is native Liquid Glass; appearance follows the system (light + dark)
+        let glass = NSGlassEffectView()
+        glass.style = .regular
+        glass.cornerRadius = 16
+        hosting.sizingOptions = []
+        glass.contentView = hosting
+        win.contentView = glass
         win.center()
-        win.contentView = hosting
         win.isReleasedWhenClosed = false
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -67,159 +76,165 @@ private struct SetupPermissionsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Welcome to Vela")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text("100% local on your Mac • No cloud, no telemetry")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
             .padding(.top, 8)
 
-            // Section 1: Auto-Detected AI Agents
-            VStack(alignment: .leading, spacing: 8) {
-                Text("AUTO-DETECTED AI AGENTS")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.45))
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Section 1: Auto-Detected AI Agents
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AUTO-DETECTED AI AGENTS")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
 
-                ForEach(store.integrationStatuses) { item in
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(Color(hex: item.accentHex))
-                            .frame(width: 8, height: 8)
+                        ForEach(store.integrationStatuses) { item in
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(hex: item.accentHex))
+                                    .frame(width: 8, height: 8)
 
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.displayName)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Text(item.isInstalled
-                                 ? (item.isConnected ? "Connected automatically" : "Detected on this Mac")
-                                 : "Not installed yet")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.5))
-                        }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.displayName)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(item.isInstalled
+                                         ? (item.isConnected ? "Connected automatically" : "Detected on this Mac")
+                                         : "Not installed yet")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                }
 
-                        Spacer()
+                                Spacer()
 
-                        Toggle("", isOn: Binding(
-                            get: { item.isConnected },
-                            set: { newValue in
-                                Task { await store.setIntegrationConnected(newValue, id: item.id) }
+                                Toggle("", isOn: Binding(
+                                    get: { item.isConnected },
+                                    set: { newValue in
+                                        Task { await store.setIntegrationConnected(newValue, id: item.id) }
+                                    }
+                                ))
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .disabled(!item.isInstalled && !item.isConnected)
                             }
-                        ))
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .disabled(!item.isInstalled && !item.isConnected)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 10))
-                }
-            }
-
-            // Section 2: Guided macOS System Permissions (Optional)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("OPTIONAL MACOS PERMISSIONS")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.45))
-
-                PermissionGuideRow(
-                    icon: "sparkles",
-                    iconColor: Color(hex: "#93C5FD"),
-                    title: "Apple Intelligence (On-Device)",
-                    detail: store.aiAvailable
-                        ? "Active on Apple Silicon — summarizes long alerts locally."
-                        : "Enable in System Settings → Apple Intelligence & Siri for on-device summaries.",
-                    badgeText: store.aiAvailable ? "Active" : "Settings →",
-                    badgeGreen: store.aiAvailable,
-                    action: {
-                        openSystemSettings("x-apple.systempreferences:com.apple.Siri-Settings.extension")
-                    }
-                )
-
-                PermissionGuideRow(
-                    icon: "globe",
-                    iconColor: Color(hex: "#38BDF8"),
-                    title: "Browser Active Tab Peek (Optional)",
-                    detail: "Launching & searching Chrome, Brave, DuckDuckGo, and Safari needs zero permissions. Only enable Automation if you want Active Tab Peek.",
-                    badgeText: "Automation →",
-                    badgeGreen: false,
-                    action: {
-                        openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
-                    }
-                )
-
-                PermissionGuideRow(
-                    icon: "power",
-                    iconColor: Color(hex: "#34D399"),
-                    title: "Start Vela at Login",
-                    detail: store.isLaunchAtLoginEnabled
-                        ? "Enabled via macOS Login Items — Vela starts automatically."
-                        : "Automatically launch Vela in your notch whenever you log in.",
-                    badgeText: store.isLaunchAtLoginEnabled ? "Enabled ✓" : "Enable",
-                    badgeGreen: store.isLaunchAtLoginEnabled,
-                    action: {
-                        store.setLaunchAtLogin(!store.isLaunchAtLoginEnabled)
-                    }
-                )
-
-                PermissionGuideRow(
-                    icon: "arrow.down.circle",
-                    iconColor: Color(hex: "#A78BFA"),
-                    title: "Software Updates (v\(store.lifecycleService.currentAppVersion))",
-                    detail: store.updateStatusMessage
-                        ?? ((store.updateInfo?.isUpdateAvailable == true)
-                            ? "Vela v\(store.updateInfo!.latestVersion) is available on GitHub Releases."
-                            : "Checks GitHub Releases silently — zero telemetry."),
-                    badgeText: (store.updateInfo?.isUpdateAvailable == true)
-                        ? "Download →"
-                        : (store.isCheckingUpdates ? "Checking…" : "Check Now"),
-                    badgeGreen: store.updateInfo?.isUpdateAvailable == true,
-                    action: {
-                        if let info = store.updateInfo, info.isUpdateAvailable {
-                            NSWorkspace.shared.open(info.downloadURL)
-                        } else {
-                            Task { await store.checkForUpdates(silent: false) }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
-                )
 
-                PermissionGuideRow(
-                    icon: "internaldrive",
-                    iconColor: Color(hex: "#FBBF24"),
-                    title: "Full Disk Access (Optional — Cleaner)",
-                    detail: "Only needed if you want Vela's Storage Heatmap to scan protected folders like Desktop, Documents, and Movies without prompts.",
-                    badgeText: "Disk Access →",
-                    badgeGreen: false,
-                    action: {
-                        openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+                    // Section 2: Guided macOS System Permissions (Optional)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("OPTIONAL MACOS PERMISSIONS")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+
+                        PermissionGuideRow(
+                            icon: "sparkles",
+                            iconColor: Color(hex: "#93C5FD"),
+                            title: "Apple Intelligence (On-Device)",
+                            detail: store.aiAvailable
+                                ? "Active on Apple Silicon — summarizes long alerts locally."
+                                : "Enable in System Settings → Apple Intelligence & Siri for on-device summaries.",
+                            badgeText: store.aiAvailable ? "Active" : "Settings →",
+                            badgeGreen: store.aiAvailable,
+                            action: {
+                                openSystemSettings("x-apple.systempreferences:com.apple.Siri-Settings.extension")
+                            }
+                        )
+
+                        PermissionGuideRow(
+                            icon: "globe",
+                            iconColor: Color(hex: "#38BDF8"),
+                            title: "Browser Active Tab Peek (Optional)",
+                            detail: "Launching & searching Chrome, Brave, DuckDuckGo, and Safari needs zero permissions. Only enable Automation if you want Active Tab Peek.",
+                            badgeText: "Automation →",
+                            badgeGreen: false,
+                            action: {
+                                openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
+                            }
+                        )
+
+                        PermissionGuideRow(
+                            icon: "power",
+                            iconColor: Color(hex: "#34D399"),
+                            title: "Start Vela at Login",
+                            detail: store.isLaunchAtLoginEnabled
+                                ? "Enabled via macOS Login Items — Vela starts automatically."
+                                : "Automatically launch Vela in your notch whenever you log in.",
+                            badgeText: store.isLaunchAtLoginEnabled ? "Enabled ✓" : "Enable",
+                            badgeGreen: store.isLaunchAtLoginEnabled,
+                            action: {
+                                store.setLaunchAtLogin(!store.isLaunchAtLoginEnabled)
+                            }
+                        )
+
+                        PermissionGuideRow(
+                            icon: "arrow.down.circle",
+                            iconColor: Color(hex: "#A78BFA"),
+                            title: "Software Updates (v\(store.lifecycleService.currentAppVersion))",
+                            detail: store.updateStatusMessage
+                                ?? ((store.updateInfo?.isUpdateAvailable == true)
+                                    ? "Vela v\(store.updateInfo!.latestVersion) is available on GitHub Releases."
+                                    : "Checks GitHub Releases silently — zero telemetry."),
+                            badgeText: (store.updateInfo?.isUpdateAvailable == true)
+                                ? "Download →"
+                                : (store.isCheckingUpdates ? "Checking…" : "Check Now"),
+                            badgeGreen: store.updateInfo?.isUpdateAvailable == true,
+                            action: {
+                                if let info = store.updateInfo, info.isUpdateAvailable {
+                                    NSWorkspace.shared.open(info.downloadURL)
+                                } else {
+                                    Task { await store.checkForUpdates(silent: false) }
+                                }
+                            }
+                        )
+
+                        PermissionGuideRow(
+                            icon: "internaldrive",
+                            iconColor: Color(hex: "#FBBF24"),
+                            title: "Full Disk Access (Optional — Cleaner)",
+                            detail: "Only needed if you want Vela's Storage Heatmap to scan protected folders like Desktop, Documents, and Movies without prompts.",
+                            badgeText: "Disk Access →",
+                            badgeGreen: false,
+                            action: {
+                                openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+                            }
+                        )
                     }
-                )
-            }
 
-            // Section 3: Shortcuts & Gestures Cheat Sheet
-            VStack(alignment: .leading, spacing: 6) {
-                Text("SHORTCUTS & GESTURES")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.45))
+                    // Section 3: Shortcuts & Gestures Cheat Sheet
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("SHORTCUTS & GESTURES")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
 
-                VStack(spacing: 5) {
-                    ShortcutHintRow(keys: "⌃⌥Space", action: "Open / close Vela Hub (or un-hide Notch)")
-                    ShortcutHintRow(keys: "← / → · Swipe", action: "Switch tabs (two-finger swipe or arrow keys)")
-                    ShortcutHintRow(keys: "⌘1 … ⌘7", action: "Jump directly to any tab (⌘[ / ⌘] also work)")
-                    ShortcutHintRow(keys: "⌘↩ / ⌘⌫", action: "Allow or Deny a live permission banner")
+                        VStack(spacing: 5) {
+                            ShortcutHintRow(keys: "⌃⌥Space", action: "Open / close Vela Hub (or un-hide Notch)")
+                            ShortcutHintRow(keys: "← / → · Swipe", action: "Switch tabs (two-finger swipe or arrow keys)")
+                            ShortcutHintRow(keys: "⌘1 … ⌘7", action: "Jump directly to any tab (⌘[ / ⌘] also work)")
+                            ShortcutHintRow(keys: "⌘↩ / ⌘⌫", action: "Allow or Deny a live permission banner")
+                            ShortcutHintRow(keys: "⌃⌥,", action: "Open this Setup & Permissions window")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .glassEffect(.regular, in: .rect(cornerRadius: 10))
+                .padding(.bottom, 4)
             }
-
-            Spacer(minLength: 0)
+            .scrollIndicators(.automatic)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
 
             HStack {
                 Text("Press Esc anytime to collapse the Notch")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Done") {
                     onDone()
@@ -228,8 +243,10 @@ private struct SetupPermissionsView: View {
                 .tint(Color(hex: "#6EA8FF"))
             }
         }
-        .padding(22)
-        .frame(width: 468, height: 650)
+        .padding(.horizontal, 22)
+        .padding(.top, 22)
+        .padding(.bottom, 18)
+        .frame(minWidth: 468, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity, alignment: .top)
         .onAppear {
             Task { await store.refreshIntegrations() }
         }
@@ -250,13 +267,13 @@ private struct ShortcutHintRow: View {
         HStack(spacing: 8) {
             Text(keys)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color(hex: "#7DD3FC"))
+                .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             Text(action)
                 .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(.primary.opacity(0.8))
             Spacer(minLength: 0)
         }
     }
@@ -282,28 +299,25 @@ private struct PermissionGuideRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Text(detail)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 4)
 
             Button(badgeText, action: action)
-                .buttonStyle(.plain)
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(badgeGreen ? Color(hex: "#34D399") : .white.opacity(0.85))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    (badgeGreen ? Color(hex: "#34D399").opacity(0.15) : Color.white.opacity(0.1)),
-                    in: Capsule()
-                )
+                .foregroundStyle(badgeGreen ? Color.green : Color.primary)
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .fixedSize()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .glassEffect(.regular, in: .rect(cornerRadius: 10))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
+

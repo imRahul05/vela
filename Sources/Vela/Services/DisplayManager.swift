@@ -38,6 +38,9 @@ public final class DisplayManager {
         didSet { onDisplayChanged?() }
     }
     public var onDisplayChanged: (() -> Void)?
+    /// The display the user explicitly picked. `selectedDisplayId` falls back to the built-in screen while it is
+    /// unplugged, and snaps back to this one as soon as it reconnects.
+    private var preferredDisplayId: CGDirectDisplayID?
 
     private var screenObserver: NSObjectProtocol?
 
@@ -75,6 +78,7 @@ public final class DisplayManager {
 
     public func selectDisplay(_ id: CGDirectDisplayID) {
         guard displays.contains(where: { $0.id == id }) else { return }
+        preferredDisplayId = id
         selectedDisplayId = id
     }
 
@@ -104,8 +108,11 @@ public final class DisplayManager {
 
         self.displays = options
 
-        // Preserve user's chosen external display if still connected; otherwise default to Built-in
-        if let current = selectedDisplayId, options.contains(where: { $0.id == current }) {
+        // Use the user's chosen display whenever it is connected (re-attaching after a reconnect); otherwise
+        // fall back to Built-in / first screen without forgetting the preference.
+        if let preferred = preferredDisplayId, options.contains(where: { $0.id == preferred }) {
+            selectedDisplayId = preferred
+        } else if let current = selectedDisplayId, preferredDisplayId == nil, options.contains(where: { $0.id == current }) {
             onDisplayChanged?()
         } else {
             selectedDisplayId = options.first(where: { $0.isBuiltIn })?.id ?? options.first?.id

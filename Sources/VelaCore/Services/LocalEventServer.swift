@@ -89,10 +89,11 @@ public enum ApprovalDecision: String, Codable, Sendable {
 /// Coordinates async 1-click Allow/Deny decisions between the Notch UI and a waiting CLI hook (`POST /approval`).
 public actor PendingApprovalBroker {
     private var waiters: [UUID: CheckedContinuation<ApprovalDecision, Never>] = [:]
+    private var expiredIds: [UUID] = []
 
     public init() {}
 
-    public func waitForDecision(id: UUID, timeoutSeconds: Double = 55) async -> ApprovalDecision {
+    public func waitForDecision(id: UUID, timeoutSeconds: Double = ApprovalAlertGuard.pendingWindow) async -> ApprovalDecision {
         await withTaskGroup(of: ApprovalDecision.self) { group in
             group.addTask {
                 await withCheckedContinuation { continuation in
@@ -101,7 +102,7 @@ public actor PendingApprovalBroker {
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                await self.resolve(id: id, decision: .fallback)
+                await self.expire(id: id)
                 return .fallback
             }
             let first = await group.next() ?? .fallback
@@ -114,10 +115,22 @@ public actor PendingApprovalBroker {
         waiters[id] = continuation
     }
 
-    public func resolve(id: UUID, decision: ApprovalDecision) {
-        guard let continuation = waiters.removeValue(forKey: id) else { return }
+    /// Resumes the waiting hook. Returns false when no request was waiting (already answered or expired).
+    @discardableResult
+    public func resolve(id: UUID, decision: ApprovalDecision) -> Bool {
+        guard let continuation = waiters.removeValue(forKey: id) else { return false }
         continuation.resume(returning: decision)
+        return true
     }
+
+    private func expire(id: UUID) {
+        guard resolve(id: id, decision: .fallback) else { return }
+        expiredIds.append(id)
+        if expiredIds.count > 64 { expiredIds.removeFirst(expiredIds.count - 64) }
+    }
+
+    /// True when the broker gave up on this request before any decision arrived.
+    public func wasExpired(id: UUID) -> Bool { expiredIds.contains(id) }
 }
 
 /// Zero-dependency, event-driven localhost HTTP server using Apple's Network.framework.
@@ -272,7 +285,7 @@ public final class LocalEventServer: @unchecked Sendable {
                 let event = rawEvent.withApprovalId(approvalId)
                 await onEvent(event)
 
-                let decision = await approvalBroker.waitForDecision(id: approvalId, timeoutSeconds: 55)
+                let decision = await approvalBroker.waitForDecision(id: approvalId, timeoutSeconds: ApprovalAlertGuard.pendingWindow)
                 return Self.approvalResponse(for: decision, adapterId: event.adapterId)
             } catch {
                 return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: [String: String]())

@@ -4,6 +4,38 @@ import Observation
 import SwiftUI
 import VelaCore
 
+/// Shared "is anything on screen worth animating" state: display asleep, app hidden and Low Power Mode.
+/// Timelines read this so they stop ticking (and stop waking the CPU) when nobody can see them.
+@MainActor
+@Observable
+final class DisplayActivity {
+    static let shared = DisplayActivity()
+    private(set) var isDisplayAsleep = false
+    private(set) var isAppHidden = false
+    private(set) var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private var tokens: [NSObjectProtocol] = []
+
+    /// True when ticking views should run at all.
+    var isLive: Bool { !isDisplayAsleep && !isAppHidden }
+
+    private init() {
+        let ws = NSWorkspace.shared.notificationCenter
+        let nc = NotificationCenter.default
+        func watch(_ center: NotificationCenter, _ name: Notification.Name, _ apply: @escaping @MainActor (DisplayActivity) -> Void) {
+            tokens.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { apply(DisplayActivity.shared) }
+            })
+        }
+        watch(ws, NSWorkspace.screensDidSleepNotification) { $0.isDisplayAsleep = true }
+        watch(ws, NSWorkspace.screensDidWakeNotification) { $0.isDisplayAsleep = false }
+        watch(ws, NSWorkspace.willSleepNotification) { $0.isDisplayAsleep = true }
+        watch(ws, NSWorkspace.didWakeNotification) { $0.isDisplayAsleep = false }
+        watch(nc, NSApplication.didHideNotification) { $0.isAppHidden = true }
+        watch(nc, NSApplication.didUnhideNotification) { $0.isAppHidden = false }
+        watch(nc, .NSProcessInfoPowerStateDidChange) { $0.isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
+    }
+}
+
 /// Decoded artwork, source-app icon and accent colour for the current track. Recomputed only when the
 /// track's identity (title / artist / artwork / source app) changes, never on elapsed-time samples.
 @MainActor
@@ -13,6 +45,24 @@ final class NowPlayingVisuals {
     private(set) var appIcon: NSImage?
     private(set) var accent: Color = Color.white.opacity(0.85)
     private var lastKey: String?
+    private var artworkTask: Task<Void, Never>?
+    private var accentTask: Task<Void, Never>?
+    private static let artworkCache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>(); c.countLimit = 8; return c
+    }()
+
+    /// Thumbnail at 2x the largest displayed size (60pt card art) so the bitmap stays small.
+    nonisolated private static func downsampled(_ data: Data) -> NSImage? {
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 120
+        ]
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2))
+    }
 
     func update(with info: NowPlayingInfo?) {
         guard let info else {
@@ -22,15 +72,40 @@ final class NowPlayingVisuals {
         let key = "\(info.title)|\(info.artist ?? "")|\(info.artworkData?.count ?? -1)|\(info.sourceBundleID ?? "")"
         guard key != lastKey else { return }
         lastKey = key
-        artwork = info.artworkData.flatMap { NSImage(data: $0) }
+        // Decode + downsample off the main thread (60pt card art at 2x), cached by artwork identity.
+        artworkTask?.cancel()
+        artworkTask = nil
+        if let data = info.artworkData {
+            if let cached = Self.artworkCache.object(forKey: key as NSString) {
+                artwork = cached
+            } else {
+                artwork = nil
+                artworkTask = Task { [weak self] in
+                    let image = await Task.detached(priority: .utility) { Self.downsampled(data) }.value
+                    guard !Task.isCancelled, let self, self.lastKey == key, let image else { return }
+                    Self.artworkCache.setObject(image, forKey: key as NSString)
+                    self.artwork = image
+                }
+            }
+        } else {
+            artwork = nil
+        }
         appIcon = info.sourceBundleID
             .flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
             .map { NSWorkspace.shared.icon(forFile: $0.path) }
-        accent = info.artworkData.flatMap(Self.averageColor) ?? Color.white.opacity(0.85)
+        accentTask?.cancel()
+        accent = Color.white.opacity(0.85)
+        if let data = info.artworkData {
+            accentTask = Task { [weak self] in
+                let color = await Task.detached(priority: .utility) { Self.averageColor(data) }.value
+                guard !Task.isCancelled, let self, self.lastKey == key, let color else { return }
+                self.accent = color
+            }
+        }
     }
 
     /// Average colour by drawing the image into a 1x1 bitmap, lifted so it stays visible on black.
-    private static func averageColor(_ data: Data) -> Color? {
+    nonisolated private static func averageColor(_ data: Data) -> Color? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let ctx = CGContext(
@@ -100,21 +175,19 @@ struct NowPlayingBubbleView: View {
         .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .onTapGesture(perform: onTap)
-        .scaleEffect(isShown ? 1 : 0.4)
-        .offset(x: isShown ? 0 : edgeShift)
+        .scaleEffect(isShown || reduceMotion ? 1 : 0.4)
+        .offset(x: isShown || reduceMotion ? 0 : edgeShift)
         .opacity(isShown ? 1 : 0)
         .allowsHitTesting(isShown)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.72), value: isShown)
-        .accessibilityElement()
-        .accessibilityLabel("Now playing: \(info.title)")
-        .accessibilityAddTraits(.isButton)
+        .animation(reduceMotion ? VelaMotion.fade : .spring(response: 0.42, dampingFraction: 0.72), value: isShown)
+        .velaA11y(label: "Now playing \(info.title)\(info.artist.map { " by \($0)" } ?? "")", hint: "Opens the player card", button: true, children: .ignore)
     }
 
     @ViewBuilder
     private var ring: some View {
         ZStack {
             Circle().stroke(Color.white.opacity(0.14), lineWidth: 2)
-            if info.isPlaying {
+            if info.isPlaying && isShown && DisplayActivity.shared.isLive {
                 TimelineView(.periodic(from: .now, by: 5)) { ctx in progressArc(now: ctx.date) }
             } else {
                 progressArc(now: Date())
@@ -151,8 +224,8 @@ struct NowPlayingIndicatorView: View {
         case .stillBars:
             bars(phase: nil)
         case .movingBars:
-            if isPlaying && !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1.0 / 20)) { ctx in
+            if isPlaying && !reduceMotion && DisplayActivity.shared.isLive {
+                TimelineView(.animation(minimumInterval: DisplayActivity.shared.isLowPower ? 1.0 / 10 : 1.0 / 20)) { ctx in
                     bars(phase: ctx.date.timeIntervalSinceReferenceDate)
                 }
             } else {
@@ -161,15 +234,17 @@ struct NowPlayingIndicatorView: View {
         }
     }
 
+    private func barFraction(index i: Int, phase: TimeInterval?) -> CGFloat {
+        guard isPlaying else { return 0.18 }
+        guard let phase else { return Self.heights[i] }
+        let wave: Double = (sin(phase * 5.5 + Double(i) * 1.7) + 1) / 2
+        return 0.3 + 0.7 * CGFloat(wave)
+    }
+
     private func bars(phase: TimeInterval?) -> some View {
         HStack(alignment: .center, spacing: 2) {
             ForEach(0..<Self.heights.count, id: \.self) { i in
-                let base = Self.heights[i]
-                let fraction: CGFloat = {
-                    guard isPlaying else { return 0.18 }
-                    guard let phase else { return base }
-                    return 0.3 + 0.7 * CGFloat((sin(phase * 5.5 + Double(i) * 1.7) + 1) / 2)
-                }()
+                let fraction: CGFloat = barFraction(index: i, phase: phase)
                 Capsule()
                     .fill(accent.opacity(isPlaying ? 1 : 0.4))
                     .frame(width: 3, height: max(3, maxHeight * fraction))
@@ -251,7 +326,7 @@ struct NowPlayingCardView: View {
     }
 
     private var dropAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.82)
+        VelaMotion.morph(reduceMotion: reduceMotion)
     }
 
     var body: some View {
@@ -426,6 +501,7 @@ struct NowPlayingCardView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .velaA11y(label: "Switch to \(player.name)", selected: isSelected)
         .help(player.name)
     }
 
@@ -460,7 +536,8 @@ struct NowPlayingCardView: View {
 
     @ViewBuilder
     private func scrubber(duration: TimeInterval, isPlaying: Bool, readOnly: Bool, elapsedAt: @escaping (Date) -> TimeInterval) -> some View {
-        if isPlaying {
+        // The card's content stays mounted (invisible) while closed, so only tick when it is open.
+        if isPlaying && isOpen && DisplayActivity.shared.isLive {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 scrubberBody(now: ctx.date, duration: duration, readOnly: readOnly, elapsedAt: elapsedAt)
             }
@@ -506,6 +583,12 @@ struct NowPlayingCardView: View {
             .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(.secondary)
         }
+        .velaA11y(label: "Playback position", value: "\(NowPlayingPresentation.clock(elapsed)) of \(NowPlayingPresentation.clock(duration))", children: .ignore)
+        .accessibilityAdjustableAction { direction in
+            guard !readOnly else { return }
+            let delta: TimeInterval = direction == .increment ? 10 : -10
+            store.nowPlayingCommand(.seek(min(max(0, elapsed + delta), duration)))
+        }
     }
 
     private var controls: some View {
@@ -516,6 +599,7 @@ struct NowPlayingCardView: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
+                .velaA11y(label: "Previous track")
 
                 Button { store.nowPlayingCommand(.toggle) } label: {
                     Image(systemName: info.isPlaying ? "pause.fill" : "play.fill")
@@ -524,6 +608,7 @@ struct NowPlayingCardView: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .tint(visuals.accent)
+                .velaA11y(label: info.isPlaying ? "Pause" : "Play")
                 .keyboardShortcut(.space, modifiers: [])
 
                 Button { store.nowPlayingCommand(.next) } label: {
@@ -531,6 +616,7 @@ struct NowPlayingCardView: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
+                .velaA11y(label: "Next track")
             }
         }
     }

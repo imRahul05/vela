@@ -18,6 +18,8 @@ struct NotchRootView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHoveringCollapsed = false
+    /// Set after the pointer rests on the collapsed notch for ~350 ms (see `.task(id: isHoveringCollapsed)`).
+    @State private var peekReady = false
     @State private var isHoveringAlert = false
     /// Compact approval style: the user tapped the pill to read the full request (keeps `.compactAlert` mode so ⌘↩ / ⌘⌫ still work).
     @State private var approvalDetailsOpen = false
@@ -143,6 +145,93 @@ struct NotchRootView: View {
         NowPlayingCardView.height(for: store)
     }
 
+    // MARK: Hover peek
+
+    private var pendingApprovalSource: String? {
+        guard store.pendingApprovalCount > 0 else { return nil }
+        return store.activeAlert?.sourceName ?? store.events.first(where: { $0.approvalId != nil })?.sourceName ?? "Agent"
+    }
+
+    private var peek: HoverPeek? {
+        let working = store.activeLiveSessions.first(where: { $0.status == .working })
+        let music: (title: String, artist: String?)? = isMusicAvailable ? store.nowPlaying.map { ($0.title, $0.artist) } : nil
+        return HoverPeek.make(
+            pendingApprovalSource: pendingApprovalSource,
+            workingAgent: working.map { ($0.sourceName, $0.startedAt) },
+            nowPlaying: music,
+            lastEvent: store.events.first.map { ($0.sourceName, $0.title, $0.timestamp) },
+            idle: ("All quiet", "\(store.adapterDescriptors.count) adapters ready")
+        )
+    }
+
+    /// Pointer rested on the collapsed notch and there is something worth saying; nothing urgent owns the notch.
+    private var isPeeking: Bool {
+        peekReady && store.hoverPeekEnabled && store.displayMode == .collapsed
+            && !isShowingChargingDropDown && !isShowingDictationDropDown && !store.isRecordingMeeting
+            && peek != nil
+    }
+
+    private static let peekFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+
+    private static func peekTextWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: peekFont]).width)
+    }
+
+    /// Width of ONE wing. Both wings get the same width so the camera stays centred; the longer side decides.
+    /// Without a camera notch the line is shown whole, so half of it goes to each side.
+    private var peekWing: CGFloat {
+        guard let peek else { return 90 }
+        let widest = hasHardwareNotch
+            ? max(Self.peekTextWidth(peek.leading), Self.peekTextWidth(peek.trailing))
+            : Self.peekTextWidth(peek.line) / 2
+        return min(220, max(90, widest + 30))
+    }
+
+    private func peekText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    /// Dynamic-Island style: "what" left of the camera, "state / when" right of it, nothing under the camera.
+    private var peekContent: some View {
+        HStack(spacing: 0) {
+            if let peek {
+                if hasHardwareNotch {
+                    peekText(peek.leading)
+                        .foregroundStyle(.white.opacity(0.94))
+                        .padding(.leading, 16).padding(.trailing, 10)
+                        .frame(width: peekWing, alignment: .trailing)
+                    Color.clear.frame(width: notchWidth)
+                    peekText(peek.trailing)
+                        .foregroundStyle(.white.opacity(0.62))
+                        .padding(.leading, 10).padding(.trailing, 16)
+                        .frame(width: peekWing, alignment: .leading)
+                } else {
+                    peekText(peek.line)
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// One-line spoken summary of the collapsed notch for VoiceOver.
+    private var collapsedAccessibilitySummary: String {
+        if let src = pendingApprovalSource { return "\(src) needs approval" }
+        let working = store.activeWorkingCount
+        if working > 0 { return working == 1 ? "1 agent working" : "\(working) agents working" }
+        if store.overallStatus == .needsAttention { return "Agent needs input" }
+        if store.isRecordingMeeting { return "Recording meeting" }
+        if isMusicAvailable, let info = store.nowPlaying {
+            return "Now playing \(info.title)" + (info.artist.map { " by \($0)" } ?? "")
+        }
+        return "Vela notch"
+    }
+
     /// Hover reveal is suppressed while music owns the wings so the notch width stays stable.
     private var revealsHover: Bool { isHoveringCollapsed && !showsMusicWings }
 
@@ -257,7 +346,7 @@ struct NotchRootView: View {
         switch store.activeInlineDrawer {
         case .none: drawerExtra = 0
         case .plugins: drawerExtra = 216
-        case .appearance: drawerExtra = 186
+        case .appearance: drawerExtra = 214
         }
         let extra = updateExtra + tourExtra + drawerExtra
         switch store.selectedTab {
@@ -355,6 +444,7 @@ struct NotchRootView: View {
             if isShowingDictationDropDown {
                 return max(notchWidth + 276, 472)
             }
+            if isPeeking { return notchWidth + peekWing * 2 }
             if showsMusicWings && !agentsVisibleInWings {
                 // Symmetric around the camera: one wing's worth of art + indicator on each side.
                 return max(notchWidth + (effectiveMusicLayout == .artAndBars ? 100 : 120), 240)
@@ -457,7 +547,7 @@ struct NotchRootView: View {
     }
 
     private var morphSpring: Animation {
-        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.82)
+        VelaMotion.morph(reduceMotion: reduceMotion)
     }
 
     /// Content appears after the shape has started growing and disappears before it shrinks.
@@ -500,9 +590,28 @@ struct NotchRootView: View {
             )
             .contentShape(Rectangle())
             .onTapGesture {
-                store.expand(tab: store.isRecordingMeeting ? .meetings : .activity)
+                userExpand(tab: store.isRecordingMeeting ? .meetings : .activity)
             }
             .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var dictationTranscriptArea: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 0) {
+                    dictationTranscriptText
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id("dictation-tail")
+                }
+                .padding(.horizontal, 16 + notchEarRadius)
+                .padding(.vertical, 6)
+            }
+            .frame(height: dictationTranscriptHeight)
+            .onChange(of: store.dictationLiveText) { _, _ in
+                proxy.scrollTo("dictation-tail", anchor: .bottom)
+            }
         }
     }
 
@@ -511,145 +620,13 @@ struct NotchRootView: View {
         if isShowingDictationDropDown {
             VStack(spacing: 0) {
                 // 1. Camera-safe Top Wings (explicit dead-zone keeps buttons 100% clear of physical camera)
-                HStack(spacing: 0) {
-                    HStack(spacing: 6) {
-                        switch store.dictationPhase {
-                        case .listening(let engine):
-                            MeetingRecWaveView(audioLevel: store.dictationAudioLevel)
-                            Text(engine == .neuralSpeech ? "Neural" : "Dictation")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(hex: "#6EE7B7"))
-                                .lineLimit(1)
-                        case .polishing:
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#A78BFA"))
-                            Text("Polishing")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(hex: "#C4B5FD"))
-                        case .inserted(_, let autoPasted):
-                            Image(systemName: autoPasted ? "checkmark.circle.fill" : "doc.on.clipboard.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(autoPasted ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
-                            Text(autoPasted ? "Typed" : "Copied · ⌘V")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(autoPasted ? Color(hex: "#6EE7B7") : Color(hex: "#FDE68A"))
-                        case .error:
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#F87171"))
-                            Text("Dictation")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(hex: "#FCA5A5"))
-                        case .idle:
-                            EmptyView()
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if hasHardwareNotch {
-                        Color.clear
-                            .frame(width: notchWidth + 14)
-                    }
-
-                    HStack(spacing: 6) {
-                        Spacer(minLength: 0)
-                        if case .listening = store.dictationPhase {
-                            Button {
-                                store.toggleUniversalDictation()
-                            } label: {
-                                Text("Done · ⌥D")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 8.5)
-                                    .padding(.vertical, 3)
-                                    .background(Color.white, in: Capsule())
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Finish & insert text (⌥D)")
-
-                            Button {
-                                store.cancelUniversalDictation()
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white.opacity(0.65))
-                                    .frame(width: 18, height: 18)
-                                    .background(Color.white.opacity(0.10), in: Circle())
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Cancel dictation")
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .padding(.horizontal, 14 + notchEarRadius)
-                .frame(height: notchHeight)
+                DictationTopBar(store: store, hasHardwareNotch: hasHardwareNotch, notchWidth: notchWidth, notchEarRadius: notchEarRadius, notchHeight: notchHeight)
 
                 // 2. Auto-Growing Multi-Line Live Transcript Area
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 0) {
-                            dictationTranscriptText
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id("dictation-tail")
-                        }
-                        .padding(.horizontal, 16 + notchEarRadius)
-                        .padding(.vertical, 6)
-                    }
-                    .frame(height: dictationTranscriptHeight)
-                    .onChange(of: store.dictationLiveText) { _, _ in
-                        proxy.scrollTo("dictation-tail", anchor: .bottom)
-                    }
-                }
+                dictationTranscriptArea
 
                 // 3. Dedicated Bottom Action Bar (100% clear of physical camera)
-                HStack(spacing: 8) {
-                    if store.aiAvailable {
-                        Button {
-                            store.dictationAIPolishEnabled.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                Text(store.dictationAIPolishEnabled ? "AI Polish: On" : "AI Polish: Off")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            }
-                            .foregroundStyle(store.dictationAIPolishEnabled ? Color.black : Color.white.opacity(0.75))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                store.dictationAIPolishEnabled ? Color(hex: "#34D399") : Color.white.opacity(0.10),
-                                in: Capsule()
-                            )
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Toggle on-device Apple Intelligence polish before inserting")
-                    } else {
-                        Text("On-Device Speech")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.5))
-                    }
-
-                    Spacer(minLength: 6)
-
-                    Text(dictationBottomMetaLabel)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 14 + notchEarRadius)
-                .frame(height: 36)
-                .background(Color.white.opacity(0.035))
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.09))
-                        .frame(height: 0.75)
-                }
+                DictationBottomBar(store: store, metaLabel: dictationBottomMetaLabel, notchEarRadius: notchEarRadius)
             }
             .frame(width: totalPanelWidth, height: targetHeight, alignment: .top)
             .background(Color.black)
@@ -701,15 +678,21 @@ struct NotchRootView: View {
         }
     }
 
+    private var rimTopOpacityValue: Double {
+        if store.displayMode == .collapsed {
+            if hasActiveStatus { return 0.36 }
+            return isHoveringCollapsed ? 0.18 : 0.06
+        }
+        return hasActiveStatus ? 0.28 : 0.16
+    }
+
     var body: some View {
         let shape = NotchEarShape(
             topEarRadius: notchEarRadius,
             topCornerRadius: topCornerRadius,
             bottomCornerRadius: bottomCornerRadius
         )
-        let rimTopOpacity: Double = store.displayMode == .collapsed
-            ? (hasActiveStatus ? 0.36 : (isHoveringCollapsed ? 0.18 : 0.06))
-            : (hasActiveStatus ? 0.28 : 0.16)
+        let rimTopOpacity: Double = rimTopOpacityValue
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -826,22 +809,50 @@ struct NotchRootView: View {
             if !available && store.isNowPlayingCardOpen { store.isNowPlayingCardOpen = false }
         }
         .onChange(of: store.activeAlert?.approvalId) { _, _ in approvalDetailsOpen = false }
-        .onChange(of: store.displayMode) { _, mode in if mode != .compactAlert { approvalDetailsOpen = false } }
+        .onChange(of: store.displayMode) { _, mode in
+            if mode != .compactAlert { approvalDetailsOpen = false }
+            peekReady = false
+        }
         .onAppear { onInteractiveRegionsChange(interactiveRegions) }
         .onChange(of: interactiveRegions) { _, regions in onInteractiveRegionsChange(regions) }
     }
 
     // MARK: - Collapsed State
     private var collapsedOverlay: some View {
+        Group {
+            if isPeeking {
+                peekContent
+                    .contentShape(Rectangle())
+                    .onTapGesture { userExpand(tab: store.isRecordingMeeting ? .meetings : .activity) }
+                    .velaA11y(label: collapsedAccessibilitySummary, button: true, children: .ignore)
+                    .transition(.opacity)
+            } else {
+                collapsedWings
+            }
+        }
+        // One hover owner for both states, so swapping wings ↔ peek never reports a spurious exit.
+        .onHover { isHoveringCollapsed = $0 }
+        .task(id: isHoveringCollapsed) {
+            // Armed only while hovering: no timer exists when the pointer is away.
+            guard isHoveringCollapsed, store.hoverPeekEnabled else {
+                if peekReady { withAnimation(morphSpring) { peekReady = false } }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled { withAnimation(morphSpring) { peekReady = true } }
+        }
+    }
+
+    private var collapsedWings: some View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
                 if store.isRecordingMeeting {
                     MeetingRecWaveView(audioLevel: max(store.meetingAudioLevel, store.meetingRemoteAudioLevel))
                         .contentShape(Capsule())
                         .onTapGesture {
-                            store.expand(tab: .meetings)
+                            userExpand(tab: .meetings)
                         }
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                        .transition(VelaMotion.pop(reduceMotion, scale: 0.8))
                 }
 
                 if showsMusicWings && effectiveMusicLayout != .rightOnly, let info = store.nowPlaying {
@@ -855,6 +866,7 @@ struct NotchRootView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .velaA11y(label: "Now playing \(info.title)\(info.artist.map { " by \($0)" } ?? "")", button: true, children: .ignore)
                     .transition(.opacity)
                 }
 
@@ -863,7 +875,7 @@ struct NotchRootView: View {
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
                         onTapBot: { _ in
-                            store.expand(tab: .activity)
+                            userExpand(tab: .activity)
                         }
                     )
                     .transition(.opacity)
@@ -882,7 +894,7 @@ struct NotchRootView: View {
             HStack(spacing: 0) {
                 if !(showsMusicWings && effectiveMusicLayout != .leftOnly) { Spacer(minLength: 0) }
                 if store.isRecordingMeeting, let start = store.meetingStartedAt {
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    TimelineView(.periodic(from: .now, by: DisplayActivity.shared.isLive ? 1 : 3600)) { ctx in
                         let sec = max(0, Int(ctx.date.timeIntervalSince(start)))
                         let liveCount = store.activeLiveSessions.count
                         let timerStr = String(format: "%02d:%02d", sec / 60, sec % 60)
@@ -905,7 +917,7 @@ struct NotchRootView: View {
                     .padding(.trailing, 12)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        store.expand(tab: .activity)
+                        userExpand(tab: .activity)
                     }
                 } else if isShowingChargingDropDown {
                     let pct = store.powerState.batteryLevel ?? 100
@@ -927,6 +939,7 @@ struct NotchRootView: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .contentShape(Rectangle())
                     .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .velaA11y(label: "Now playing \(info.title)\(info.artist.map { " by \($0)" } ?? "")", button: true, children: .ignore)
                     .transition(.opacity)
                 } else if hasActiveStatus || revealsHover {
                     Text(collapsedRightLabel)
@@ -934,18 +947,22 @@ struct NotchRootView: View {
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(1)
                         .padding(.trailing, 12)
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                        .transition(VelaMotion.pop(reduceMotion))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .contentShape(Rectangle())
-        .onHover { hovering in
-            isHoveringCollapsed = hovering
-        }
         .onTapGesture {
-            store.expand(tab: store.isRecordingMeeting ? .meetings : .activity)
+            userExpand(tab: store.isRecordingMeeting ? .meetings : .activity)
         }
+        .velaA11y(label: collapsedAccessibilitySummary, hint: "Expands the notch", button: true, children: .contain)
+    }
+
+    /// User-initiated expand (tap on the notch): haptic + expand. Never used for incoming events.
+    private func userExpand(tab: HubTab) {
+        VelaHaptics.expandCollapse()
+        store.expand(tab: tab)
     }
 
     private var collapsedRightLabel: String {
@@ -989,6 +1006,7 @@ struct NotchRootView: View {
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture { openApprovalDetails() }
+                .velaA11y(label: pending > 1 ? "\(alert.sourceName) needs approval, \(pending) pending" : "\(alert.sourceName) needs approval", hint: "Shows the full request", button: true, children: .ignore)
 
                 // Camera dead-zone (also opens details).
                 Color.clear
@@ -996,10 +1014,26 @@ struct NotchRootView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { openApprovalDetails() }
 
-                // Right wing: Allow / Deny pills.
+                // Right wing: Allow / Deny pills (or a terminal shortcut once the approval window has closed).
                 HStack(spacing: 5) {
+                    if ApprovalAlertGuard.isStaleApproval(alert) {
+                        Button {
+                            store.focusSource(of: alert)
+                        } label: {
+                            Text("Expired · Open terminal")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .velaA11y(label: "Approval expired", hint: "Opens the terminal to answer there")
+                    } else {
                     Button {
-                        store.resolveApproval(for: alert, decision: .allow)
+                        VelaHaptics.decision(); store.resolveApproval(for: alert, decision: .allow)
                     } label: {
                         HStack(spacing: 3) {
                             Text("Allow")
@@ -1014,9 +1048,10 @@ struct NotchRootView: View {
                         .background(Color(hex: "#34D399"), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .velaA11y(label: "Allow", hint: "Command Return")
 
                     Button {
-                        store.resolveApproval(for: alert, decision: .deny)
+                        VelaHaptics.decision(); store.resolveApproval(for: alert, decision: .deny)
                     } label: {
                         Text("Deny")
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
@@ -1026,7 +1061,9 @@ struct NotchRootView: View {
                             .background(Color.white.opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .velaA11y(label: "Deny", hint: "Command Delete")
                     .help("Deny (⌘⌫)")
+                    }
                 }
                 .padding(.trailing, 10)
                 .frame(width: compactApprovalWing, alignment: .trailing)
@@ -1078,11 +1115,11 @@ struct NotchRootView: View {
                             .lineLimit(2)
                     }
 
-                    if alert.approvalId != nil {
+                    if alert.approvalId != nil && !ApprovalAlertGuard.isStaleApproval(alert) {
                         VStack(alignment: .trailing, spacing: 6) {
                             HStack(spacing: 6) {
                                 Button {
-                                    store.resolveApproval(for: alert, decision: .deny)
+                                    VelaHaptics.decision(); store.resolveApproval(for: alert, decision: .deny)
                                 } label: {
                                     HStack(spacing: 3) {
                                         Text("Deny")
@@ -1098,9 +1135,10 @@ struct NotchRootView: View {
                                     .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.4), lineWidth: 0.75))
                                 }
                                 .buttonStyle(.plain)
+                                .velaA11y(label: "Deny", hint: "Command Delete")
 
                                 Button {
-                                    store.resolveApproval(for: alert, decision: .allow)
+                                    VelaHaptics.decision(); store.resolveApproval(for: alert, decision: .allow)
                                 } label: {
                                     HStack(spacing: 3) {
                                         Image(systemName: "checkmark")
@@ -1117,6 +1155,7 @@ struct NotchRootView: View {
                                     .background(Color(hex: "#34D399"), in: Capsule())
                                 }
                                 .buttonStyle(.plain)
+                                .velaA11y(label: "Allow", hint: "Command Return")
                             }
 
                             HStack(spacing: 10) {
@@ -1144,7 +1183,7 @@ struct NotchRootView: View {
                             Button {
                                 store.focusSource(of: alert)
                             } label: {
-                                Text(alert.actionURL != nil ? "Open" : "Focus")
+                                Text(ApprovalAlertGuard.isExpiredNotice(alert) || alert.approvalId != nil ? "Open terminal" : (alert.actionURL != nil ? "Open" : "Focus"))
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(.black)
                                     .padding(.horizontal, 10)
@@ -1153,14 +1192,26 @@ struct NotchRootView: View {
                             }
                             .buttonStyle(.plain)
 
-                            Button {
-                                store.dismissActiveAlert()
-                            } label: {
-                                Text("Dismiss")
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.48))
+                            HStack(spacing: 10) {
+                                Button {
+                                    store.snoozeAlerts(for: alert)
+                                } label: {
+                                    Text("Snooze 10m")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.48))
+                                }
+                                .buttonStyle(.plain)
+                                .velaA11y(label: "Snooze alerts from this session for 10 minutes")
+
+                                Button {
+                                    store.dismissActiveAlert()
+                                } label: {
+                                    Text("Dismiss")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.48))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -1169,12 +1220,12 @@ struct NotchRootView: View {
                 .padding(.bottom, (alert.commandPreview != nil && isHoveringAlert) ? 6 : 12)
                 .contentShape(Rectangle())
                 .onHover { hovering in
-                    withAnimation(.snappy(duration: 0.2)) {
+                    withAnimation(VelaMotion.snap(reduceMotion, 0.2)) {
                         isHoveringAlert = hovering
                     }
                 }
                 .onTapGesture {
-                    store.expand(tab: .activity)
+                    userExpand(tab: .activity)
                 }
 
                 if let cmd = alert.commandPreview, !cmd.isEmpty, isHoveringAlert {
@@ -1188,7 +1239,7 @@ struct NotchRootView: View {
                         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .padding(.horizontal, 16)
                         .padding(.bottom, 10)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(VelaMotion.slide(reduceMotion))
                 }
             }
         }
@@ -1217,116 +1268,7 @@ struct NotchRootView: View {
                 }
 
                 // Right Wing
-                HStack(spacing: 6) {
-                    if let update = store.updateInfo, update.isUpdateAvailable {
-                        Button {
-                            store.openEventURL(update.downloadURL)
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.down.circle.fill")
-                                    .font(.system(size: 9))
-                                Text("v\(update.latestVersion)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(Color(hex: "#34D399"), in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("New update available: Vela v\(update.latestVersion) — click to download")
-                    }
-
-                    if displayManager.displays.count > 1 {
-                        Menu {
-                            ForEach(displayManager.displays) { display in
-                                Button {
-                                    displayManager.selectDisplay(display.id)
-                                } label: {
-                                    HStack {
-                                        Text(display.isBuiltIn ? "\(display.name) (Built-in)" : display.name)
-                                        if displayManager.activeDisplay?.id == display.id {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "display.2")
-                                    .font(.system(size: 10))
-                                Text(displayManager.activeDisplay?.isBuiltIn == true ? "Built-in" : "Ext")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white.opacity(0.75))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.09), in: Capsule())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                    }
-
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.toggleInlineDrawer(.appearance)
-                        }
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF") : .white.opacity(0.62))
-                            .frame(width: 24, height: 24)
-                            .background(
-                                (store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF").opacity(0.18) : Color.white.opacity(0.08)),
-                                in: Circle()
-                            )
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Notch Size, Shape & Quick Guide")
-
-                    Button {
-                        store.isDoNotDisturb.toggle()
-                    } label: {
-                        Image(systemName: store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(store.isDoNotDisturb ? Color(hex: "#FBBF24") : .white.opacity(0.6))
-                            .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
-
-                    Button {
-                        store.hideNotch()
-                    } label: {
-                        Image(systemName: "eye.slash.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.white.opacity(0.58))
-                            .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Hide Notch (Vela stays running in Menu Bar)")
-
-                    if displayManager.displays.count <= 1 && store.updateInfo?.isUpdateAvailable != true {
-                        Text(shortcutLabel)
-                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.38))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .help("Shortcuts: ⌃⌥Space Toggle • ←/→ or Two-Finger Swipe Tabs • ⌘1–⌘7 Jump • ⌘↩/⌘⌫ Approve/Deny • Esc Close")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 14)
+                HubHeaderRightWing(store: store, displayManager: displayManager, shortcutLabel: shortcutLabel)
             }
             .frame(height: notchHeight)
 
@@ -1337,202 +1279,24 @@ struct NotchRootView: View {
             }
 
             // Prominent top update banner whenever a newer GitHub Release is available
-            if let update = store.updateInfo, store.shouldShowUpdateBanner {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#34D399"))
-                    Text(store.updateInstallProgressMessage ?? "New version available: Vela v\(update.latestVersion)")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                    Spacer()
-                    if store.isInstallingUpdate {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(Color(hex: "#34D399"))
-                    } else {
-                        Button {
-                            store.installAvailableUpdate()
-                        } label: {
-                            Text("Install Now")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color(hex: "#34D399"), in: Capsule())
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Downloads Vela.dmg, verifies SHA-256, updates & relaunches automatically")
-                    }
-
-                    Button {
-                        store.openEventURL(update.releaseURL)
-                    } label: {
-                        Text("Notes")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            store.dismissUpdateBanner()
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .frame(width: 18, height: 18)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(hex: "#34D399").opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color(hex: "#34D399").opacity(0.32), lineWidth: 0.75)
-                )
-                .padding(.horizontal, 14)
-            }
+            HubUpdateBanner(store: store)
 
             // Segmented Pill Navigation (scrollable when dense/compact) + subtle overflow arrow + pinned `+` Plugins button
-            let isDenseTabs = store.visibleTabs.count >= 6
-            let hasOverflowTabs = store.visibleTabs.count > 7
-            let isAtLastTab = store.selectedTab == store.visibleTabs.last
-            HStack(spacing: isDenseTabs ? 3 : 4) {
-                ScrollViewReader { tabScrollProxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: isDenseTabs ? 3 : 4) {
-                            ForEach(store.visibleTabs) { tab in
-                                let isSelected = store.selectedTab == tab
-                                Button {
-                                    withAnimation(.snappy(duration: 0.22)) {
-                                        store.selectedTab = tab
-                                        if tab == .browsers && store.activeTabPeekEnabled {
-                                            store.refreshActiveTabsOnDemand()
-                                        } else if tab == .ports {
-                                            Task { await store.refreshListeningPorts() }
-                                        }
-                                    }
-                                } label: {
-                                    HStack(spacing: isDenseTabs ? 3.5 : 5) {
-                                        Image(systemName: tab.sfSymbol)
-                                            .font(.system(size: isDenseTabs ? 10 : 10.5, weight: .semibold))
-                                        Text(tab.rawValue)
-                                            .font(.system(size: isDenseTabs ? 10.5 : 11, weight: isSelected ? .semibold : .medium))
-                                            .lineLimit(1)
-                                            .fixedSize(horizontal: true, vertical: false)
-                                    }
-                                    .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                                    .frame(minWidth: isDenseTabs ? 56 : 74, minHeight: 28)
-                                    .padding(.horizontal, isDenseTabs ? 7 : 10)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
-                                    )
-                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .id(tab)
-                            }
-                        }
-                    }
-                    .onChange(of: store.selectedTab) { _, newTab in
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            tabScrollProxy.scrollTo(newTab, anchor: .center)
-                        }
-                    }
-                }
-
-                if hasOverflowTabs {
-                    Button {
-                        withAnimation(.snappy(duration: 0.22)) {
-                            if isAtLastTab {
-                                store.selectPreviousTab()
-                            } else {
-                                store.selectNextTab()
-                            }
-                        }
-                    } label: {
-                        Image(systemName: isAtLastTab ? "chevron.left" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .frame(width: 22, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.white.opacity(0.055))
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help(isAtLastTab ? "Previous tab" : "More tabs →")
-                }
-
-                Button {
-                    withAnimation(morphSpring) {
-                        store.toggleInlineDrawer(.plugins)
-                    }
-                } label: {
-                    Image(systemName: store.activeInlineDrawer == .plugins ? "xmark" : "plus")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399") : .white.opacity(0.72))
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(store.activeInlineDrawer == .plugins ? Color(hex: "#34D399").opacity(0.18) : Color.white.opacity(0.06))
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("Install or Remove Plugins (\(store.installedPlugins.count) installed)")
-            }
-            .padding(3)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-            )
-            .padding(.horizontal, 14)
+            HubTabBar(store: store)
 
             // Inline Drawers (Plugins or Appearance & Guide) — stay 100% inside the Notch panel
             if store.activeInlineDrawer == .plugins {
-                pluginsInlineDrawer
+                HubPluginsDrawer(store: store)
                     .padding(.horizontal, 14)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(VelaMotion.slide(reduceMotion))
             } else if store.activeInlineDrawer == .appearance {
-                appearanceInlineDrawer
+                HubAppearanceDrawer(store: store, shortcutLabel: shortcutLabel)
                     .padding(.horizontal, 14)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(VelaMotion.slide(reduceMotion))
             }
 
             // Active Tab Content
-            Group {
-                switch store.selectedTab {
-                case .activity:
-                    ActivityTabView(store: store)
-                case .browsers:
-                    BrowsersTabView(store: store)
-                case .ask:
-                    AskTabView(store: store)
-                case .clipboard:
-                    ClipboardTabView(store: store)
-                case .meetings:
-                    MeetingsTabView(store: store)
-                case .ports:
-                    PortsTabView(store: store)
-                case .notes:
-                    ScratchpadTabView(store: store)
-                case .clean:
-                    CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            HubTabContent(store: store, onOpenDetailedCleaner: onOpenDetailedCleaner)
         }
     }
 
@@ -1640,249 +1404,6 @@ struct NotchRootView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(Color(hex: "#6EA8FF").opacity(0.32), lineWidth: 0.75)
-        )
-    }
-
-    // MARK: - Inline Plugins Manager Drawer (`+` Button)
-    private var pluginsInlineDrawer: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label("Opt-In Plugins (\(store.installedPlugins.count)/\(BuiltInPluginTemplates.allTemplates.count))", systemImage: "puzzlepiece.extension.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                Spacer()
-                Text("0% CPU until enabled")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.42))
-                Button {
-                    withAnimation(morphSpring) {
-                        store.activeInlineDrawer = .none
-                    }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 5) {
-                    ForEach(PluginCategory.grouped(BuiltInPluginTemplates.allTemplates), id: \.category) { group in
-                    Text(group.category.displayName.uppercased())
-                        .font(.system(size: 9, weight: .bold))
-                        .tracking(0.6)
-                        .foregroundStyle(.white.opacity(0.4))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 3)
-                    ForEach(group.templates, id: \.id) { template in
-                        let installed = store.isPluginInstalled(template.id)
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1.5) {
-                                Text(template.name)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                Text(template.description)
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.5))
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 6)
-                            Button {
-                                Task {
-                                    if installed {
-                                        await store.removePlugin(id: template.id)
-                                    } else {
-                                        if template.id == BuiltInPluginTemplates.diarizationPluginId && !store.isMeetingsPluginInstalled {
-                                            await store.installPlugin(BuiltInPluginTemplates.meetingsManifest)
-                                        }
-                                        await store.installPlugin(template)
-                                    }
-                                }
-                            } label: {
-                                Text(installed ? "Installed" : "Install")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(installed ? Color(hex: "#34D399") : .black)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3.5)
-                                    .background(
-                                        installed ? Color(hex: "#34D399").opacity(0.16) : Color.white.opacity(0.9),
-                                        in: Capsule()
-                                    )
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    }
-                }
-            }
-            .frame(height: 162)
-        }
-        .padding(10)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
-        )
-    }
-
-    // MARK: - Inline Appearance & Quick Guide Drawer (`slider.horizontal.3` Button)
-    private var appearanceInlineDrawer: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label("Notch Shape, Size & Guide", systemImage: "slider.horizontal.3")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                Spacer()
-                Button {
-                    withAnimation(morphSpring) {
-                        store.activeInlineDrawer = .none
-                    }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            // Shape Row
-            HStack(spacing: 6) {
-                Text("Shape")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(width: 42, alignment: .leading)
-                ForEach(NotchShapeStyle.allCases) { style in
-                    let active = store.notchShapeStyle == style
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.notchShapeStyle = style
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: style.sfSymbol)
-                                .font(.system(size: 9.5))
-                            Text(style.displayName)
-                                .font(.system(size: 10, weight: active ? .semibold : .medium))
-                        }
-                        .foregroundStyle(active ? .white : .white.opacity(0.65))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer(minLength: 0)
-            }
-
-            // Size Row
-            HStack(spacing: 6) {
-                Text("Size")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(width: 42, alignment: .leading)
-                ForEach(NotchSizePreset.allCases) { preset in
-                    let active = store.activeNotchSizePreset == preset
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.applyNotchSizePreset(preset)
-                        }
-                    } label: {
-                        Text(preset.displayName)
-                            .font(.system(size: 10, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? .white : .white.opacity(0.65))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4.5)
-                            .background(
-                                active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                if store.activeNotchSizePreset == nil {
-                    Button {
-                        withAnimation(morphSpring) {
-                            store.resetNotchSize()
-                        }
-                    } label: {
-                        Text("Reset Custom")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(Color(hex: "#FBBF24"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(hex: "#FBBF24").opacity(0.14), in: Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer(minLength: 0)
-            }
-
-            Text("Tip: Drag the bottom-right corner of the notch to resize freely • Double-click grip to reset.")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.white.opacity(0.45))
-
-            // Quick Guide Actions
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(morphSpring) {
-                        store.startOnboardingTour()
-                    }
-                } label: {
-                    Label("3-Step Guide", systemImage: "book.pages")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(Color.white.opacity(0.09), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.activeInlineDrawer = .none
-                    store.sendDemoAlert()
-                } label: {
-                    Label("Demo Alert", systemImage: "bell.badge")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6EA8FF"))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(Color(hex: "#6EA8FF").opacity(0.14), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Text("\(shortcutLabel) · Swipe · ⌘1–7 · Esc")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.38))
-            }
-        }
-        .padding(10)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
         )
     }
 

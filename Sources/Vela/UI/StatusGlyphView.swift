@@ -9,6 +9,7 @@ public struct StatusGlyphView: View {
     public var size: CGFloat = 14
 
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(status: AgentStatus, accentHex: String? = nil, size: CGFloat = 14) {
         self.status = status
@@ -62,10 +63,14 @@ public struct StatusGlyphView: View {
         .frame(width: size * 1.7, height: size * 1.7)
         .onAppear { updateAnimation() }
         .onChange(of: status) { _, _ in updateAnimation() }
+        .onChange(of: reduceMotion) { _, _ in updateAnimation() }
     }
 
     private func updateAnimation() {
-        if shouldAnimate {
+        if shouldAnimate && reduceMotion {
+            // Reduce Motion: a calm static halo instead of a pulsing, scaling one.
+            withAnimation(VelaMotion.fade) { pulse = false }
+        } else if shouldAnimate {
             withAnimation(.easeInOut(duration: status == .needsAttention ? 0.9 : 1.4).repeatForever(autoreverses: true)) {
                 pulse = true
             }

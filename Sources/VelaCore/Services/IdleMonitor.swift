@@ -16,20 +16,32 @@ public final class IdleMonitor {
     public func start(onStateChange: @escaping (Bool) -> Void) {
         stop()
         self.onStateChange = onStateChange
-        // Low-frequency 5s check for minimal battery/CPU impact
-        let newTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.evaluate()
+        evaluate()
+        scheduleNextCheck()
+    }
+
+    /// Sleeps until the earliest moment the user could cross the away threshold (idle time only grows
+    /// without input), instead of polling every 5s. While away, polls every 5s to notice the return.
+    private func scheduleNextCheck() {
+        timer?.invalidate()
+        let delay: TimeInterval = isAway
+            ? 5
+            : max(5, awayThresholdSeconds - currentIdleSeconds())
+        let t = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.onStateChange != nil else { return }
+                self.evaluate()
+                self.scheduleNextCheck()
             }
         }
-        newTimer.tolerance = 2.0
-        self.timer = newTimer
-        evaluate()
+        t.tolerance = max(2, delay * 0.25)
+        timer = t
     }
 
     public func stop() {
         timer?.invalidate()
         timer = nil
+        onStateChange = nil
         isAway = false
     }
 

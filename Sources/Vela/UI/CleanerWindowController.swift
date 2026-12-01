@@ -262,143 +262,285 @@ private struct CleanerInspectorView: View {
         }
     }
 
+    @ViewBuilder
+    private func viewModeChip(_ mode: CleanerViewMode) -> some View {
+        let active = viewMode == mode
+        Button {
+            withAnimation(.snappy(duration: 0.2)) {
+                viewMode = mode
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: mode == .heatmap ? "square.grid.2x2" : "list.bullet.indent")
+                    .font(.system(size: 10))
+                Text(mode.rawValue)
+                    .font(VelaFont.medium(10.5))
+            }
+            .foregroundStyle(active ? .black : .white.opacity(0.68))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(active ? Color.white : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var addFolderButton: some View {
+        Button {
+            pickCustomFolder()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 10.5))
+                Text("Folder")
+                    .font(VelaFont.medium(10.5))
+            }
+            .foregroundStyle(.white.opacity(0.88))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .help("Scan any additional folder or drive on your Mac")
+    }
+
+    @ViewBuilder
+    private var rescanButton: some View {
+        Button {
+            Task { await store.runCleanerScan() }
+        } label: {
+            HStack(spacing: 5) {
+                if store.isScanningCleaner {
+                    ProgressView().controlSize(.mini).tint(.white)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                Text(store.isScanningCleaner ? "Scanning…" : "Re-Scan")
+                    .font(VelaFont.medium(11))
+            }
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isScanningCleaner || store.isCleaning)
+    }
+
+    @ViewBuilder
+    private var storageHeaderRow: some View {
+        HStack(alignment: .center, spacing: 10) {
+            NotchBotDoodleView(status: botStatus, accentHex: "#38BDF8")
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text("Vela Storage")
+                        .font(VelaFont.medium(15.5))
+                        .tracking(-0.3)
+                        .foregroundStyle(.white)
+
+                    if let disk = store.diskSpace {
+                        let health = StorageHeat.diskHealthLabel(usedFraction: disk.usedFraction)
+                        Text(health.text)
+                            .font(VelaFont.medium(9.5))
+                            .foregroundStyle(health.color)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(health.color.opacity(0.14), in: Capsule())
+                    }
+                }
+
+                if let fp = store.velaFootprint {
+                    Text("Vela footprint: \(CleanerService.formatBytes(fp.totalDiskBytes)) disk · \(CleanerService.formatBytes(Int64(fp.memoryBytes))) RAM")
+                        .font(VelaFont.regular(10.5))
+                        .foregroundStyle(.white.opacity(0.46))
+                }
+            }
+
+            Spacer()
+
+            // Heatmap | Details Switcher
+            HStack(spacing: 3) {
+                ForEach(CleanerViewMode.allCases) { mode in
+                    viewModeChip(mode)
+                }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.07), in: Capsule())
+
+            // Add Custom Folder via macOS NSOpenPanel
+            addFolderButton
+
+            rescanButton
+        }
+    }
+
+    @ViewBuilder
+    private var storageUsageSection: some View {
+        if let disk = store.diskSpace {
+            let usageTint = StorageHeat.diskColor(usedFraction: disk.usedFraction)
+
+            HStack(spacing: 8) {
+                StorageStatCard(label: "Total Mac", value: CleanerService.formatBytes(disk.totalBytes), tint: .white.opacity(0.92), accent: Color.white.opacity(0.25))
+                StorageStatCard(label: "Used (\(Int(round(disk.usedFraction * 100)))%)", value: CleanerService.formatBytes(disk.usedBytes), tint: usageTint, accent: usageTint)
+                StorageStatCard(label: "Free", value: CleanerService.formatBytes(disk.availableBytes), tint: .white.opacity(0.92), accent: Color(hex: "#38BDF8"))
+                StorageStatCard(label: "Reclaimable", value: CleanerService.formatBytes(store.totalReclaimableBytes), tint: Color(hex: "#34D399"), accent: Color(hex: "#34D399"))
+            }
+
+            // Multi-segment semantic storage bar
+            GeometryReader { geo in
+                let usedW = max(8, geo.size.width * disk.usedFraction)
+                let reclaimFraction = min(disk.usedFraction, Double(store.totalReclaimableBytes) / Double(disk.totalBytes))
+                let reclaimW = max(store.totalReclaimableBytes > 0 ? 5 : 0, geo.size.width * reclaimFraction)
+
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.07))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [usageTint.opacity(0.65), usageTint],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: usedW)
+                    if reclaimW > 0 {
+                        Capsule()
+                            .fill(Color(hex: "#34D399"))
+                            .frame(width: reclaimW)
+                            .offset(x: max(0, usedW - reclaimW))
+                    }
+                }
+            }
+            .frame(height: 6)
+        }
+    }
+
     // MARK: - Top Storage Header (2026 Bento Stats + Semantic Health)
     private var topStorageHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 10) {
-                NotchBotDoodleView(status: botStatus, accentHex: "#38BDF8")
+            storageHeaderRow
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text("Vela Storage")
-                            .font(VelaFont.medium(15.5))
-                            .tracking(-0.3)
-                            .foregroundStyle(.white)
+            storageUsageSection
+        }
+    }
 
-                        if let disk = store.diskSpace {
-                            let health = StorageHeat.diskHealthLabel(usedFraction: disk.usedFraction)
-                            Text(health.text)
-                                .font(VelaFont.medium(9.5))
-                                .foregroundStyle(health.color)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2.5)
-                                .background(health.color.opacity(0.14), in: Capsule())
-                        }
-                    }
-
-                    if let fp = store.velaFootprint {
-                        Text("Vela footprint: \(CleanerService.formatBytes(fp.totalDiskBytes)) disk · \(CleanerService.formatBytes(Int64(fp.memoryBytes))) RAM")
-                            .font(VelaFont.regular(10.5))
-                            .foregroundStyle(.white.opacity(0.46))
-                    }
+    @ViewBuilder
+    private var advisorSendButton: some View {
+        let hasText = !store.cleanerQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        Button {
+            Task { await store.askCleanerQuestion() }
+        } label: {
+            HStack(spacing: 4) {
+                if store.isAnsweringCleanerQuestion {
+                    ProgressView().controlSize(.mini).tint(.black)
+                } else {
+                    Text("Ask")
+                        .font(VelaFont.medium(10.5))
+                    Image(systemName: "return")
+                        .font(.system(size: 9.5, weight: .medium))
                 }
+            }
+            .foregroundStyle(hasText ? .black : .white.opacity(0.4))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                hasText ? Color.white : Color.white.opacity(0.08),
+                in: Capsule()
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!hasText || store.isAnsweringCleanerQuestion)
+    }
 
-                Spacer()
-
-                // Heatmap | Details Switcher
-                HStack(spacing: 3) {
-                    ForEach(CleanerViewMode.allCases) { mode in
-                        let active = viewMode == mode
-                        Button {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                viewMode = mode
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: mode == .heatmap ? "square.grid.2x2" : "list.bullet.indent")
-                                    .font(.system(size: 10))
-                                Text(mode.rawValue)
-                                    .font(VelaFont.medium(10.5))
-                            }
-                            .foregroundStyle(active ? .black : .white.opacity(0.68))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
-                            .background(active ? Color.white : Color.clear, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(3)
-                .background(Color.white.opacity(0.07), in: Capsule())
-
-                // Add Custom Folder via macOS NSOpenPanel
-                Button {
-                    pickCustomFolder()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 10.5))
-                        Text("Folder")
-                            .font(VelaFont.medium(10.5))
-                    }
-                    .foregroundStyle(.white.opacity(0.88))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75))
-                }
-                .buttonStyle(.plain)
-                .help("Scan any additional folder or drive on your Mac")
-
-                Button {
-                    Task { await store.runCleanerScan() }
-                } label: {
-                    HStack(spacing: 5) {
-                        if store.isScanningCleaner {
-                            ProgressView().controlSize(.mini).tint(.white)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        Text(store.isScanningCleaner ? "Scanning…" : "Re-Scan")
-                            .font(VelaFont.medium(11))
-                    }
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75))
-                }
-                .buttonStyle(.plain)
-                .disabled(store.isScanningCleaner || store.isCleaning)
+    @ViewBuilder
+    private var advisorInputPill: some View {
+        HStack(spacing: 8) {
+            TextField(
+                "Ask Vela about these files (e.g. \"Will my passwords be deleted?\")",
+                text: $store.cleanerQuestion
+            )
+            .textFieldStyle(.plain)
+            .font(VelaFont.regular(11.5))
+            .foregroundStyle(.white)
+            .focused($isQuestionFocused)
+            .onSubmit {
+                Task { await store.askCleanerQuestion() }
             }
 
-            if let disk = store.diskSpace {
-                let usageTint = StorageHeat.diskColor(usedFraction: disk.usedFraction)
-
-                HStack(spacing: 8) {
-                    StorageStatCard(label: "Total Mac", value: CleanerService.formatBytes(disk.totalBytes), tint: .white.opacity(0.92), accent: Color.white.opacity(0.25))
-                    StorageStatCard(label: "Used (\(Int(round(disk.usedFraction * 100)))%)", value: CleanerService.formatBytes(disk.usedBytes), tint: usageTint, accent: usageTint)
-                    StorageStatCard(label: "Free", value: CleanerService.formatBytes(disk.availableBytes), tint: .white.opacity(0.92), accent: Color(hex: "#38BDF8"))
-                    StorageStatCard(label: "Reclaimable", value: CleanerService.formatBytes(store.totalReclaimableBytes), tint: Color(hex: "#34D399"), accent: Color(hex: "#34D399"))
+            // Mic button (triggers macOS built-in on-device Dictation)
+            Button {
+                isQuestionFocused = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
                 }
+            } label: {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Speak with macOS Dictation")
 
-                // Multi-segment semantic storage bar
-                GeometryReader { geo in
-                    let usedW = max(8, geo.size.width * disk.usedFraction)
-                    let reclaimFraction = min(disk.usedFraction, Double(store.totalReclaimableBytes) / Double(disk.totalBytes))
-                    let reclaimW = max(store.totalReclaimableBytes > 0 ? 5 : 0, geo.size.width * reclaimFraction)
+            // Always-visible Send / Enter Button
+            advisorSendButton
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    isQuestionFocused ? Color(hex: "#38BDF8").opacity(0.5) : Color.white.opacity(0.1),
+                    lineWidth: 0.85
+                )
+        )
+    }
 
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.07))
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [usageTint.opacity(0.65), usageTint],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: usedW)
-                        if reclaimW > 0 {
-                            Capsule()
-                                .fill(Color(hex: "#34D399"))
-                                .frame(width: reclaimW)
-                                .offset(x: max(0, usedW - reclaimW))
-                        }
+    @ViewBuilder
+    private var advisorAnswerOrChips: some View {
+        if let answer = store.cleanerAnswer, !answer.isEmpty {
+            HStack(alignment: .top, spacing: 9) {
+                NotchBotDoodleView(status: .done, accentHex: "#34D399")
+                    .scaleEffect(0.85)
+                    .padding(.top, 2)
+                Text(answer)
+                    .font(VelaFont.regular(11.5))
+                    .lineSpacing(3)
+                    .foregroundStyle(.white.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color(hex: "#34D399").opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color(hex: "#34D399").opacity(0.2), lineWidth: 0.75)
+            )
+        } else {
+            HStack(spacing: 6) {
+                ForEach(quickQuestions, id: \.self) { q in
+                    Button {
+                        Task { await store.askCleanerQuestion(q) }
+                    } label: {
+                        Text(q)
+                            .font(VelaFont.regular(10))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.05), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5))
                     }
+                    .buttonStyle(.plain)
                 }
-                .frame(height: 6)
+                Spacer()
             }
         }
     }
@@ -425,112 +567,10 @@ private struct CleanerInspectorView: View {
             }
 
             // Sleek Input Pill with Mic + Always-Visible Enter/Send Button
-            HStack(spacing: 8) {
-                TextField(
-                    "Ask Vela about these files (e.g. \"Will my passwords be deleted?\")",
-                    text: $store.cleanerQuestion
-                )
-                .textFieldStyle(.plain)
-                .font(VelaFont.regular(11.5))
-                .foregroundStyle(.white)
-                .focused($isQuestionFocused)
-                .onSubmit {
-                    Task { await store.askCleanerQuestion() }
-                }
-
-                // Mic button (triggers macOS built-in on-device Dictation)
-                Button {
-                    isQuestionFocused = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                        NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
-                    }
-                } label: {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Speak with macOS Dictation")
-
-                // Always-visible Send / Enter Button
-                let hasText = !store.cleanerQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button {
-                    Task { await store.askCleanerQuestion() }
-                } label: {
-                    HStack(spacing: 4) {
-                        if store.isAnsweringCleanerQuestion {
-                            ProgressView().controlSize(.mini).tint(.black)
-                        } else {
-                            Text("Ask")
-                                .font(VelaFont.medium(10.5))
-                            Image(systemName: "return")
-                                .font(.system(size: 9.5, weight: .medium))
-                        }
-                    }
-                    .foregroundStyle(hasText ? .black : .white.opacity(0.4))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        hasText ? Color.white : Color.white.opacity(0.08),
-                        in: Capsule()
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasText || store.isAnsweringCleanerQuestion)
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(
-                        isQuestionFocused ? Color(hex: "#38BDF8").opacity(0.5) : Color.white.opacity(0.1),
-                        lineWidth: 0.85
-                    )
-            )
+            advisorInputPill
 
             // Vela Answer Card or Quick Chips
-            if let answer = store.cleanerAnswer, !answer.isEmpty {
-                HStack(alignment: .top, spacing: 9) {
-                    NotchBotDoodleView(status: .done, accentHex: "#34D399")
-                        .scaleEffect(0.85)
-                        .padding(.top, 2)
-                    Text(answer)
-                        .font(VelaFont.regular(11.5))
-                        .lineSpacing(3)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color(hex: "#34D399").opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color(hex: "#34D399").opacity(0.2), lineWidth: 0.75)
-                )
-            } else {
-                HStack(spacing: 6) {
-                    ForEach(quickQuestions, id: \.self) { q in
-                        Button {
-                            Task { await store.askCleanerQuestion(q) }
-                        } label: {
-                            Text(q)
-                                .font(VelaFont.regular(10))
-                                .foregroundStyle(.white.opacity(0.65))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color.white.opacity(0.05), in: Capsule())
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Spacer()
-                }
-            }
+            advisorAnswerOrChips
         }
     }
 

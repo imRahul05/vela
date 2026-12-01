@@ -36,6 +36,15 @@ public final class VelaStore {
             UserDefaults.standard.set(notchHeightOffset, forKey: "vela.notch.heightOffset")
         }
     }
+    /// Trackpad haptics for user-initiated notch actions (same key `VelaHaptics` reads).
+    public var hapticsEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "vela.haptics.enabled") }
+    }
+    /// Pointer rests on the collapsed notch -> show the most relevant line without expanding.
+    public var hoverPeekEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(hoverPeekEnabled, forKey: "vela.notch.hoverPeekEnabled") }
+    }
+    private var alertSnooze = AlertSnooze()
     public var botMotionEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(botMotionEnabled, forKey: "vela.notch.botMotionEnabled")
@@ -253,6 +262,7 @@ public final class VelaStore {
     private var sessionIngestSeq: [String: UInt64] = [:]
     private var activeSubagentsByRoot: [String: Set<String>] = [:]
     private var pendingDoneTasks: [String: Task<Void, Never>] = [:]
+    private var sessionSweepTask: Task<Void, Never>?
     /// Debounce window for Antigravity `.done` hooks so rapid `Stop -> PreInvocation` multi-step bounces never fire premature alerts.
     public var antigravityDoneDebounceNanoseconds: UInt64 = 2_500_000_000
 
@@ -1585,6 +1595,16 @@ public final class VelaStore {
             return
         }
 
+        // Claude suppressed hooks: SessionEnd removes the session; heartbeats (PreToolUse/SubagentStop/
+        // informational notifications) only refresh a working session and never alert or finish it.
+        if let kind = HeartbeatPolicy.kind(of: incoming) {
+            if kind == .sessionEnd {
+                removeSession(incoming.sessionId)
+                return
+            }
+            guard HeartbeatPolicy.shouldApply(kind, existing: sessions[incoming.sessionId]) else { return }
+        }
+
         // Cancel any pending debounced `.done` when fresh work or input arrives for this session
         if incoming.status == .working || incoming.status == .needsAttention || incoming.status == .error {
             pendingDoneTasks[incoming.sessionId]?.cancel()
@@ -1617,10 +1637,9 @@ public final class VelaStore {
         guard sessionIngestSeq[incoming.sessionId] == nextSeq else { return }
 
         // Preserve original startedAt timestamp while a session remains running
-        if let existing = sessions[finalEvent.sessionId],
-           existing.status == .working,
-           let originalStart = existing.startedAt,
-           (finalEvent.status == .working || finalEvent.status == .needsAttention) {
+        // (an approval pause inside the same turn keeps the original start too)
+        if let originalStart = TurnTiming.resolvedStart(existing: sessions[finalEvent.sessionId], incoming: finalEvent),
+           originalStart != finalEvent.startedAt {
             finalEvent = finalEvent.withStartedAt(originalStart)
         }
 
@@ -1653,7 +1672,20 @@ public final class VelaStore {
         await commitIngestedEvent(finalEvent)
     }
 
-    private func commitIngestedEvent(_ finalEvent: AgentEvent) async {
+    private func commitIngestedEvent(_ ingested: AgentEvent) async {
+        var finalEvent = ingested
+        // Two live Claude sessions in the same repo get a short session-id suffix so they can be told apart.
+        if finalEvent.adapterId == "claude-code", let name = SessionNaming.projectName(of: finalEvent) {
+            let peers = sessions.values.filter {
+                $0.adapterId == "claude-code" && $0.sessionId != finalEvent.sessionId
+                    && SessionNaming.projectName(of: $0) == name
+                    && ($0.status == .working || $0.status == .needsAttention)
+            }
+            if !peers.isEmpty {
+                finalEvent = SessionNaming.disambiguated(finalEvent)
+                for peer in peers { sessions[peer.sessionId] = SessionNaming.disambiguated(peer) }
+            }
+        }
         // Update per-chat session state (tracks multiple concurrent chats cleanly)
         if finalEvent.status == .idle {
             sessions.removeValue(forKey: finalEvent.sessionId)
@@ -1669,9 +1701,13 @@ public final class VelaStore {
             }
         }
 
+        if finalEvent.status == .working || finalEvent.status == .needsAttention { startSessionSweepIfNeeded() }
+
         // Working updates silently animate the bot doodle in the notch;
         // Done / Needs Attention / Error pop the notch toast alert + subtle chime.
-        let shouldAlert = !isDoNotDisturb && !isNotchHidden && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle
+        // Snoozed sessions stay silent, except approvals: an unanswered Allow/Deny would stall the agent.
+        let snoozed = finalEvent.approvalId == nil && alertSnooze.isSnoozed(finalEvent.sessionId)
+        let shouldAlert = !isDoNotDisturb && !isNotchHidden && !snoozed && !finalEvent.suppressAlert && finalEvent.status != .working && finalEvent.status != .idle
         // A pending Allow/Deny prompt must never be replaced or collapsed by another event.
         let disposition = shouldAlert
             ? ApprovalAlertGuard.disposition(incoming: finalEvent, active: activeAlert)
@@ -1698,8 +1734,74 @@ public final class VelaStore {
         }
     }
 
+    // MARK: - Session lifecycle (SessionEnd + stale sweep)
+    /// Max age of a working / needs-input session with no event before it is considered dead.
+    public static let staleSessionAge: TimeInterval = 900
+    private static let sweepIntervalSeconds: Int = 90
+
+    public func removeSession(_ sessionId: String) {
+        sessions.removeValue(forKey: sessionId)
+        sessionIngestSeq.removeValue(forKey: sessionId)
+        pendingDoneTasks[sessionId]?.cancel()
+        pendingDoneTasks.removeValue(forKey: sessionId)
+        activeSubagentsByRoot.removeValue(forKey: sessionId)
+    }
+
+    /// Removes sessions stuck in working / needs-input with no event for `maxAge` seconds. Returns how many.
+    @discardableResult
+    public func sweepStaleSessions(now: Date = Date(), maxAge: TimeInterval = VelaStore.staleSessionAge) -> Int {
+        let stale = sessions.values.filter {
+            ($0.status == .working || $0.status == .needsAttention) && now.timeIntervalSince($0.timestamp) > maxAge
+        }
+        for session in stale { removeSession(session.sessionId) }
+        return stale.count
+    }
+
+    /// Low-frequency sweep that only runs while at least one session is live.
+    private func startSessionSweepIfNeeded() {
+        guard sessionSweepTask == nil else { return }
+        sessionSweepTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.sweepIntervalSeconds), tolerance: .seconds(30))
+                guard !Task.isCancelled else { return }
+                let keepGoing: Bool = await MainActor.run {
+                    guard let self else { return false }
+                    self.sweepStaleSessions()
+                    let live = self.sessions.values.contains { $0.status == .working || $0.status == .needsAttention }
+                    if !live { self.sessionSweepTask = nil }
+                    return live
+                }
+                if !keepGoing { return }
+            }
+        }
+    }
+
+    // MARK: - Approvals
+    private func expiredApprovalEvent(from event: AgentEvent) -> AgentEvent {
+        let base = event.title.replacingOccurrences(of: "Approval expired · ", with: "")
+        return AgentEvent(
+            id: event.id, sessionId: event.sessionId, adapterId: event.adapterId, sourceName: event.sourceName,
+            status: .needsAttention,
+            title: "Approval expired · \(base)",
+            message: "Approval expired — answer in the terminal",
+            rawOutput: event.rawOutput, appBundleIds: event.appBundleIds, actionURL: event.actionURL,
+            priority: .normal, timestamp: Date(), summarizedByAI: event.summarizedByAI,
+            approvalId: nil, parentSessionId: event.parentSessionId, isSubagent: event.isSubagent,
+            suppressAlert: event.suppressAlert, workspacePath: event.workspacePath, transcriptPath: event.transcriptPath
+        )
+    }
+
+    private func applyResolvedEvent(_ updated: AgentEvent, original event: AgentEvent, approvalId: UUID) {
+        sessions[event.sessionId] = updated
+        if let idx = events.firstIndex(where: { $0.id == event.id || $0.approvalId == approvalId }) {
+            events[idx] = updated
+        }
+    }
+
     public func resolveApproval(for event: AgentEvent, decision: ApprovalDecision) {
         guard let approvalId = event.approvalId else { return }
+        // A click on an approval whose broker window already closed cannot reach Claude: say so, don't fake it.
+        let expired = !ApprovalAlertGuard.isPending(event)
         Task { [approvalBroker] in
             await approvalBroker.resolve(id: approvalId, decision: decision)
         }
@@ -1707,19 +1809,27 @@ public final class VelaStore {
         let resolvedStatus: AgentStatus
         let resolvedTitle: String
         let resolvedMessage: String
-        switch decision {
-        case .allow:
-            resolvedStatus = .working
-            resolvedTitle = "Approved · \(event.title)"
-            resolvedMessage = "Continuing in \(event.sourceName)"
-        case .deny:
-            resolvedStatus = .done
-            resolvedTitle = "Denied · \(event.title)"
-            resolvedMessage = "Denied from Vela Notch"
-        case .fallback:
-            resolvedStatus = event.status
-            resolvedTitle = event.title
-            resolvedMessage = event.message
+        if expired {
+            let e = expiredApprovalEvent(from: event)
+            resolvedStatus = e.status
+            resolvedTitle = e.title
+            resolvedMessage = e.message
+        } else {
+            switch decision {
+            case .allow:
+                resolvedStatus = .working
+                resolvedTitle = "Approved · \(event.title)"
+                resolvedMessage = "Continuing in \(event.sourceName)"
+            case .deny:
+                // Claude keeps going after a deny (it just won't run that tool), so the session is not done.
+                resolvedStatus = .working
+                resolvedTitle = "Denied · \(event.title)"
+                resolvedMessage = "Denied from Vela Notch"
+            case .fallback:
+                resolvedStatus = event.status
+                resolvedTitle = event.title
+                resolvedMessage = event.message
+            }
         }
 
         let updatedEvent = AgentEvent(
@@ -1735,6 +1845,7 @@ public final class VelaStore {
             actionURL: event.actionURL,
             priority: event.priority,
             timestamp: Date(),
+            startedAt: event.startedAt,
             summarizedByAI: event.summarizedByAI,
             approvalId: nil,
             parentSessionId: event.parentSessionId,
@@ -1744,10 +1855,7 @@ public final class VelaStore {
             transcriptPath: event.transcriptPath
         )
 
-        sessions[event.sessionId] = updatedEvent
-        if let idx = events.firstIndex(where: { $0.id == event.id || $0.approvalId == approvalId }) {
-            events[idx] = updatedEvent
-        }
+        applyResolvedEvent(updatedEvent, original: event, approvalId: approvalId)
 
         if activeAlert?.id == event.id || activeAlert?.approvalId == approvalId {
             autoDismissTask?.cancel()
@@ -1755,7 +1863,16 @@ public final class VelaStore {
             if displayMode == .compactAlert {
                 displayMode = .collapsed
             }
-            presentNextAfterApproval()
+            if expired && !isDoNotDisturb && !isNotchHidden {
+                // Make the expiry visible instead of silently vanishing.
+                activeAlert = updatedEvent
+                if displayMode != .expandedHub {
+                    displayMode = .compactAlert
+                    scheduleAutoDismiss(for: updatedEvent)
+                }
+            } else {
+                presentNextAfterApproval()
+            }
         }
     }
 
@@ -1763,7 +1880,14 @@ public final class VelaStore {
     private func presentNextAfterApproval() {
         let held = deferredAlert
         deferredAlert = nil
-        let next = events.last(where: { ApprovalAlertGuard.isPending($0) }) ?? held
+        // A queued approval that is about to lapse (or already did) is closed out as expired, not shown for a blink.
+        for stale in events.filter({ $0.approvalId != nil && !ApprovalAlertGuard.isActionable($0) }) {
+            if let id = stale.approvalId {
+                Task { [approvalBroker] in await approvalBroker.resolve(id: id, decision: .fallback) }
+                applyResolvedEvent(expiredApprovalEvent(from: stale), original: stale, approvalId: id)
+            }
+        }
+        let next = events.last(where: { ApprovalAlertGuard.isActionable($0) }) ?? held
         guard let next, !isDoNotDisturb, !isNotchHidden else { return }
         activeAlert = next
         if displayMode != .expandedHub {
@@ -1862,6 +1986,12 @@ public final class VelaStore {
         }
         if defaults.object(forKey: "vela.notch.botMotionEnabled") != nil {
             self.botMotionEnabled = defaults.bool(forKey: "vela.notch.botMotionEnabled")
+        }
+        if defaults.object(forKey: "vela.haptics.enabled") != nil {
+            self.hapticsEnabled = defaults.bool(forKey: "vela.haptics.enabled")
+        }
+        if defaults.object(forKey: "vela.notch.hoverPeekEnabled") != nil {
+            self.hoverPeekEnabled = defaults.bool(forKey: "vela.notch.hoverPeekEnabled")
         }
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")
@@ -2371,6 +2501,15 @@ public final class VelaStore {
         collapse()
     }
 
+    /// Silences non-approval alerts from this session for 10 minutes.
+    public func snoozeAlerts(for event: AgentEvent) {
+        alertSnooze.prune()
+        alertSnooze.snooze(event.sessionId)
+        if activeAlert?.id == event.id, event.approvalId == nil { dismissActiveAlert() }
+    }
+
+    public func isSnoozed(_ event: AgentEvent) -> Bool { alertSnooze.isSnoozed(event.sessionId) }
+
     public func openEventURL(_ url: URL, in browser: InstalledBrowser? = nil) {
         if let target = browser ?? selectedBrowser {
             browserService.open(url: url, in: target)
@@ -2485,7 +2624,8 @@ public final class VelaStore {
         // other `needsAttention` alerts stay visible 14s.
         let duration: UInt64
         if event.approvalId != nil {
-            duration = 52_000_000_000
+            // Never outlive the broker: a promoted queued approval only gets what is left of its window.
+            duration = UInt64(max(1, ApprovalAlertGuard.remaining(event) - 1) * 1_000_000_000)
         } else if event.status == .needsAttention || event.status == .error {
             duration = 14_000_000_000
         } else {
