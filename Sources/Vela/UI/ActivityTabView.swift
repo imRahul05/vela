@@ -419,7 +419,7 @@ private struct EventRowCard: View {
                     Spacer()
 
                     if event.status == .working, let start = event.startedAt {
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        TimelineView(.periodic(from: .now, by: DisplayActivity.shared.isLive ? 1 : 3600)) { ctx in
                             let elapsed = max(0, Int(ctx.date.timeIntervalSince(start)))
                             Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))

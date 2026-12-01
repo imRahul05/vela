@@ -882,7 +882,7 @@ struct NotchRootView: View {
             HStack(spacing: 0) {
                 if !(showsMusicWings && effectiveMusicLayout != .leftOnly) { Spacer(minLength: 0) }
                 if store.isRecordingMeeting, let start = store.meetingStartedAt {
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    TimelineView(.periodic(from: .now, by: DisplayActivity.shared.isLive ? 1 : 3600)) { ctx in
                         let sec = max(0, Int(ctx.date.timeIntervalSince(start)))
                         let liveCount = store.activeLiveSessions.count
                         let timerStr = String(format: "%02d:%02d", sec / 60, sec % 60)

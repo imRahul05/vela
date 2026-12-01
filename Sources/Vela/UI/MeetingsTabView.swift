@@ -15,7 +15,7 @@ struct MeetingsTabView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.white)
                         if let start = store.meetingStartedAt {
-                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            TimelineView(.periodic(from: .now, by: DisplayActivity.shared.isLive ? 1 : 3600)) { ctx in
                                 let sec = max(0, Int(ctx.date.timeIntervalSince(start)))
                                 Text(String(format: "%02d:%02d", sec / 60, sec % 60))
                                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
