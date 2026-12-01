@@ -169,6 +169,38 @@ struct ActivityTabView: View {
         .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
+    @ViewBuilder
+    private func prPill(_ pr: GitPRSummary) -> some View {
+        Button {
+            store.openEventURL(pr.url)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: pr.state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(prColor(for: pr.state))
+                Text("#\(String(pr.number))")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text(pr.title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: 104, alignment: .leading)
+                if pr.ciState != .none {
+                    Image(systemName: ciSymbol(for: pr.ciState))
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(ciColor(for: pr.ciState))
+                }
+            }
+            .foregroundStyle(.white.opacity(0.88))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(Color.white.opacity(0.08), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .velaA11y(label: "Pull request \(pr.number): \(pr.title)", value: "\(pr.state.rawValue)\(pr.ciState == .none ? "" : ", CI \(pr.ciState.rawValue)")")
+        .help("\(pr.repoName) #\(pr.number) · \(pr.state.rawValue.capitalized)\(pr.ciState == .none ? "" : " · CI \(pr.ciState.rawValue)")")
+    }
+
     private var gitPRStrip: some View {
         HStack(spacing: 6) {
             if store.openPullRequests.isEmpty {
@@ -182,34 +214,7 @@ struct ActivityTabView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         ForEach(store.openPullRequests.prefix(5)) { pr in
-                            Button {
-                                store.openEventURL(pr.url)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: pr.state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(prColor(for: pr.state))
-                                    Text("#\(String(pr.number))")
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    Text(pr.title)
-                                        .font(.system(size: 10, weight: .medium))
-                                        .lineLimit(1)
-                                        .frame(maxWidth: 104, alignment: .leading)
-                                    if pr.ciState != .none {
-                                        Image(systemName: ciSymbol(for: pr.ciState))
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(ciColor(for: pr.ciState))
-                                    }
-                                }
-                                .foregroundStyle(.white.opacity(0.88))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3.5)
-                                .background(Color.white.opacity(0.08), in: Capsule())
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .velaA11y(label: "Pull request \(pr.number): \(pr.title)", value: "\(pr.state.rawValue)\(pr.ciState == .none ? "" : ", CI \(pr.ciState.rawValue)")")
-                            .help("\(pr.repoName) #\(pr.number) · \(pr.state.rawValue.capitalized)\(pr.ciState == .none ? "" : " · CI \(pr.ciState.rawValue)")")
+                            prPill(pr)
                         }
                     }
                 }
@@ -661,30 +666,104 @@ private struct EventRowCard: View {
         .padding(.top, 2)
     }
 
+    @ViewBuilder
+    private func handoffModeChip(_ mode: HandoffMode) -> some View {
+        let active = selectedHandoffMode == mode
+        Button {
+            selectedHandoffMode = mode
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: mode.sfSymbol)
+                    .font(.system(size: 9))
+                Text(mode.displayName)
+                    .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? .white : .white.opacity(0.62))
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(
+                active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var handoffWorkspaceRow: some View {
+        HStack(spacing: 6) {
+            let activePath = selectedWorkspaceOverride ?? defaultWorkspacePath
+            let folderLabel = activePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Auto / Pick Repo…"
+            Button {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.allowsMultipleSelection = false
+                panel.prompt = "Select Repo"
+                if let activePath {
+                    panel.directoryURL = URL(fileURLWithPath: activePath)
+                }
+                if panel.runModal() == .OK, let url = panel.url {
+                    selectedWorkspaceOverride = url.path
+                }
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(activePath != nil ? Color(hex: "#6EA8FF") : Color(hex: "#FBBF24"))
+                    Text(folderLabel)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white.opacity(0.82))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.08), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(activePath ?? "Auto-detects repo from transcript, or click to pick a folder")
+
+            TextField("Optional focus (e.g. check edge cases)…", text: $customHandoffNote)
+                .textFieldStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+    }
+
+    @ViewBuilder
+    private func handoffTargetChip(_ target: HandoffTarget) -> some View {
+        Button {
+            let note = customHandoffNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            isShowingHandoffPicker = false
+            customHandoffNote = ""
+            onHandoff(selectedHandoffMode, target, selectedWorkspaceOverride, note.isEmpty ? nil : note)
+        } label: {
+            HStack(spacing: 3.5) {
+                Circle()
+                    .fill(Color(hex: target.accentHex))
+                    .frame(width: 5, height: 5)
+                Text(target.displayName)
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(Color.white.opacity(0.09), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var handoffPickerSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 ForEach(HandoffMode.allCases) { mode in
-                    let active = selectedHandoffMode == mode
-                    Button {
-                        selectedHandoffMode = mode
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: mode.sfSymbol)
-                                .font(.system(size: 9))
-                            Text(mode.displayName)
-                                .font(.system(size: 9.5, weight: active ? .semibold : .medium))
-                        }
-                        .foregroundStyle(active ? .white : .white.opacity(0.62))
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
-                            in: Capsule()
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    handoffModeChip(mode)
                 }
                 Spacer(minLength: 0)
                 Text(selectedHandoffMode.isReadOnly ? "Read-only" : "Interactive")
@@ -699,47 +778,7 @@ private struct EventRowCard: View {
             }
 
             // Repo / Workspace selector + optional steering note
-            HStack(spacing: 6) {
-                let activePath = selectedWorkspaceOverride ?? defaultWorkspacePath
-                let folderLabel = activePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Auto / Pick Repo…"
-                Button {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.allowsMultipleSelection = false
-                    panel.prompt = "Select Repo"
-                    if let activePath {
-                        panel.directoryURL = URL(fileURLWithPath: activePath)
-                    }
-                    if panel.runModal() == .OK, let url = panel.url {
-                        selectedWorkspaceOverride = url.path
-                    }
-                } label: {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(activePath != nil ? Color(hex: "#6EA8FF") : Color(hex: "#FBBF24"))
-                        Text(folderLabel)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.white.opacity(0.82))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(activePath ?? "Auto-detects repo from transcript, or click to pick a folder")
-
-                TextField("Optional focus (e.g. check edge cases)…", text: $customHandoffNote)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
+            handoffWorkspaceRow
 
             if availableTargets.isEmpty {
                 Text("No target CLIs (claude, codex, opencode) or apps (Antigravity, Cursor) detected.")
@@ -751,26 +790,7 @@ private struct EventRowCard: View {
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.45))
                     ForEach(availableTargets) { target in
-                        Button {
-                            let note = customHandoffNote.trimmingCharacters(in: .whitespacesAndNewlines)
-                            isShowingHandoffPicker = false
-                            customHandoffNote = ""
-                            onHandoff(selectedHandoffMode, target, selectedWorkspaceOverride, note.isEmpty ? nil : note)
-                        } label: {
-                            HStack(spacing: 3.5) {
-                                Circle()
-                                    .fill(Color(hex: target.accentHex))
-                                    .frame(width: 5, height: 5)
-                                Text(target.displayName)
-                                    .font(.system(size: 9.5, weight: .semibold))
-                            }
-                            .foregroundStyle(.white.opacity(0.9))
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 3.5)
-                            .background(Color.white.opacity(0.09), in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
+                        handoffTargetChip(target)
                     }
                     Spacer(minLength: 0)
                 }
