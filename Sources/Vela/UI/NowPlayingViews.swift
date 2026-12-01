@@ -234,15 +234,17 @@ struct NowPlayingIndicatorView: View {
         }
     }
 
+    private func barFraction(index i: Int, phase: TimeInterval?) -> CGFloat {
+        guard isPlaying else { return 0.18 }
+        guard let phase else { return Self.heights[i] }
+        let wave: Double = (sin(phase * 5.5 + Double(i) * 1.7) + 1) / 2
+        return 0.3 + 0.7 * CGFloat(wave)
+    }
+
     private func bars(phase: TimeInterval?) -> some View {
         HStack(alignment: .center, spacing: 2) {
             ForEach(0..<Self.heights.count, id: \.self) { i in
-                let base = Self.heights[i]
-                let fraction: CGFloat = {
-                    guard isPlaying else { return 0.18 }
-                    guard let phase else { return base }
-                    return 0.3 + 0.7 * CGFloat((sin(phase * 5.5 + Double(i) * 1.7) + 1) / 2)
-                }()
+                let fraction: CGFloat = barFraction(index: i, phase: phase)
                 Capsule()
                     .fill(accent.opacity(isPlaying ? 1 : 0.4))
                     .frame(width: 3, height: max(3, maxHeight * fraction))

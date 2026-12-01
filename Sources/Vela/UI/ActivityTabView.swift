@@ -396,14 +396,20 @@ private struct EventRowCard: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .velaA11y(label: "\(event.sourceName), \(event.status.displayLabel): \(event.title)", hint: "Opens \(event.sourceName)", value: event.message, button: true, children: .contain)
-        .onTapGesture {
-            if !isShowingHandoffPicker && !isShowingFullResult {
-                if let result = handoffResult, !result.isInteractiveLaunch, result.target.isCLI {
-                    onResumeHandoffInTerminal()
-                } else {
-                    onFocus()
-                }
+        .velaA11y(label: accessibilityLabelText, hint: "Opens \(event.sourceName)", value: event.message, button: true, children: .contain)
+        .onTapGesture(perform: handleTap)
+    }
+
+    private var accessibilityLabelText: String {
+        "\(event.sourceName), \(event.status.displayLabel): \(event.title)"
+    }
+
+    private func handleTap() {
+        if !isShowingHandoffPicker && !isShowingFullResult {
+            if let result = handoffResult, !result.isInteractiveLaunch, result.target.isCLI {
+                onResumeHandoffInTerminal()
+            } else {
+                onFocus()
             }
         }
     }

@@ -128,91 +128,106 @@ private struct ClipboardRowCard: View {
 
     @State private var isHovered = false
 
+    @ViewBuilder
+    private var leadingIcon: some View {
+        if item.kind == .image, let data = item.thumbnailData, let img = NSImage(data: data) {
+            Image(nsImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 28, height: 22)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else if let icon = appIcon {
+            Image(nsImage: icon)
+                .resizable()
+                .frame(width: 16, height: 16)
+        } else {
+            Image(systemName: item.kind == .link ? "link" : (item.kind == .file ? "doc" : "text.alignleft"))
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.5))
+                .frame(width: 16, height: 16)
+        }
+    }
+
+    @ViewBuilder
+    private var textColumn: some View {
+        VStack(alignment: .leading, spacing: 1.5) {
+            HStack(spacing: 4) {
+                if item.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(Color(hex: "#FBBF24"))
+                }
+                Text(item.sourceAppName ?? item.kind.rawValue.capitalized)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.52))
+                if item.kind == .image && item.ocrText != nil {
+                    Text("OCR")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#38BDF8"))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color(hex: "#38BDF8").opacity(0.14), in: Capsule())
+                }
+                Spacer()
+                if !isHovered {
+                    Text(item.timestamp, style: .relative)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.white.opacity(0.35))
+                }
+            }
+
+            Text(item.previewLine)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var hoverActions: some View {
+        if isHovered {
+            HStack(spacing: 4) {
+                Button(action: onCopyPlain) {
+                    Text("T")
+                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.1), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(item.kind == .image ? "Copy OCR Text" : "Copy as Plain Text")
+
+                Button(action: onTogglePin) {
+                    Image(systemName: item.isPinned ? "pin.slash.fill" : "pin")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(item.isPinned ? Color(hex: "#FBBF24") : .white.opacity(0.75))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.1), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(item.isPinned ? "Unpin" : "Pin")
+
+                Button(action: onDelete) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Delete")
+            }
+        }
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             // Source app icon or thumbnail
-            if item.kind == .image, let data = item.thumbnailData, let img = NSImage(data: data) {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 28, height: 22)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            } else if let icon = appIcon {
-                Image(nsImage: icon)
-                    .resizable()
-                    .frame(width: 16, height: 16)
-            } else {
-                Image(systemName: item.kind == .link ? "link" : (item.kind == .file ? "doc" : "text.alignleft"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(width: 16, height: 16)
-            }
+            leadingIcon
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                HStack(spacing: 4) {
-                    if item.isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 8.5))
-                            .foregroundStyle(Color(hex: "#FBBF24"))
-                    }
-                    Text(item.sourceAppName ?? item.kind.rawValue.capitalized)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.52))
-                    if item.kind == .image && item.ocrText != nil {
-                        Text("OCR")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#38BDF8"))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Color(hex: "#38BDF8").opacity(0.14), in: Capsule())
-                    }
-                    Spacer()
-                    if !isHovered {
-                        Text(item.timestamp, style: .relative)
-                            .font(.system(size: 9))
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
-                }
+            textColumn
 
-                Text(item.previewLine)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
-            }
-
-            if isHovered {
-                HStack(spacing: 4) {
-                    Button(action: onCopyPlain) {
-                        Text("T")
-                            .font(.system(size: 9.5, weight: .bold, design: .serif))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.1), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(item.kind == .image ? "Copy OCR Text" : "Copy as Plain Text")
-
-                    Button(action: onTogglePin) {
-                        Image(systemName: item.isPinned ? "pin.slash.fill" : "pin")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(item.isPinned ? Color(hex: "#FBBF24") : .white.opacity(0.75))
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.1), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(item.isPinned ? "Unpin" : "Pin")
-
-                    Button(action: onDelete) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Delete")
-                }
-            }
+            hoverActions
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
