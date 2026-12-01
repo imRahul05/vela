@@ -606,7 +606,7 @@ struct HubAppearanceDrawer: View {
                 .frame(width: 42, alignment: .leading)
             feelToggle("Haptic Feedback", symbol: "hand.tap", isOn: store.hapticsEnabled) {
                 store.hapticsEnabled.toggle()
-                if store.hapticsEnabled { VelaHaptics.tabSwitch() }
+                if store.hapticsEnabled { VelaHaptics.expandCollapse() }
             }
             feelToggle("Hover Peek", symbol: "eye", isOn: store.hoverPeekEnabled) {
                 store.hoverPeekEnabled.toggle()

@@ -492,6 +492,8 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleHaptics() {
         store.hapticsEnabled.toggle()
+        // Test pulse so the user can feel it right away (only while a finger rests on the trackpad).
+        if store.hapticsEnabled { VelaHaptics.expandCollapse() }
     }
 
     @objc private func toggleHoverPeek() {

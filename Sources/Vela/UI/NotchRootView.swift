@@ -160,7 +160,9 @@ struct NotchRootView: View {
         return HoverPeek.line(
             pendingApprovalSource: pendingApprovalSource,
             workingAgent: working.map { ($0.sourceName, $0.startedAt) },
-            nowPlaying: music
+            nowPlaying: music,
+            lastEvent: store.events.first.map { ($0.sourceName, $0.title, $0.timestamp) },
+            idleLine: "All quiet · \(store.adapterDescriptors.count) adapters ready"
         )
     }
 
@@ -794,7 +796,6 @@ struct NotchRootView: View {
             if isPeeking {
                 peekContent
                     .contentShape(Rectangle())
-                    .onHover { isHoveringCollapsed = $0 }
                     .onTapGesture { userExpand(tab: store.isRecordingMeeting ? .meetings : .activity) }
                     .velaA11y(label: collapsedAccessibilitySummary, button: true, children: .ignore)
                     .transition(.opacity)
@@ -802,6 +803,8 @@ struct NotchRootView: View {
                 collapsedWings
             }
         }
+        // One hover owner for both states, so swapping wings ↔ peek never reports a spurious exit.
+        .onHover { isHoveringCollapsed = $0 }
         .task(id: isHoveringCollapsed) {
             // Armed only while hovering: no timer exists when the pointer is away.
             guard isHoveringCollapsed, store.hoverPeekEnabled else {
@@ -923,9 +926,6 @@ struct NotchRootView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .contentShape(Rectangle())
-        .onHover { hovering in
-            isHoveringCollapsed = hovering
-        }
         .onTapGesture {
             userExpand(tab: store.isRecordingMeeting ? .meetings : .activity)
         }

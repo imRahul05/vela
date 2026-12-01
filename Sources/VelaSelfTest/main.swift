@@ -1275,6 +1275,10 @@ struct VelaSelfTest {
               && HoverPeek.line(pendingApprovalSource: nil, workingAgent: ("Codex", t0), nowPlaying: "Song", now: t0.addingTimeInterval(190)) == "Codex working · 3m"
               && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: "Song", now: t0) == "Song"
               && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil, now: t0) == nil)
+        check("HoverPeek quiet notch: last event with age, else idle line",
+              HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil,
+                             lastEvent: ("Claude Code", "Done", t0), idleLine: "All quiet", now: t0.addingTimeInterval(300)) == "Claude Code · Done · 5m ago"
+              && HoverPeek.line(pendingApprovalSource: nil, workingAgent: nil, nowPlaying: nil, idleLine: "All quiet", now: t0) == "All quiet")
         }
         // ===== end v1.8.1 tests =====
 

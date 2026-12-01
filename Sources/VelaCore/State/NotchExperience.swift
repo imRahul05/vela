@@ -92,6 +92,8 @@ public enum HoverPeek {
         pendingApprovalSource: String?,
         workingAgent: (name: String, startedAt: Date?)?,
         nowPlaying: String?,
+        lastEvent: (source: String, title: String, at: Date)? = nil,
+        idleLine: String? = nil,
         now: Date = Date()
     ) -> String? {
         if let src = pendingApprovalSource { return "\(src) needs approval" }
@@ -102,6 +104,10 @@ public enum HoverPeek {
             return "\(agent.name) working"
         }
         if let nowPlaying, !nowPlaying.isEmpty { return nowPlaying }
-        return nil
+        // Quiet notch: still answer the hover with the latest activity, or a calm idle line.
+        if let last = lastEvent {
+            return "\(last.source) · \(last.title) · \(ElapsedFormat.compact(now.timeIntervalSince(last.at))) ago"
+        }
+        return idleLine
     }
 }
