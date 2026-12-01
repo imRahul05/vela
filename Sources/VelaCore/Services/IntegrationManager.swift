@@ -36,6 +36,17 @@ public protocol AgentIntegration: Sendable {
     func isConnected() -> Bool
     func connect() throws
     func disconnect() throws
+    /// True when the integration is connected but its installed config predates the current version.
+    func needsUpgrade() -> Bool
+}
+
+extension AgentIntegration {
+    public func needsUpgrade() -> Bool { false }
+}
+
+public enum IntegrationError: Error, Equatable {
+    /// The existing config could not be parsed; Vela leaves the user's file untouched.
+    case unreadableConfig(String)
 }
 
 /// Non-destructive, idempotent integration for Claude Code CLI (`~/.claude/settings.json`).
@@ -49,7 +60,57 @@ public struct ClaudeCodeIntegration: AgentIntegration {
     private static let marker = "X-Vela-Adapter: claude-code"
     private static let eventCommand = "[ -n \"${VELA_HANDOFF:-}\" ] && exit 0; curl -s --max-time 1 -X POST http://127.0.0.1:7878/event -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
     private static let approvalCommand = "[ -n \"${VELA_HANDOFF:-}\" ] && echo '{}' && exit 0; curl -s --max-time 58 -X POST http://127.0.0.1:7878/approval -H 'Content-Type: application/json' -H 'X-Vela-Adapter: claude-code' --data-binary @- 2>/dev/null || echo '{}'"
-    private static let hookEvents = ["UserPromptSubmit", "Stop", "Notification", "PermissionRequest"]
+    /// Every hook event Vela installs. SessionEnd / SubagentStop / PreToolUse were added in 1.8.1;
+    /// `needsUpgrade()` detects installs that lack them so existing users get them on next launch.
+    static let hookEvents = [
+        "UserPromptSubmit", "PreToolUse", "Notification", "PermissionRequest",
+        "SubagentStop", "Stop", "SessionEnd"
+    ]
+    /// Claude's own default hook timeout is 60s; the approval hook's curl gives up at 58s and the broker at 55s.
+    private static let approvalTimeoutSeconds = 60
+    private static let eventTimeoutSeconds = 5
+
+    static func handler(for eventName: String) -> [String: Any] {
+        let isApproval = eventName == "PermissionRequest"
+        return [
+            "matcher": "",
+            "hooks": [
+                [
+                    "type": "command",
+                    "command": isApproval ? approvalCommand : eventCommand,
+                    "timeout": isApproval ? approvalTimeoutSeconds : eventTimeoutSeconds
+                ] as [String: Any]
+            ]
+        ]
+    }
+
+    private static func isVelaGroup(_ group: [String: Any]) -> Bool {
+        guard let innerHooks = group["hooks"] as? [[String: Any]] else { return false }
+        return innerHooks.contains { ($0["command"] as? String)?.contains(marker) == true }
+    }
+
+    /// Parsed settings, `[:]` for a missing/empty file, nil when the file exists but is not a JSON object.
+    private func loadRoot() -> [String: Any]? {
+        guard let data = try? Data(contentsOf: configFileURL) else { return [:] }
+        if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    public func needsUpgrade() -> Bool {
+        guard isConnected(), let root = loadRoot(), let hooks = root["hooks"] as? [String: Any] else { return false }
+        for eventName in Self.hookEvents {
+            let expected = Self.handler(for: eventName)["hooks"] as? [[String: Any]]
+            let expectedCommand = expected?.first?["command"] as? String
+            let expectedTimeout = expected?.first?["timeout"] as? Int
+            let groups = (hooks[eventName] as? [[String: Any]]) ?? []
+            let ok = groups.contains { group in
+                guard Self.isVelaGroup(group), let inner = group["hooks"] as? [[String: Any]] else { return false }
+                return inner.contains { ($0["command"] as? String) == expectedCommand && ($0["timeout"] as? Int) == expectedTimeout }
+            }
+            if !ok { return true }
+        }
+        return false
+    }
 
     public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.claudeDirURL = homeDirectory.appendingPathComponent(".claude", isDirectory: true)
@@ -79,38 +140,32 @@ public struct ClaudeCodeIntegration: AgentIntegration {
         let fm = FileManager.default
         try fm.createDirectory(at: claudeDirURL, withIntermediateDirectories: true)
 
-        var root: [String: Any] = [:]
-        if let existingData = try? Data(contentsOf: configFileURL),
-           let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] {
-            root = parsed
+        // Never overwrite a settings file we cannot parse: that would destroy the user's config.
+        guard var root = loadRoot() else {
+            throw IntegrationError.unreadableConfig(configFileURL.path)
         }
-
+        if let rawHooks = root["hooks"], !(rawHooks is [String: Any]) {
+            throw IntegrationError.unreadableConfig(configFileURL.path)
+        }
         var hooks = (root["hooks"] as? [String: Any]) ?? [:]
 
         for eventName in Self.hookEvents {
-            let cmd = (eventName == "PermissionRequest") ? Self.approvalCommand : Self.eventCommand
-            let velaHandler: [String: Any] = [
-                "matcher": "",
-                "hooks": [
-                    [
-                        "type": "command",
-                        "command": cmd
-                    ]
-                ]
-            ]
-
             var groups = (hooks[eventName] as? [[String: Any]]) ?? []
-            // Replace any older Vela handler in place so PermissionRequest upgrades cleanly to /approval
-            groups.removeAll { group in
-                guard let innerHooks = group["hooks"] as? [[String: Any]] else { return false }
-                return innerHooks.contains { ($0["command"] as? String)?.contains(Self.marker) == true }
-            }
-            groups.append(velaHandler)
+            // Drop any older Vela handler (idempotent upgrade); foreign hooks are untouched.
+            groups.removeAll { Self.isVelaGroup($0) }
+            groups.append(Self.handler(for: eventName))
             hooks[eventName] = groups
         }
 
         root["hooks"] = hooks
         let output = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+        let existing = try? Data(contentsOf: configFileURL)
+        if existing == output { return }
+        if let existing, !existing.isEmpty {
+            let backup = configFileURL.appendingPathExtension("vela-backup")
+            try? fm.removeItem(at: backup)
+            try? fm.copyItem(at: configFileURL, to: backup)
+        }
         try output.write(to: configFileURL, options: .atomic)
     }
 
@@ -290,8 +345,11 @@ public struct CodexIntegration: AgentIntegration {
 /// Manages auto-detection and zero-config hook installation across all supported tools.
 public actor IntegrationManager {
     private let integrations: [any AgentIntegration]
+    private let defaults: UserDefaults
+    private static let disconnectedKey = "vela.disconnectedIntegrations"
 
-    public init(integrations: [any AgentIntegration]? = nil) {
+    public init(integrations: [any AgentIntegration]? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.integrations = integrations ?? [
             AntigravityIntegration(),
             ClaudeCodeIntegration(),
@@ -312,11 +370,20 @@ public actor IntegrationManager {
         }
     }
 
-    /// Automatically connects every installed tool that isn't connected yet (idempotent, non-destructive).
+    private var userDisconnected: Set<String> {
+        Set(defaults.stringArray(forKey: Self.disconnectedKey) ?? [])
+    }
+
+    /// Automatically connects every installed tool that isn't connected yet, and upgrades connected
+    /// ones whose installed hooks are outdated (idempotent, non-destructive). Tools the user explicitly
+    /// disconnected are left alone.
     @discardableResult
     public func autoConnectInstalled() -> [IntegrationStatus] {
-        for item in integrations where item.isInstalled() && !item.isConnected() {
-            try? item.connect()
+        let optedOut = userDisconnected
+        for item in integrations where item.isInstalled() && !optedOut.contains(item.id) {
+            if !item.isConnected() || item.needsUpgrade() {
+                try? item.connect()
+            }
         }
         return statuses()
     }
@@ -325,11 +392,15 @@ public actor IntegrationManager {
         guard let item = integrations.first(where: { $0.id == id }) else {
             return statuses()
         }
+        var optedOut = userDisconnected
         if connect {
             try item.connect()
+            optedOut.remove(id)
         } else {
             try item.disconnect()
+            optedOut.insert(id)
         }
+        defaults.set(Array(optedOut).sorted(), forKey: Self.disconnectedKey)
         return statuses()
     }
 }

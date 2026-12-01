@@ -167,7 +167,7 @@ struct VelaSelfTest {
         let mgr = IntegrationManager(integrations: [
             AntigravityIntegration(homeDirectory: fakeHome),
             ClaudeCodeIntegration(homeDirectory: fakeHome)
-        ])
+        ], defaults: UserDefaults(suiteName: "vela.selftest.\(UUID().uuidString)")!)
         let afterConnect = await mgr.autoConnectInstalled()
         let claudeSaved = (try? Data(contentsOf: fakeHome.appendingPathComponent(".claude/settings.json")))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -1046,6 +1046,205 @@ struct VelaSelfTest {
               ApprovalAlertGuard.disposition(incoming: guardNotify, active: guardActive, now: now) == .dropRedundant
               && ApprovalAlertGuard.disposition(incoming: guardNotify, active: guardStale, now: now) == .show
               && ApprovalAlertGuard.disposition(incoming: guardNotify, active: nil, now: now) == .show)
+
+
+        // ===== v1.8.1 Claude hook hardening tests =====
+        func claudeHook(_ json: String) async -> AgentEvent? {
+            try? await registry.normalizeEvent(rawData: json.data(using: .utf8)!, headerAdapterId: "claude-code")
+        }
+        func makeHardeningStore() async -> VelaStore {
+            await MainActor.run {
+                VelaStore(
+                    registry: registry,
+                    integrationManager: IntegrationManager(integrations: [], defaults: UserDefaults(suiteName: "vela.selftest.\(UUID().uuidString)")!),
+                    pluginManager: PluginManager(pluginsDirectory: fakePluginsDir)
+                )
+            }
+        }
+
+        // Payload parsing: agent_id / agent_type
+        let subPerm = await claudeHook(#"{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","cwd":"/x/Vela","agent_id":"a1","agent_type":"Explore"}"#)
+        let mainPerm = await claudeHook(#"{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","cwd":"/x/Vela"}"#)
+        check("Claude payload: agent_type surfaces in approval title; absent for main agent",
+              subPerm?.title == "Approve Bash? · subagent: Explore" && mainPerm?.title == "Approve Bash?"
+              && subPerm?.status == .needsAttention && subPerm?.sessionId == "claude:s1")
+
+        // SubagentStop / PreToolUse / informational are suppressed heartbeats, never done
+        let subStop = await claudeHook(#"{"session_id":"s1","hook_event_name":"SubagentStop","cwd":"/x/Vela","agent_id":"a1","agent_type":"Explore"}"#)
+        let preTool = await claudeHook(#"{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","cwd":"/x/Vela","agent_id":"a1"}"#)
+        check("SubagentStop and PreToolUse normalize to suppressed .working heartbeats on the parent session",
+              subStop?.status == .working && subStop?.suppressAlert == true && subStop?.sessionId == "claude:s1"
+              && preTool?.status == .working && preTool?.suppressAlert == true && preTool?.sessionId == "claude:s1"
+              && !(preTool?.isSubagent ?? true))
+
+        let hbStore = await makeHardeningStore()
+        await hbStore.ingest(event: await claudeHook(#"{"session_id":"s1","hook_event_name":"UserPromptSubmit","cwd":"/x/Vela"}"#)!)
+        await hbStore.ingest(event: subStop!)
+        await hbStore.ingest(event: preTool!)
+        let hbOK = await MainActor.run { hbStore.sessions["claude:s1"]?.status == .working && hbStore.activeAlert == nil && hbStore.sessions.count == 1 }
+                check("Heartbeats never mark the parent done, never alert, and never create a second session", hbOK)
+
+        // Heartbeat must not revive a just-finished session nor clobber a pending approval
+        let hbStore2 = await makeHardeningStore()
+        await hbStore2.ingest(event: await claudeHook(#"{"session_id":"s2","hook_event_name":"Stop","cwd":"/x/Vela"}"#)!)
+        await hbStore2.ingest(event: await claudeHook(#"{"session_id":"s2","hook_event_name":"SubagentStop","cwd":"/x/Vela"}"#)!)
+        await hbStore2.ingest(event: await claudeHook(#"{"session_id":"s2","hook_event_name":"PreToolUse","cwd":"/x/Vela"}"#)!)
+        let stayDone = await MainActor.run { hbStore2.sessions["claude:s2"]?.status == .done }
+        let pendId = UUID()
+        await hbStore2.ingest(event: AgentEvent(sessionId: "claude:s3", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approve Bash?", message: "ls", approvalId: pendId))
+        await hbStore2.ingest(event: await claudeHook(#"{"session_id":"s3","hook_event_name":"PreToolUse","cwd":"/x/Other"}"#)!)
+        let keepPending = await MainActor.run { hbStore2.sessions["claude:s3"]?.approvalId == pendId && hbStore2.activeAlert?.approvalId == pendId }
+        check("Late heartbeats do not revive done sessions or clear a pending approval", stayDone && keepPending)
+
+        // SessionEnd removal
+        let endStore = await makeHardeningStore()
+        await endStore.ingest(event: await claudeHook(#"{"session_id":"e1","hook_event_name":"UserPromptSubmit","cwd":"/x/Vela"}"#)!)
+        let hadSession = await MainActor.run { endStore.activeLiveSessions.count == 1 }
+        await endStore.ingest(event: await claudeHook(#"{"session_id":"e1","hook_event_name":"SessionEnd","cwd":"/x/Vela","reason":"clear"}"#)!)
+        let endGone = await MainActor.run { endStore.sessions["claude:e1"] == nil && endStore.activeLiveSessions.isEmpty && endStore.activeAlert == nil }
+        check("SessionEnd removes the session and its live entry immediately", hadSession && endGone)
+
+        // Stale sweep
+        let sweepStore = await makeHardeningStore()
+        await sweepStore.ingest(event: AgentEvent(sessionId: "claude:old", adapterId: "claude-code", sourceName: "Claude Code", status: .working, title: "Working in A", message: "m", timestamp: Date().addingTimeInterval(-1000)))
+        await sweepStore.ingest(event: AgentEvent(sessionId: "claude:fresh", adapterId: "claude-code", sourceName: "Claude Code", status: .working, title: "Working in B", message: "m"))
+        await sweepStore.ingest(event: AgentEvent(sessionId: "claude:fin", adapterId: "claude-code", sourceName: "Claude Code", status: .done, title: "Done", message: "m", timestamp: Date().addingTimeInterval(-5000)))
+        let swept = await MainActor.run { sweepStore.sweepStaleSessions() }
+        let sweepState = await MainActor.run { (sweepStore.sessions["claude:old"] == nil, sweepStore.sessions["claude:fresh"] != nil, sweepStore.sessions["claude:fin"] != nil) }
+        check("Sweep removes only working/needs-input sessions silent for >900s", swept == 1 && sweepState.0 && sweepState.1 && sweepState.2)
+
+        // Expired approval is not shown as applied
+        let expStore = await makeHardeningStore()
+        let expId = UUID()
+        let expEvent = AgentEvent(sessionId: "claude:exp", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approve Bash?", message: "ls", timestamp: Date().addingTimeInterval(-120), approvalId: expId)
+        await expStore.ingest(event: expEvent)
+        await MainActor.run { expStore.resolveApproval(for: expEvent, decision: .allow) }
+        let expState = await MainActor.run { expStore.sessions["claude:exp"] }
+        check("Late Allow on an expired approval shows 'expired - answer in the terminal', not Approved/working",
+              expState?.status == .needsAttention && expState?.title.contains("expired") == true
+              && expState?.message.contains("terminal") == true && expState?.approvalId == nil)
+
+        // Deny keeps session working
+        let denyStore = await makeHardeningStore()
+        let denyEvent = AgentEvent(sessionId: "claude:deny", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approve Bash?", message: "rm", approvalId: UUID())
+        await denyStore.ingest(event: denyEvent)
+        await MainActor.run { denyStore.resolveApproval(for: denyEvent, decision: .deny) }
+        let denyStatus = await MainActor.run { denyStore.sessions["claude:deny"]?.status }
+        check("Deny keeps the session working (not done)", denyStatus == .working)
+
+        // Queued approval about to lapse is expired on promotion, not shown
+        let qStore = await makeHardeningStore()
+        let q1 = AgentEvent(sessionId: "claude:q1", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approve A?", message: "a", approvalId: UUID())
+        let q2Id = UUID()
+        let q2 = AgentEvent(sessionId: "claude:q2", adapterId: "claude-code", sourceName: "Claude Code", status: .needsAttention, title: "Approve B?", message: "b", timestamp: Date().addingTimeInterval(-52), approvalId: q2Id)
+        await qStore.ingest(event: q1)
+        await qStore.ingest(event: q2)
+        await MainActor.run { if let a = qStore.activeAlert { qStore.resolveApproval(for: a, decision: .allow) } }
+        let qState = await MainActor.run { (qStore.activeAlert?.approvalId, qStore.sessions["claude:q2"]) }
+        check("Queued approval with <5s left is marked expired on promotion instead of shown",
+              qState.0 != q2Id && qState.1?.title.contains("expired") == true && qState.1?.approvalId == nil
+              && !ApprovalAlertGuard.isActionable(q2) && ApprovalAlertGuard.isActionable(q1))
+
+        // Notification type mapping
+        let nPerm = await claudeHook(#"{"session_id":"n","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs permission"}"#)
+        let nIdle = await claudeHook(#"{"session_id":"n","hook_event_name":"Notification","notification_type":"idle_prompt","message":"waiting"}"#)
+        let nAuth = await claudeHook(#"{"session_id":"n","hook_event_name":"Notification","notification_type":"auth_success","message":"Signed in"}"#)
+        let nUnknown = await claudeHook(#"{"session_id":"n","hook_event_name":"Notification","notification_type":"brand_new_type","message":"hello"}"#)
+        let nLegacy = await claudeHook(#"{"session_id":"n","hook_event_name":"Notification","message":"Claude is waiting for your input"}"#)
+        check("Notification mapping: permission/idle need attention; auth_success and unknown are silent, never done",
+              nPerm?.status == .needsAttention && nIdle?.status == .needsAttention && nLegacy?.status == .needsAttention
+              && nAuth?.status != .done && nAuth?.suppressAlert == true
+              && nUnknown?.status != .done && nUnknown?.suppressAlert == true)
+        let infoStore = await makeHardeningStore()
+        await infoStore.ingest(event: await claudeHook(#"{"session_id":"i1","hook_event_name":"UserPromptSubmit","cwd":"/x/Vela"}"#)!)
+        await infoStore.ingest(event: nAuth!)
+        await infoStore.ingest(event: await claudeHook(#"{"session_id":"i1","hook_event_name":"Notification","notification_type":"auth_success","cwd":"/x/Vela"}"#)!)
+        let infoOK = await MainActor.run { infoStore.sessions["claude:i1"]?.status == .working && infoStore.activeAlert == nil && infoStore.events.isEmpty }
+        check("Informational notifications leave status unchanged and raise no alert", infoOK)
+
+        // Same-repo display-name disambiguation
+        let nameStore = await makeHardeningStore()
+        await nameStore.ingest(event: await claudeHook(#"{"session_id":"a8e9aaaa","hook_event_name":"UserPromptSubmit","cwd":"/x/Vela"}"#)!)
+        await nameStore.ingest(event: await claudeHook(#"{"session_id":"b7c1bbbb","hook_event_name":"UserPromptSubmit","cwd":"/y/Vela"}"#)!)
+        await nameStore.ingest(event: await claudeHook(#"{"session_id":"c000cccc","hook_event_name":"UserPromptSubmit","cwd":"/y/Other"}"#)!)
+        let names = await MainActor.run { (nameStore.sessions["claude:a8e9aaaa"]?.title, nameStore.sessions["claude:b7c1bbbb"]?.title, nameStore.sessions["claude:c000cccc"]?.title) }
+        check("Two live sessions in the same repo get short id suffixes; unique names stay clean",
+              names.0 == "Working in Vela · a8e9" && names.1 == "Working in Vela · b7c1" && names.2 == "Working in Other")
+
+        // Hook installer: upgrade adds new events idempotently, keeps foreign hooks, preserves backups
+        let upHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: upHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: upHome) }
+        let upFile = upHome.appendingPathComponent(".claude/settings.json")
+        let oldCmd = "[ -n \"${VELA_HANDOFF:-}\" ] && exit 0; curl -s --max-time 1 -X POST http://127.0.0.1:7878/event -H 'X-Vela-Adapter: claude-code' --data-binary @- >/dev/null 2>&1 || true"
+        let oldApproval = "[ -n \"${VELA_HANDOFF:-}\" ] && echo '{}' && exit 0; curl -s --max-time 58 -X POST http://127.0.0.1:7878/approval -H 'X-Vela-Adapter: claude-code' --data-binary @- 2>/dev/null || echo '{}'"
+        func oldGroup(_ c: String) -> [String: Any] { ["matcher": "", "hooks": [["type": "command", "command": c]]] }
+        let foreign: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": "echo foreign-hook"]]]
+        let oldSettings: [String: Any] = [
+            "model": "opus",
+            "hooks": [
+                "UserPromptSubmit": [oldGroup(oldCmd)], "Stop": [foreign, oldGroup(oldCmd)],
+                "Notification": [oldGroup(oldCmd)], "PermissionRequest": [oldGroup(oldApproval)],
+                "PostToolUse": [foreign]
+            ]
+        ]
+        try? JSONSerialization.data(withJSONObject: oldSettings).write(to: upFile)
+        let upInteg = ClaudeCodeIntegration(homeDirectory: upHome)
+        let needsBefore = upInteg.needsUpgrade()
+        let upDefaults = UserDefaults(suiteName: "vela.selftest.\(UUID().uuidString)")!
+        let upMgr = IntegrationManager(integrations: [upInteg], defaults: upDefaults)
+        _ = await upMgr.autoConnectInstalled()
+        let afterUp1 = try? Data(contentsOf: upFile)
+        _ = await upMgr.autoConnectInstalled()
+        let afterUp2 = try? Data(contentsOf: upFile)
+        let upRoot = afterUp1.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let upHooks = upRoot?["hooks"] as? [String: Any] ?? [:]
+        func velaCount(_ ev: String) -> Int {
+            ((upHooks[ev] as? [[String: Any]]) ?? []).filter { g in
+                ((g["hooks"] as? [[String: Any]]) ?? []).contains { ($0["command"] as? String)?.contains("X-Vela-Adapter: claude-code") == true }
+            }.count
+        }
+        let stopGroups = (upHooks["Stop"] as? [[String: Any]]) ?? []
+        let stillForeign = stopGroups.contains { (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String) == "echo foreign-hook" }
+        let postForeign = ((upHooks["PostToolUse"] as? [[String: Any]])?.count ?? 0) == 1
+        let allNew = ["SessionEnd", "SubagentStop", "PreToolUse"].allSatisfy { velaCount($0) == 1 }
+        let approvalHook = ((upHooks["PermissionRequest"] as? [[String: Any]])?.first?["hooks"] as? [[String: Any]])?.first
+        check("Hook installer upgrade adds SessionEnd/SubagentStop/PreToolUse once, keeps foreign hooks and settings, is idempotent",
+              needsBefore && !upInteg.needsUpgrade() && allNew && stillForeign && postForeign && velaCount("Stop") == 1
+              && (upRoot?["model"] as? String) == "opus" && afterUp1 == afterUp2
+              && (approvalHook?["timeout"] as? Int) == 60
+              && FileManager.default.fileExists(atPath: upFile.path + ".vela-backup"))
+
+        // Invalid JSON is never destroyed
+        let badHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: badHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: badHome) }
+        let badFile = badHome.appendingPathComponent(".claude/settings.json")
+        let badText = "{ this is not json, \"hooks\": "
+        try? badText.write(to: badFile, atomically: true, encoding: .utf8)
+        let badInteg = ClaudeCodeIntegration(homeDirectory: badHome)
+        var threw = false
+        do { try badInteg.connect() } catch { threw = true }
+        _ = await IntegrationManager(integrations: [badInteg], defaults: UserDefaults(suiteName: "vela.selftest.\(UUID().uuidString)")!).autoConnectInstalled()
+        check("Invalid settings.json is left byte-for-byte untouched",
+              threw && (try? String(contentsOf: badFile, encoding: .utf8)) == badText)
+
+        // Fresh install writes every event; opt-out respected on relaunch
+        let freshHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: freshHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: freshHome) }
+        let freshInteg = ClaudeCodeIntegration(homeDirectory: freshHome)
+        let freshSuite = "vela.selftest.\(UUID().uuidString)"
+        let freshMgr = IntegrationManager(integrations: [freshInteg], defaults: UserDefaults(suiteName: freshSuite)!)
+        _ = await freshMgr.autoConnectInstalled()
+        let freshHooks = ((try? Data(contentsOf: freshInteg.configFileURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["hooks"] as? [String: Any] ?? [:]
+        let fresh7 = ["UserPromptSubmit", "PreToolUse", "Notification", "PermissionRequest", "SubagentStop", "Stop", "SessionEnd"].allSatisfy { freshHooks[$0] != nil }
+        _ = try? await freshMgr.setConnected(false, for: "claude-code")
+        let relaunch = IntegrationManager(integrations: [freshInteg], defaults: UserDefaults(suiteName: freshSuite)!)
+        let afterRelaunch = await relaunch.autoConnectInstalled()
+        check("Zero-config install writes all 7 hook events; a user-disconnected integration is not re-added on relaunch",
+              fresh7 && afterRelaunch.first?.isConnected == false)
+        // ===== end v1.8.1 tests =====
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {

@@ -89,6 +89,24 @@ public struct ClaudeCodeAdapter: AgentAdapter {
         let last_assistant_message: String?
         let status: String?
         let url: String?
+        /// Present only when the hook fired inside a subagent (Task tool).
+        let agent_id: String?
+        let agent_type: String?
+    }
+
+    /// Explicit Claude `Notification` mapping. `nil` means informational (never an alert, never a status change).
+    static func notificationStatus(type: String?, message: String?) -> AgentStatus? {
+        switch type?.lowercased() {
+        case "permission_prompt", "idle_prompt", "elicitation_dialog":
+            return .needsAttention
+        case .some:
+            return nil // auth_success and any unknown type
+        case .none:
+            // Older Claude builds send no type; fall back to the message text.
+            let text = message?.lowercased() ?? ""
+            if text.contains("permission") || text.contains("waiting for your input") { return .needsAttention }
+            return nil
+        }
     }
 
     public func normalize(rawData: Data) throws -> AgentEvent {
@@ -96,6 +114,7 @@ public struct ClaudeCodeAdapter: AgentAdapter {
         let projectName = hook.cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
 
         let status: AgentStatus
+        var heartbeat: ClaudeHeartbeatKind?
         if let explicitStatus = hook.status {
             status = parseStatus(explicitStatus)
         } else {
@@ -103,20 +122,31 @@ public struct ClaudeCodeAdapter: AgentAdapter {
             case "permissionrequest":
                 status = .needsAttention
             case "notification":
-                if hook.notification_type?.lowercased().contains("permission") == true
-                    || hook.notification_type?.lowercased().contains("idle") == true {
-                    status = .needsAttention
+                if let mapped = Self.notificationStatus(type: hook.notification_type, message: hook.message) {
+                    status = mapped
                 } else {
-                    status = .done
+                    status = .working
+                    heartbeat = .informational
                 }
-            case "pretooluse", "userpromptsubmit":
+            case "pretooluse":
                 status = .working
-            case "stop", "subagentstop":
+                heartbeat = .preToolUse
+            case "userpromptsubmit":
+                status = .working
+            case "subagentstop":
+                // A subagent finishing is never the parent finishing.
+                status = .working
+                heartbeat = .subagentStop
+            case "sessionend":
+                status = .idle
+                heartbeat = .sessionEnd
+            case "stop":
                 status = .done
             default:
                 status = .done
             }
         }
+        let agentType = hook.agent_type?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
 
         let defaultHeadline: String
         switch status {
@@ -140,7 +170,10 @@ public struct ClaudeCodeAdapter: AgentAdapter {
         let commandPreview = Self.extractCommandPreview(from: rawObj)
         let tokenUsage = Self.extractTokenUsage(from: rawObj)
 
-        let title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
+        var title = hook.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? defaultHeadline
+        if status == .needsAttention, hook.hook_event_name?.lowercased() == "permissionrequest", let agentType {
+            title += " · subagent: \(agentType)"
+        }
         let rawBody = hook.message?.nonEmpty ?? commandPreview?.nonEmpty ?? hook.last_assistant_message?.nonEmpty
         let message = rawBody ?? (projectName.map { "Finished task in \($0)." } ?? "Task completed.")
         let url = firstURL(in: hook.url, fallbackText: rawBody)
@@ -152,12 +185,13 @@ public struct ClaudeCodeAdapter: AgentAdapter {
             status: status,
             title: title,
             message: message,
-            rawOutput: hook.last_assistant_message,
+            rawOutput: heartbeat?.marker ?? hook.last_assistant_message,
             commandPreview: commandPreview,
             appBundleIds: descriptor.appBundleIds,
             actionURL: url,
-            priority: parsePriority(nil, status: status),
+            priority: heartbeat != nil ? .low : parsePriority(nil, status: status),
             tokenUsage: tokenUsage,
+            suppressAlert: heartbeat != nil,
             workspacePath: normalizeWorkspacePath(hook.cwd)
         )
     }
