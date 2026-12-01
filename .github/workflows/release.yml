@@ -104,6 +104,19 @@ jobs:
           shasum -a 256 Vela.dmg > Vela.dmg.sha256
           cat Vela.dmg.sha256
 
+      # Machine-readable sizes for the website (fetched from releases/latest/download/vela-meta.json),
+      # so download / installed sizes never need manual edits.
+      - name: Write release metadata (vela-meta.json)
+        if: steps.meta.outputs.should_release == 'true'
+        run: |
+          DMG_BYTES=$(stat -f%z build/Vela.dmg)
+          APP_BYTES=$(find build/Vela.app -type f -exec stat -f%z {} + | awk '{s+=$1} END {print s}')
+          SHA=$(cut -d' ' -f1 build/Vela.dmg.sha256)
+          cat > build/vela-meta.json <<JSON
+          {"version":"${{ steps.meta.outputs.version }}","tag":"${{ steps.meta.outputs.tag }}","dmgBytes":${DMG_BYTES},"installedBytes":${APP_BYTES},"sha256":"${SHA}","publishedAt":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+          JSON
+          cat build/vela-meta.json
+
       - name: Publish GitHub Release
         if: steps.meta.outputs.should_release == 'true'
         env:
@@ -111,9 +124,9 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/Vela.dmg build/Vela.dmg.sha256 --clobber
+            gh release upload "$TAG" build/Vela.dmg build/Vela.dmg.sha256 build/vela-meta.json --clobber
           else
-            gh release create "$TAG" build/Vela.dmg build/Vela.dmg.sha256 \
+            gh release create "$TAG" build/Vela.dmg build/Vela.dmg.sha256 build/vela-meta.json \
               --target "${{ github.sha }}" \
               --title "Vela $TAG" \
               --generate-notes
