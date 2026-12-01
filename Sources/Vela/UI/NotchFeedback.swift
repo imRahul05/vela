@@ -58,13 +58,21 @@ struct VelaA11y: ViewModifier {
     let selected: Bool
     let children: AccessibilityChildBehavior
 
+    private var traits: AccessibilityTraits {
+        var t: AccessibilityTraits = []
+        if button { t.formUnion(.isButton) }
+        if selected { t.formUnion(.isSelected) }
+        return t
+    }
+
     func body(content: Content) -> some View {
+        // Only override what was supplied, so combined child text stays readable when a field is omitted.
         content
             .accessibilityElement(children: children)
-            .accessibilityLabel(label ?? "")
-            .accessibilityHint(hint ?? "")
-            .accessibilityValue(value ?? "")
-            .accessibilityAddTraits(button ? .isButton : (selected ? .isSelected : []))
+            .accessibilityLabel(Text(label ?? ""), isEnabled: label != nil)
+            .accessibilityHint(Text(hint ?? ""), isEnabled: hint != nil)
+            .accessibilityValue(Text(value ?? ""), isEnabled: value != nil)
+            .accessibilityAddTraits(traits)
     }
 }
 
