@@ -1373,11 +1373,24 @@ struct VelaSelfTest {
             func plan(_ tab: Bool, _ mini: Bool, _ alerts: Bool, installed: Bool = true, live: Bool = true) -> StatsSamplingPlan? {
                 StatsSamplingPolicy.plan(installed: installed, displayLive: live, tabVisible: tab, miniIndicatorShowing: mini, alertsEnabled: alerts)
             }
-            check("Sampling: tab visible -> 1s with sensors/top processes", plan(true, true, true)?.interval == 1 && plan(true, false, false)?.includesDetail == true)
+            check("Sampling: tab visible -> default 2s refresh with sensors/top processes", plan(true, true, true)?.interval == 2 && plan(true, false, false)?.includesDetail == true && plan(true, false, false)?.mode == .full)
+            check("Sampling: refresh setting retimes the tab plan",
+                  StatsRefresh.allCases.map { StatsSamplingPolicy.plan(installed: true, displayLive: true, tabVisible: true, miniIndicatorShowing: false, alertsEnabled: false, refresh: $0)?.interval } == [1, 2, 5])
             check("Sampling: mini indicator only -> 3s, no detail", plan(false, true, true)?.interval == 3 && plan(false, true, false)?.includesDetail == false)
-            check("Sampling: alerts only -> 15s with generous leeway", plan(false, false, true)?.interval == 15 && (plan(false, false, true)?.leeway ?? 0) >= 1)
+            check("Sampling: alerts only -> 30s with generous leeway", plan(false, false, true)?.interval == 30 && (plan(false, false, true)?.leeway ?? 0) >= 1 && plan(false, false, true)?.mode == .alerts)
             check("Sampling: nothing visible/enabled -> no timer", plan(false, false, false) == nil)
             check("Sampling: not installed or display asleep/app hidden -> no timer", plan(true, true, true, installed: false) == nil && plan(true, true, true, live: false) == nil)
+
+            let enabledAll = Set(StatsModule.allCases)
+            check("Visibility policy: enabled AND on screen", StatsCadence.modulesToSample(enabled: [.cpu, .gpu, .disk], visible: [.gpu, .disk, .network]) == [.gpu, .disk])
+            check("Visibility policy: nothing reported yet samples every enabled card", StatsCadence.modulesToSample(enabled: enabledAll, visible: nil) == enabledAll)
+            check("Visibility policy: settings open / nothing visible samples nothing", StatsCadence.modulesToSample(enabled: enabledAll, visible: []).isEmpty)
+            check("Visibility policy: disabled cards are never sampled even if visible", StatsCadence.modulesToSample(enabled: [.cpu], visible: [.cpu, .memory]) == [.cpu])
+            let c1 = StatsCadence(refresh: .fast), c2 = StatsCadence(refresh: .balanced), c5 = StatsCadence(refresh: .relaxed)
+            check("Cadence: totals follow the refresh setting", c1.totals == 1 && c2.totals == 2 && c5.totals == 5)
+            check("Cadence: slow data keeps its floor (gpu 2, procs 3, temps/fans 5) and never beats the refresh rate",
+                  c1.gpu == 2 && c1.processes == 3 && c1.sensors == 5 && c2.gpu == 2 && c2.processes == 3 && c5.gpu == 5 && c5.processes == 5 && c5.sensors == 5)
+            check("Cadence: event-driven data has slow safety nets", c2.battery >= 60 && c2.volumes >= 60 && c2.bluetooth >= 60 && c2.network >= 30)
 
             var limiter = StatsAlertLimiter(cooldown: 600)
             let t = Date(timeIntervalSince1970: 1_000_000)
@@ -1407,7 +1420,13 @@ struct VelaSelfTest {
             custom.miniMetric = .network
             custom.alertsEnabled = true
             custom.save(to: defaults)
-            check("Stats settings persist round-trip", StatsSettings.load(from: defaults) == custom)
+            check("Stats settings: refresh defaults to 2 s", StatsSettings().refresh == .balanced)
+            custom.refresh = .relaxed
+            custom.save(to: defaults)
+            check("Stats settings persist round-trip", StatsSettings.load(from: defaults) == custom && StatsSettings.load(from: defaults).refresh == .relaxed)
+            defaults.set(["refresh": 7] as [String: Any], forKey: StatsSettings.defaultsKey)
+            check("Stats settings: unknown refresh value falls back to default", StatsSettings.load(from: defaults).refresh == .balanced)
+            custom.refresh = .balanced; custom.save(to: defaults)
             // Modules absent from a saved list (new in a later version) default ON unless explicitly disabled.
             defaults.set(["modules": ["cpu", "network"]] as [String: Any], forKey: StatsSettings.defaultsKey)
             check("Stats settings: legacy saved list keeps new .vela card ON", StatsSettings.load(from: defaults).enabledModules == [.cpu, .network, .vela])

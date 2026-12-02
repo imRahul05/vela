@@ -114,8 +114,18 @@ final class CPUReader {
 
 final class ProcessReader {
     private var prevCPU: [Int32: UInt64] = [:]
+    private var nextCPU: [Int32: UInt64] = [:]
     private var prevDate: Date?
     private var timebase = mach_timebase_info_data_t()
+    // Reused across scans so a tick allocates nothing proportional to the pid count.
+    private var pidBuf = [pid_t](repeating: 0, count: 1024)
+    private var cpuTop: [(pid: Int32, value: Double)] = []
+    private var memTop: [(pid: Int32, value: Double)] = []
+    /// Pids the kernel refuses to describe (other users' / root daemons): skipped without a syscall, re-probed every `reprobeEvery` scans.
+    private var denied: [Int32: (at: UInt32, seen: UInt32)] = [:]
+    private var names: [Int32: String] = [:]
+    private var scan: UInt32 = 0
+    private static let reprobeEvery: UInt32 = 20
 
     init() { mach_timebase_info(&timebase) }
 
@@ -123,47 +133,75 @@ final class ProcessReader {
         timebase.denom == 0 ? ticks : ticks &* UInt64(timebase.numer) / UInt64(timebase.denom)
     }
 
+    private func listPids() -> Int {
+        let stride = MemoryLayout<pid_t>.size
+        while true {
+            let got = Int(proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pidBuf, Int32(pidBuf.count * stride)))
+            guard got > 0 else { return 0 }
+            if got < pidBuf.count * stride { return got / stride }
+            pidBuf = [pid_t](repeating: 0, count: pidBuf.count * 2) // buffer was filled to the brim: grow once and retry
+        }
+    }
+
+    /// Inserts into a descending top-k list (k is tiny, so this beats sorting every pid).
+    private static func insert(_ row: (pid: Int32, value: Double), into top: inout [(pid: Int32, value: Double)], limit: Int) {
+        if top.count == limit, let last = top.last, row.value <= last.value { return }
+        var i = top.count
+        top.append(row)
+        while i > 0, top[i - 1].value < row.value { top[i] = top[i - 1]; i -= 1 }
+        top[i] = row
+        if top.count > limit { top.removeLast() }
+    }
+
     /// One pass over every pid we are allowed to inspect (same-user processes; root daemons are skipped by the kernel).
     func read(now: Date, limit: Int = 5) -> (cpu: [StatsProcess], memory: [StatsProcess]) {
-        let bytes = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
-        guard bytes > 0 else { return ([], []) }
-        var pids = [pid_t](repeating: 0, count: Int(bytes) / MemoryLayout<pid_t>.size + 16)
-        let got = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        let count = Int(got) / MemoryLayout<pid_t>.size
+        let count = listPids()
+        guard count > 0 else { return ([], []) }
+        scan &+= 1
         let wall = prevDate.map { now.timeIntervalSince($0) } ?? 0
-        var nextCPU: [Int32: UInt64] = [:]
-        nextCPU.reserveCapacity(count)
-        var cpuRows: [(Int32, Double)] = []
-        var memRows: [(Int32, Double)] = []
-        for pid in pids.prefix(count) where pid > 0 {
-            var ri = rusage_info_current()
+        nextCPU.removeAll(keepingCapacity: true)
+        cpuTop.removeAll(keepingCapacity: true)
+        memTop.removeAll(keepingCapacity: true)
+        var ri = rusage_info_current()
+        for i in 0..<count {
+            let pid = pidBuf[i]
+            guard pid > 0 else { continue }
+            if let d = denied[pid] {
+                if scan &- d.at < Self.reprobeEvery { denied[pid] = (d.at, scan); continue }
+                denied[pid] = nil
+            }
             let ok = withUnsafeMutablePointer(to: &ri) {
                 $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_CURRENT, $0) }
             }
-            guard ok == 0 else { continue }
+            guard ok == 0 else { denied[pid] = (scan, scan); continue }
             let cpuNs = nanos(ri.ri_user_time &+ ri.ri_system_time)
             nextCPU[pid] = cpuNs
             if wall > 0, let before = prevCPU[pid] {
                 let pct = StatsMath.processCPUPercent(deltaCPUNanos: StatsMath.counterDelta(previous: before, current: cpuNs), wallSeconds: wall)
-                if pct > 0.05 { cpuRows.append((pid, pct)) }
+                if pct > 0.05 { Self.insert((pid, pct), into: &cpuTop, limit: limit) }
             }
-            memRows.append((pid, Double(ri.ri_phys_footprint)))
+            Self.insert((pid, Double(ri.ri_phys_footprint)), into: &memTop, limit: limit)
         }
-        prevCPU = nextCPU
+        swap(&prevCPU, &nextCPU)
         prevDate = now
-        func top(_ rows: [(Int32, Double)]) -> [StatsProcess] {
-            rows.sorted { $0.1 > $1.1 }.prefix(limit).map { StatsProcess(pid: $0.0, name: Self.name(of: $0.0), value: $0.1) }
+        // Forget dead pids so the caches stay bounded by the live process count.
+        if scan % Self.reprobeEvery == 0 { denied = denied.filter { $0.value.seen == scan } }
+        if !names.isEmpty { for pid in Array(names.keys) where prevCPU[pid] == nil { names[pid] = nil } }
+        func build(_ rows: [(pid: Int32, value: Double)]) -> [StatsProcess] {
+            rows.map { StatsProcess(pid: $0.pid, name: name(of: $0.pid), value: $0.value) }
         }
-        return (top(cpuRows), top(memRows))
+        return (build(cpuTop), build(memTop))
     }
 
-    private static func name(of pid: Int32) -> String {
+    private func name(of pid: Int32) -> String {
+        if let n = names[pid] { return n }
         var buf = [CChar](repeating: 0, count: 256)
-        if proc_name(pid, &buf, UInt32(buf.count)) > 0 { return StatsSys.cstr(buf) }
-        return "pid \(pid)"
+        let n = proc_name(pid, &buf, UInt32(buf.count)) > 0 ? StatsSys.cstr(buf) : "pid \(pid)"
+        names[pid] = n
+        return n
     }
 
-    func reset() { prevCPU = [:]; prevDate = nil }
+    func reset() { prevCPU = [:]; nextCPU = [:]; prevDate = nil; denied = [:]; names = [:] }
 }
 
 // MARK: - GPU
@@ -219,26 +257,40 @@ final class DiskReader {
         return StatsVolume(name: v.volumeName ?? url.lastPathComponent, path: url.path, totalBytes: UInt64(total), freeBytes: UInt64(max(0, free)))
     }
 
-    /// Volumes and SMART change slowly and cost far more than the I/O counters (~7 of ~8 ms), so they refresh every 15 s.
-    private var slow: (boot: StatsVolume, others: [StatsVolume], smart: String?, at: Date)?
+    /// Volumes and SMART change slowly and cost far more than the I/O counters. Free space refreshes on a slow cadence and on
+    /// mount / unmount / rename events (`markVolumesDirty`); SMART practically never changes, so it is re-read on events or every 10 min.
+    private var slow: (boot: StatsVolume, others: [StatsVolume], smart: String?, at: Date, smartAt: Date, light: Bool)?
+    private var volumesDirty = true
 
-    private func refreshSlow(now: Date) {
+    func markVolumesDirty() { volumesDirty = true }
+
+    private func refreshSlow(now: Date, light: Bool) {
         guard let boot = Self.volume(url: URL(fileURLWithPath: "/")) else { slow = nil; return }
+        if light { slow = (boot, [], nil, now, .distantPast, true); return } // alerts only need the boot volume's free space
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsLocalKey], options: [.skipHiddenVolumes]) ?? []
         let others = urls.filter { $0.path != "/" && (try? $0.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true }
             .compactMap(Self.volume(url:))
-        var smart: String?
-        StatsSys.forEachService("IOBlockStorageDevice") { svc in
-            if smart == nil, let s = IORegistryEntrySearchCFProperty(svc, kIOServicePlane, "SMART Status" as CFString, kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? String {
-                smart = s
+        var smart = slow?.smart
+        var smartAt = slow?.smartAt ?? .distantPast
+        if volumesDirty || now.timeIntervalSince(smartAt) >= 600 || slow?.light == true {
+            smart = nil
+            StatsSys.forEachService("IOBlockStorageDevice") { svc in
+                if smart == nil, let s = IORegistryEntrySearchCFProperty(svc, kIOServicePlane, "SMART Status" as CFString, kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? String {
+                    smart = s
+                }
             }
+            smartAt = now
         }
-        slow = (boot, others, smart, now)
+        slow = (boot, others, smart, now, smartAt, false)
     }
 
-    func read(now: Date) -> StatsDisk? {
-        if slow == nil || now.timeIntervalSince(slow!.at) >= 15 { refreshSlow(now: now) }
+    func read(now: Date, volumeInterval: TimeInterval, light: Bool = false) -> StatsDisk? {
+        if slow == nil || volumesDirty || now.timeIntervalSince(slow!.at) >= volumeInterval || (!light && slow!.light) {
+            refreshSlow(now: now, light: light)
+            volumesDirty = false
+        }
         guard let slow else { return nil }
+        if light { return StatsDisk(boot: slow.boot, others: [], readBps: 0, writeBps: 0, smartStatus: nil) }
         var r: UInt64 = 0, w: UInt64 = 0
         StatsSys.forEachService("IOBlockStorageDriver") { svc in
             // Only the Statistics key is needed; fetching it alone avoids copying the whole property tree.
@@ -257,7 +309,7 @@ final class DiskReader {
         return StatsDisk(boot: slow.boot, others: slow.others, readBps: rb, writeBps: wb, smartStatus: slow.smart)
     }
 
-    func reset() { prev = nil; slow = nil }
+    func reset() { prev = nil; slow = nil; volumesDirty = true }
 }
 
 // MARK: - Network
@@ -287,13 +339,52 @@ final class NetworkReader {
         return name
     }
 
-    func read(now: Date) -> StatsNetwork? {
-        guard let iface = primaryInterface() else { prev = nil; return nil }
+    // Primary interface + local IP are cached: SCDynamicStore tells us when they change; `refreshInterval` is only a safety net.
+    private var dirty = true
+    private var cachedIface: String?
+    private var cachedIP: String?
+    private var refreshedAt: Date = .distantPast
+    private var eventStore: SCDynamicStore?
+    private var eventBox: Unmanaged<NetEventBox>?
+    private final class NetEventBox { let fire: @Sendable () -> Void; init(_ f: @escaping @Sendable () -> Void) { fire = f } }
+
+    func markDirty() { dirty = true }
+
+    /// Event-driven interface / IP change notifications delivered on `queue`.
+    func startEvents(queue: DispatchQueue, onChange: @escaping @Sendable () -> Void) {
+        guard eventStore == nil else { return }
+        let box = Unmanaged.passRetained(NetEventBox(onChange))
+        var ctx = SCDynamicStoreContext(version: 0, info: box.toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let cb: SCDynamicStoreCallBack = { _, _, info in
+            guard let info else { return }
+            Unmanaged<NetEventBox>.fromOpaque(info).takeUnretainedValue().fire()
+        }
+        guard let s = SCDynamicStoreCreate(nil, "vela.stats.events" as CFString, cb, &ctx) else { box.release(); return }
+        SCDynamicStoreSetNotificationKeys(s, ["State:/Network/Global/IPv4"] as CFArray, ["State:/Network/Interface/.*/IPv4"] as CFArray)
+        guard SCDynamicStoreSetDispatchQueue(s, queue) else { box.release(); return }
+        eventStore = s; eventBox = box
+    }
+
+    func stopEvents() {
+        if let s = eventStore { SCDynamicStoreSetDispatchQueue(s, nil) }
+        eventStore = nil
+        eventBox?.release(); eventBox = nil
+    }
+
+    func read(now: Date, refreshInterval: TimeInterval = 30) -> StatsNetwork? {
+        var needIP = false
+        if dirty || now.timeIntervalSince(refreshedAt) >= refreshInterval {
+            let fresh = primaryInterface()
+            if fresh != cachedIface { cachedIP = nil }
+            cachedIface = fresh
+            refreshedAt = now; dirty = false; needIP = true
+        }
+        guard let iface = cachedIface else { prev = nil; return nil }
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let first = head else { return nil }
         defer { freeifaddrs(head) }
         var rx: UInt64?, tx: UInt64?
-        var ip: String?
+        var ip: String? = needIP ? nil : cachedIP
         var p: UnsafeMutablePointer<ifaddrs>? = first
         while let cur = p {
             defer { p = cur.pointee.ifa_next }
@@ -301,12 +392,13 @@ final class NetworkReader {
             if sa.pointee.sa_family == UInt8(AF_LINK), let data = cur.pointee.ifa_data {
                 let d = data.assumingMemoryBound(to: if_data.self).pointee
                 rx = UInt64(d.ifi_ibytes); tx = UInt64(d.ifi_obytes)
-            } else if sa.pointee.sa_family == UInt8(AF_INET), ip == nil {
+            } else if needIP || cachedIP == nil, sa.pointee.sa_family == UInt8(AF_INET), ip == nil {
                 var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                 if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 { ip = StatsSys.cstr(host) }
             }
         }
         guard let rx, let tx else { return nil }
+        cachedIP = ip
         var down = 0.0, up = 0.0
         if let p = prev, p.iface == iface {
             // if_data byte counters are 32-bit: handle wrap.
@@ -322,7 +414,7 @@ final class NetworkReader {
                             sessionDownBytes: sessionRx, sessionUpBytes: sessionTx)
     }
 
-    func reset() { prev = nil }
+    func reset() { prev = nil; dirty = true; cachedIface = nil; cachedIP = nil }
 }
 
 // MARK: - Battery & Bluetooth

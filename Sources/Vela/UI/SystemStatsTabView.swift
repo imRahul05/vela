@@ -208,6 +208,8 @@ struct SystemStatsTabView: View {
     @Bindable var store: VelaStore
     @State private var showSettings = false
     @State private var dropTarget: StatsModule?
+    /// Cards scrolled into view; only these are sampled (see `StatsCadence.modulesToSample`).
+    @State private var visibleCards: Set<StatsModule> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var snap: StatsSnapshot? { store.systemStats }
@@ -238,6 +240,11 @@ struct SystemStatsTabView: View {
                 }
             }
         }
+        .onChange(of: showSettings) { _, on in
+            visibleCards = []
+            store.statsVisibleModules = on ? [] : nil
+        }
+        .onDisappear { visibleCards = []; store.statsVisibleModules = nil }
     }
 
     /// Height-balanced masonry split of the enabled cards in the user's order.
@@ -263,6 +270,10 @@ struct SystemStatsTabView: View {
                 return true
             } isTargeted: { on in
                 if on { dropTarget = m } else if dropTarget == m { dropTarget = nil }
+            }
+            .onScrollVisibilityChange(threshold: 0.05) { on in
+                if on { visibleCards.insert(m) } else { visibleCards.remove(m) }
+                store.statsVisibleModules = visibleCards
             }
             .overlay {
                 if dropTarget == m {
@@ -438,6 +449,16 @@ struct SystemStatsTabView: View {
                         .opacity(store.statsSettings.order == StatsLayout.defaultOrder ? 0.4 : 1)
                 }
                 Divider().overlay(Color.white.opacity(0.1))
+                HStack {
+                    Text("Refresh").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.85))
+                    Spacer()
+                    Picker("Refresh", selection: Binding(get: { store.statsSettings.refresh }, set: { store.statsSettings.refresh = $0 })) {
+                        ForEach(StatsRefresh.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(width: 120)
+                }
+                Text("How often CPU, memory and network update. Temperatures, fans and top processes always refresh slower.")
+                    .font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.4))
                 settingToggle("Show one metric in the collapsed notch", on: \.miniIndicatorEnabled)
                 if store.statsSettings.miniIndicatorEnabled {
                     Picker("Metric", selection: Binding(get: { store.statsSettings.miniMetric }, set: { store.statsSettings.miniMetric = $0 })) {

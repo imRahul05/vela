@@ -214,6 +214,10 @@ public final class VelaStore {
     @ObservationIgnored private var hubBluetoothTask: Task<Void, Never>?
     public private(set) var publicIP: String?
     public private(set) var isFetchingPublicIP = false
+    /// Stats cards currently scrolled into view (reported by the Stats tab). nil = not reported yet: sample every enabled card.
+    @ObservationIgnored public var statsVisibleModules: Set<StatsModule>? {
+        didSet { if statsVisibleModules != oldValue, isStatsTabVisible { applyStatsSamplingPlan() } }
+    }
     @ObservationIgnored private var statsSampler: StatsSampler?
     @ObservationIgnored private var statsAppHidden = false
     @ObservationIgnored private var statsObservationArmed = false
@@ -871,10 +875,12 @@ public final class VelaStore {
         let miniShowing = statsSettings.miniIndicatorEnabled && displayMode == .collapsed
         let plan = StatsSamplingPolicy.plan(
             installed: true, displayLive: !isDisplayAsleep && !statsAppHidden,
-            tabVisible: isStatsTabVisible, miniIndicatorShowing: miniShowing, alertsEnabled: statsSettings.alertsEnabled)
+            tabVisible: isStatsTabVisible, miniIndicatorShowing: miniShowing, alertsEnabled: statsSettings.alertsEnabled,
+            refresh: statsSettings.refresh)
         var modules: Set<StatsModule> = []
         if isStatsTabVisible {
-            modules = statsSettings.enabledModules
+            // Only cards that are enabled AND on screen are sampled; off-screen cards keep their last value.
+            modules = StatsCadence.modulesToSample(enabled: statsSettings.enabledModules, visible: statsVisibleModules)
         } else {
             // Only what the indicator and alerts need: sensors/top processes stay off while the tab is hidden.
             if miniShowing {

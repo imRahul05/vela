@@ -99,23 +99,70 @@ public enum StatsFormat {
     public static func minutes(_ m: Int) -> String { m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m" }
 }
 
+/// User-facing refresh rate of the live totals (CPU / memory / network / disk I/O). Slower data never goes faster than this.
+public enum StatsRefresh: Int, CaseIterable, Sendable, Identifiable {
+    case fast = 1, balanced = 2, relaxed = 5
+    public var id: Int { rawValue }
+    public var seconds: TimeInterval { TimeInterval(rawValue) }
+    public var title: String { "\(rawValue) s" }
+}
+
+/// Per-reader refresh cadences in seconds. Slow-moving data has a floor of its own and never refreshes faster than the user's rate.
+public struct StatsCadence: Sendable, Equatable {
+    public let totals: TimeInterval
+    public let gpu: TimeInterval
+    public let processes: TimeInterval
+    public let sensors: TimeInterval
+    /// Safety net only: battery changes arrive as power-source notifications.
+    public let battery: TimeInterval
+    /// Volume free space (mount / unmount / rename arrive as events).
+    public let volumes: TimeInterval
+    /// Bluetooth battery %, slow-changing (connect / disconnect arrive as events).
+    public let bluetooth: TimeInterval
+    /// Local IP re-read safety net (interface changes arrive via SCDynamicStore).
+    public let network: TimeInterval
+
+    public init(refresh: StatsRefresh) {
+        let r = refresh.seconds
+        totals = r
+        gpu = max(2, r)
+        processes = max(3, r)
+        sensors = max(5, r)
+        battery = max(60, r)
+        volumes = max(60, r)
+        bluetooth = max(60, r)
+        network = max(30, r)
+    }
+
+    /// Cards that are enabled AND scrolled into view. `visible == nil` means the view has not reported yet: sample everything enabled.
+    public static func modulesToSample(enabled: Set<StatsModule>, visible: Set<StatsModule>?) -> Set<StatsModule> {
+        guard let visible else { return enabled }
+        return enabled.intersection(visible)
+    }
+}
+
+public enum StatsSamplingMode: Sendable, Equatable { case full, mini, alerts }
+
 /// Which stats surfaces are visible decides how (and whether) we sample.
 public struct StatsSamplingPlan: Sendable, Equatable {
     public let interval: TimeInterval
     /// Sensors + top processes are the expensive readers; only while the Stats tab is on screen.
     public let includesDetail: Bool
     public let leeway: TimeInterval
+    public let mode: StatsSamplingMode
+    public let refresh: StatsRefresh
 }
 
 public enum StatsSamplingPolicy {
     public static func plan(
         installed: Bool, displayLive: Bool,
-        tabVisible: Bool, miniIndicatorShowing: Bool, alertsEnabled: Bool
+        tabVisible: Bool, miniIndicatorShowing: Bool, alertsEnabled: Bool,
+        refresh: StatsRefresh = .balanced
     ) -> StatsSamplingPlan? {
         guard installed, displayLive else { return nil }
-        if tabVisible { return StatsSamplingPlan(interval: 1, includesDetail: true, leeway: 0.1) }
-        if miniIndicatorShowing { return StatsSamplingPlan(interval: 3, includesDetail: false, leeway: 0.5) }
-        if alertsEnabled { return StatsSamplingPlan(interval: 15, includesDetail: false, leeway: 5) }
+        if tabVisible { return StatsSamplingPlan(interval: refresh.seconds, includesDetail: true, leeway: refresh.seconds * 0.1, mode: .full, refresh: refresh) }
+        if miniIndicatorShowing { return StatsSamplingPlan(interval: 3, includesDetail: false, leeway: 0.5, mode: .mini, refresh: refresh) }
+        if alertsEnabled { return StatsSamplingPlan(interval: 30, includesDetail: false, leeway: 10, mode: .alerts, refresh: refresh) }
         return nil
     }
 }
@@ -218,6 +265,7 @@ public struct StatsSettings: Equatable, Sendable {
     public var alertsEnabled = false
     /// Privacy: the public IP is only ever fetched when the user taps "Show", and only if this is on.
     public var publicIPEnabled = false
+    public var refresh: StatsRefresh = .balanced
     /// Card order in the Stats tab (always a full permutation of `StatsModule`).
     public var order: [StatsModule] = StatsLayout.defaultOrder
 
@@ -239,12 +287,13 @@ public struct StatsSettings: Equatable, Sendable {
         s.miniMetric = (d["metric"] as? String).flatMap(StatsMiniMetric.init(rawValue:)) ?? .cpu
         s.alertsEnabled = d["alerts"] as? Bool ?? false
         s.publicIPEnabled = d["publicIP"] as? Bool ?? false
+        s.refresh = (d["refresh"] as? Int).flatMap(StatsRefresh.init(rawValue:)) ?? .balanced
         s.order = StatsLayout.sanitize(d["order"] as? [String] ?? [])
         return s
     }
 
     public func save(to defaults: UserDefaults = .standard) {
         defaults.set(["disabled": Set(StatsModule.allCases).subtracting(enabledModules).map(\.rawValue).sorted(), "mini": miniIndicatorEnabled, "metric": miniMetric.rawValue,
-                      "alerts": alertsEnabled, "publicIP": publicIPEnabled, "order": order.map(\.rawValue)] as [String: Any], forKey: Self.defaultsKey)
+                      "alerts": alertsEnabled, "publicIP": publicIPEnabled, "refresh": refresh.rawValue, "order": order.map(\.rawValue)] as [String: Any], forKey: Self.defaultsKey)
     }
 }
