@@ -16,6 +16,25 @@ Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imR
 
 ---
 
+## First launch (one-time)
+
+Vela is open source and **ad-hoc signed, not notarized by Apple yet** (that needs a paid Apple Developer ID). Because of that, the first time you open it macOS Gatekeeper shows **"Vela.app" Not Opened** with *Done* and *Move to Bin*. The app is not damaged; macOS simply cannot verify an unregistered developer. You only do this once:
+
+1. Click **Done** (do **not** click Move to Bin).
+2. Open **System Settings > Privacy & Security**.
+3. Scroll down to **"Vela" was blocked to protect your Mac** and click **Open Anyway**.
+4. Confirm with your password or Touch ID. Vela opens now and every time after.
+
+Prefer Terminal? After dragging Vela to Applications, run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Vela.app && open /Applications/Vela.app
+```
+
+The mounted DMG shows the same steps. You can read every line of the code and build it yourself (see [Build Locally](#build-locally)).
+
+---
+
 ## Core Features
 
 * **Hardware-Matched Notch & Custom Shapes:** Anchors flush around the MacBook Pro camera notch with concave ears, switches between **Notch**, **Square**, and **Floating Pill**, supports live corner drag-to-resize, and moves to any connected external display in one click.

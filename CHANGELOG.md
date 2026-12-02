@@ -7,6 +7,11 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.2] - Unreleased
+
+### Added
+- **Guided first launch.** Vela is not notarized yet, so macOS shows "Vela.app Not Opened" the first time. The DMG now opens as a designed window with a drag-to-Applications arrow and a short first-launch guide (Done, Privacy & Security, Open Anyway), and the same steps, plus a Terminal alternative, are in the README and every release's notes.
+
 ## [1.10.1] - Unreleased
 
 ### Fixed
@@ -178,6 +183,7 @@ Includes the 1.1 power suite, which was not tagged separately.
 ### Added
 - Initial release: a notch hub (⌃⌥Space) with a multi-display switcher, auto-connected alerts for Claude Code, Antigravity, Codex, Cursor and custom JSON adapters, a multi-browser launcher, on-device Apple Intelligence, and opt-in Smart Clipboard, Mac & Dev Cleaner and Phone Companion plugins.
 
+[1.10.2]: https://github.com/imRahul05/vela/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/imRahul05/vela/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/imRahul05/vela/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/imRahul05/vela/compare/v1.8.0...v1.9.0
