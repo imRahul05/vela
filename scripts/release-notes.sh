@@ -44,6 +44,16 @@ fi
   echo "$BODY"
   echo
   [ -n "$SIZES" ] && { echo "$SIZES"; echo; }
+  cat <<'FIRST'
+### First launch (one-time)
+Vela is open source and ad-hoc signed, not notarized yet, so macOS shows "Vela.app Not Opened" the first time:
+1. Click **Done** (not Move to Bin).
+2. Open **System Settings > Privacy & Security**.
+3. Scroll to **"Vela" was blocked** and click **Open Anyway**, then confirm.
+
+Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Vela.app && open /Applications/Vela.app`
+
+FIRST
   if [ -n "$PREV" ]; then
     echo "**Full Changelog**: https://github.com/$REPO/compare/$PREV...$TAG"
   fi
