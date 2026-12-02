@@ -728,6 +728,10 @@ struct NotchRootView: View {
                     // 3. Expanded hub
                     expandedHubContent
                         .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
+                        // A tab switch changes the hub height; springing the whole content frame re-lays out every card on every
+                        // frame and balloons transient layer backing stores (~100 MB). The notch shape still springs; the content
+                        // jumps to its final layout and is revealed by that animated clip.
+                        .transaction(value: store.selectedTab) { $0.animation = nil }
                         .transition(contentTransition)
                 }
             }

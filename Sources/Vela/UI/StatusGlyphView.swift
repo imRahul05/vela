@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import VelaCore
 
@@ -8,7 +9,6 @@ public struct StatusGlyphView: View {
     public var accentHex: String? = nil
     public var size: CGFloat = 14
 
-    @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(status: AgentStatus, accentHex: String? = nil, size: CGFloat = 14) {
@@ -39,10 +39,8 @@ public struct StatusGlyphView: View {
     public var body: some View {
         ZStack {
             if shouldAnimate {
-                Circle()
-                    .fill(tint.opacity(pulse ? 0.08 : 0.32))
+                PulseHalo(color: tint, animated: !reduceMotion, duration: status == .needsAttention ? 0.9 : 1.4)
                     .frame(width: size * 1.65, height: size * 1.65)
-                    .scaleEffect(pulse ? 1.18 : 0.86)
             }
 
             Circle()
@@ -61,24 +59,66 @@ public struct StatusGlyphView: View {
                 )
         }
         .frame(width: size * 1.7, height: size * 1.7)
-        .onAppear { updateAnimation() }
-        .onChange(of: status) { _, _ in updateAnimation() }
-        .onChange(of: reduceMotion) { _, _ in updateAnimation() }
+    }
+}
+
+/// Soft pulsing halo (opacity 0.32 <-> 0.08, scale 0.86 <-> 1.18, ease-in-out, autoreversing) driven by `CABasicAnimation`s.
+/// A SwiftUI `repeatForever` re-evaluates the view every frame (~5% CPU per glyph while the hub is expanded); the Core
+/// Animation equivalent runs in the render server and costs the app nothing. Reduce Motion gets a calm static halo.
+private struct PulseHalo: NSViewRepresentable {
+    let color: Color
+    let animated: Bool
+    let duration: Double
+
+    func makeNSView(context: Context) -> PulseHaloView { PulseHaloView() }
+
+    func updateNSView(_ view: PulseHaloView, context: Context) {
+        view.configure(color: NSColor(color), animated: animated, duration: duration)
+    }
+}
+
+private final class PulseHaloView: NSView {
+    private let halo = CALayer()
+    private var appliedDuration: Double?
+    private var appliedAnimated: Bool?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.addSublayer(halo)
     }
 
-    private func updateAnimation() {
-        if shouldAnimate && reduceMotion {
-            // Reduce Motion: a calm static halo instead of a pulsing, scaling one.
-            withAnimation(VelaMotion.fade) { pulse = false }
-        } else if shouldAnimate {
-            withAnimation(.easeInOut(duration: status == .needsAttention ? 0.9 : 1.4).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-        } else {
-            withAnimation(.easeOut(duration: 0.25)) {
-                pulse = false
-            }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        // Own sublayer with the default centre anchor so the scale pulses around the middle.
+        halo.bounds = CGRect(origin: .zero, size: bounds.size)
+        halo.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        halo.cornerRadius = min(bounds.width, bounds.height) / 2
+    }
+
+    func configure(color: NSColor, animated: Bool, duration: Double) {
+        halo.backgroundColor = (color.usingColorSpace(.sRGB) ?? color).cgColor
+        guard appliedAnimated != animated || appliedDuration != duration else { return }
+        appliedAnimated = animated
+        appliedDuration = duration
+        halo.removeAllAnimations()
+        halo.opacity = 0.32
+        halo.transform = CATransform3DMakeScale(0.86, 0.86, 1)
+        guard animated else { return }
+        func pulse(_ keyPath: String, from: Double, to: Double) -> CABasicAnimation {
+            let a = CABasicAnimation(keyPath: keyPath)
+            a.fromValue = from
+            a.toValue = to
+            a.duration = duration
+            a.autoreverses = true
+            a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            return a
         }
+        halo.add(pulse("opacity", from: 0.32, to: 0.08), forKey: "pulse.opacity")
+        halo.add(pulse("transform.scale", from: 0.86, to: 1.18), forKey: "pulse.scale")
     }
 }
 

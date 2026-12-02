@@ -278,6 +278,8 @@ struct HubTabBar: View {
                     .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.001))
             )
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            // The hub content no longer animates tab switches (see NotchRootView), so the pill animates its own selection.
+            .animation(morphSpring, value: isSelected)
         }
         .buttonStyle(.plain)
         .velaA11y(label: tab.rawValue, selected: isSelected)
@@ -362,6 +364,7 @@ struct HubTabBar: View {
 struct HubTabContent: View {
     let store: VelaStore
     let onOpenDetailedCleaner: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @ViewBuilder
     var body: some View {
@@ -390,6 +393,8 @@ struct HubTabContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
+        // Cross-fade between tabs (the enclosing content frame snaps on tab switches, see NotchRootView).
+        .animation(VelaMotion.morph(reduceMotion: reduceMotion), value: store.selectedTab)
     }
 
 }
