@@ -34,14 +34,14 @@ public enum StatsLayout {
 
     /// Rough rendered card height from content counts (card chrome + rows + sparklines).
     public static func estimatedHeight(_ m: StatsModule, _ s: StatsSnapshot?, publicIP: Bool = false) -> Double {
-        let chrome = 34.0, row = 14.0, spark = 32.0, proc = 12.0
+        let chrome = 34.0, row = 18.0, spark = 34.0, proc = 14.0
         guard let s else { return chrome + row }
         switch m {
         case .cpu: return s.cpu.map { chrome + spark + row + 34 + Double($0.topProcesses.count) * proc } ?? chrome + row
         case .gpu: return s.gpu.map { chrome + spark + ($0.memoryInUse == nil ? 0 : row) } ?? chrome + row
-        case .memory: return s.memory.map { chrome + spark + 4 * row + Double($0.topProcesses.count) * proc } ?? chrome + row
-        case .disk: return s.disk.map { chrome + Double(1 + $0.others.count) * 24 + spark + 2 * row } ?? chrome + row
-        case .network: return s.network == nil ? chrome + row : chrome + 2 * spark + 3 * row + (publicIP ? row : 0)
+        case .memory: return s.memory.map { chrome + spark + 5 * row + Double($0.topProcesses.count) * proc } ?? chrome + row
+        case .disk: return s.disk.map { chrome + Double(1 + $0.others.count) * 24 + spark + 2 * 14 } ?? chrome + row
+        case .network: return s.network == nil ? chrome + row : chrome + 2 * spark + 3 * 14 + (publicIP ? row : 0)
         case .sensors:
             guard let x = s.sensors, x.hasAnything else { return chrome + row }
             let lines = [x.cpuTemp, x.gpuTemp, x.socTemp, x.systemPowerWatts].compactMap { $0 }.count + max(x.fans.count, x.fanCount == 0 ? 1 : 0)
