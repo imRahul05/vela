@@ -59,10 +59,7 @@ struct MeetingsTabView: View {
                                 .font(.system(size: 10, weight: .semibold))
                         }
                         .foregroundStyle(Color(hex: "#FBBF24"))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color(hex: "#FBBF24").opacity(0.16), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color(hex: "#FBBF24").opacity(0.16), h: 8, v: 5)
                     }
                     .buttonStyle(.plain)
                     .help("Bookmark this moment for Key Decisions & Action Items")
@@ -77,10 +74,7 @@ struct MeetingsTabView: View {
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color(hex: "#EF4444"), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color(hex: "#EF4444"), h: 10, v: 5)
                     }
                     .buttonStyle(.plain)
                 }
@@ -95,10 +89,7 @@ struct MeetingsTabView: View {
                             .font(.system(size: 10.5, weight: .semibold))
                     }
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color(hex: "#34D399"), in: Capsule())
-                    .contentShape(Capsule())
+                    .capsuleChip(Color(hex: "#34D399"), h: 10, v: 5)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isSummarizingMeeting)
@@ -254,10 +245,7 @@ struct MeetingsTabView: View {
                         Label("Add to Reminders", systemImage: "checklist")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(Color(hex: "#38BDF8"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color(hex: "#38BDF8").opacity(0.14), in: Capsule())
-                            .contentShape(Capsule())
+                            .capsuleChip(Color(hex: "#38BDF8").opacity(0.14), h: 8, v: 3.5)
                     }
                     .buttonStyle(.plain)
 
@@ -268,10 +256,7 @@ struct MeetingsTabView: View {
                             Label("Send to \(firstTarget.displayName) ↗", systemImage: "arrow.triangle.swap")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(Color(hex: "#34D399"))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(Color(hex: "#34D399").opacity(0.14), in: Capsule())
-                                .contentShape(Capsule())
+                                .capsuleChip(Color(hex: "#34D399").opacity(0.14), h: 8, v: 3.5)
                         }
                         .buttonStyle(.plain)
                     }

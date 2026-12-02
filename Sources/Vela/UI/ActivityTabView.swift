@@ -125,10 +125,7 @@ struct ActivityTabView: View {
                 Text(store.isFocusTimerRunning ? "Pause" : "Start")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(store.isFocusTimerRunning ? Color(hex: "#FBBF24") : Color(hex: "#34D399"), in: Capsule())
-                    .contentShape(Capsule())
+                    .capsuleChip(store.isFocusTimerRunning ? Color(hex: "#FBBF24") : Color(hex: "#34D399"), h: 8, v: 3)
             }
             .buttonStyle(.plain)
 
@@ -191,10 +188,7 @@ struct ActivityTabView: View {
                 }
             }
             .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3.5)
-            .background(Color.white.opacity(0.08), in: Capsule())
-            .contentShape(Capsule())
+            .capsuleChip(Color.white.opacity(0.08), h: 7, v: 3.5)
         }
         .buttonStyle(.plain)
         .velaA11y(label: "Pull request \(pr.number): \(pr.title)", value: "\(pr.state.rawValue)\(pr.ciState == .none ? "" : ", CI \(pr.ciState.rawValue)")")
@@ -300,10 +294,7 @@ struct ActivityTabView: View {
                     Label("Try Demo Alert", systemImage: "bell.badge")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color(hex: "#6EA8FF"))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color(hex: "#6EA8FF").opacity(0.14), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color(hex: "#6EA8FF").opacity(0.14), h: 10, v: 5)
                 }
                 .buttonStyle(.plain)
 
@@ -313,10 +304,7 @@ struct ActivityTabView: View {
                     Label("Quick Guide", systemImage: "book.pages")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color.white.opacity(0.08), h: 10, v: 5)
                 }
                 .buttonStyle(.plain)
             }
@@ -529,10 +517,7 @@ private struct EventRowCard: View {
                 Text("Cancel")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color(hex: "#FCA5A5"))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
-                    .contentShape(Capsule())
+                    .capsuleChip(Color(hex: "#EF4444").opacity(0.18), h: 8, v: 4)
             }
             .buttonStyle(.plain)
         } else {
@@ -559,10 +544,7 @@ private struct EventRowCard: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                         }
                         .foregroundStyle(pillFG)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(pillBG, in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(pillBG, h: 7, v: 4)
                     }
                     .buttonStyle(.plain)
                     .help("Hand off context (Verify, Explain, or Continue) to another AI agent")
@@ -645,10 +627,7 @@ private struct EventRowCard: View {
                         )
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(Color(hex: "#34D399"))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Color(hex: "#34D399").opacity(0.14), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color(hex: "#34D399").opacity(0.14), h: 7, v: 2.5)
                     }
                     .buttonStyle(.plain)
                     .help("Resume this exact conversation interactively in Terminal")
@@ -736,10 +715,7 @@ private struct EventRowCard: View {
                         .lineLimit(1)
                 }
                 .foregroundStyle(.white.opacity(0.82))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.08), in: Capsule())
-                .contentShape(Capsule())
+                .capsuleChip(Color.white.opacity(0.08), h: 7, v: 3.5)
             }
             .buttonStyle(.plain)
             .help(activePath ?? "Auto-detects repo from transcript, or click to pick a folder")
@@ -770,10 +746,7 @@ private struct EventRowCard: View {
                     .font(.system(size: 9.5, weight: .semibold))
             }
             .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 7.5)
-            .padding(.vertical, 3.5)
-            .background(Color.white.opacity(0.09), in: Capsule())
-            .contentShape(Capsule())
+            .capsuleChip(Color.white.opacity(0.09), h: 7.5, v: 3.5)
         }
         .buttonStyle(.plain)
     }

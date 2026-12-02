@@ -59,10 +59,7 @@ struct HubHeaderRightWing: View {
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                 }
                 .foregroundStyle(.black)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2.5)
-                .background(Color(hex: "#34D399"), in: Capsule())
-                .contentShape(Capsule())
+                .capsuleChip(Color(hex: "#34D399"), h: 6.5, v: 2.5)
             }
             .buttonStyle(.plain)
             .help("New update available: Vela v\(update.latestVersion) — click to download")
@@ -209,10 +206,7 @@ struct HubUpdateBanner: View {
                         Text("Install Now")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.black)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(hex: "#34D399"), in: Capsule())
-                            .contentShape(Capsule())
+                            .capsuleChip(Color(hex: "#34D399"), h: 8, v: 3)
                     }
                     .buttonStyle(.plain)
                     .help("Downloads Vela.dmg, verifies SHA-256, updates & relaunches automatically")
@@ -610,10 +604,7 @@ struct HubAppearanceDrawer: View {
                     Text("Reset Custom")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(Color(hex: "#FBBF24"))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(hex: "#FBBF24").opacity(0.14), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color(hex: "#FBBF24").opacity(0.14), h: 8, v: 4)
                 }
                 .buttonStyle(.plain)
             }
@@ -670,10 +661,7 @@ struct HubAppearanceDrawer: View {
                 Label("3-Step Guide", systemImage: "book.pages")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.88))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
-                    .background(Color.white.opacity(0.09), in: Capsule())
-                    .contentShape(Capsule())
+                    .capsuleChip(Color.white.opacity(0.09), h: 9, v: 4.5)
             }
             .buttonStyle(.plain)
 
@@ -684,10 +672,7 @@ struct HubAppearanceDrawer: View {
                 Label("Demo Alert", systemImage: "bell.badge")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color(hex: "#6EA8FF"))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
-                    .background(Color(hex: "#6EA8FF").opacity(0.14), in: Capsule())
-                    .contentShape(Capsule())
+                    .capsuleChip(Color(hex: "#6EA8FF").opacity(0.14), h: 9, v: 4.5)
             }
             .buttonStyle(.plain)
 

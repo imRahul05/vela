@@ -1125,10 +1125,7 @@ struct NotchRootView: View {
                                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.85))
                                 .lineLimit(1)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.14), in: Capsule())
-                                .contentShape(Capsule())
+                                .capsuleChip(Color.white.opacity(0.14), h: 8, v: 3)
                         }
                         .buttonStyle(.plain)
                         .velaA11y(label: "Approval expired", hint: "Opens the terminal to answer there")
@@ -1451,10 +1448,7 @@ struct NotchRootView: View {
                         Label("Try Demo Alert", systemImage: "bell.badge")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color(hex: "#6EA8FF"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color(hex: "#6EA8FF").opacity(0.16), in: Capsule())
-                            .contentShape(Capsule())
+                            .capsuleChip(Color(hex: "#6EA8FF").opacity(0.16), h: 8, v: 3.5)
                     }
                     .buttonStyle(.plain)
                 } else if step == 2 {
@@ -1466,10 +1460,7 @@ struct NotchRootView: View {
                         Label("Open Plugins", systemImage: "plus.circle")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color(hex: "#34D399"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color(hex: "#34D399").opacity(0.16), in: Capsule())
-                            .contentShape(Capsule())
+                            .capsuleChip(Color(hex: "#34D399").opacity(0.16), h: 8, v: 3.5)
                     }
                     .buttonStyle(.plain)
                 }
@@ -1492,10 +1483,7 @@ struct NotchRootView: View {
                     Text(step < 2 ? "Next →" : "Done")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3.5)
-                        .background(Color(hex: "#6EA8FF"), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color(hex: "#6EA8FF"), h: 10, v: 3.5)
                 }
                 .buttonStyle(.plain)
             }
