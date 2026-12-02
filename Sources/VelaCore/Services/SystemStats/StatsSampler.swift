@@ -21,6 +21,11 @@ public final class StatsSampler: @unchecked Sendable {
     private var lastTopCPU: [StatsProcess] = []
     private var lastTopMem: [StatsProcess] = []
     private var batteryHIDTemp: Double?
+    // Slow-moving readers refresh on a cadence (in ticks); the cheap totals (CPU/mem/net/disk I/O/GPU) stay on every tick.
+    private var tickCount = 0
+    private var lastSensors: StatsSensors?
+    private var lastBluetooth: [StatsBluetoothDevice] = []
+    private var lastBattery: StatsBattery?
 
     public init(onSnapshot: @escaping @Sendable (StatsSnapshot) -> Void) { self.onSnapshot = onSnapshot }
 
@@ -29,6 +34,7 @@ public final class StatsSampler: @unchecked Sendable {
         queue.async { [self] in
             let unchanged = (newPlan == plan && newModules == modules)
             plan = newPlan; modules = newModules
+            if !unchanged { tickCount = 0 }
             guard let newPlan else { stopLocked(); return }
             if unchanged, timer != nil { return }
             timer?.cancel()
@@ -45,6 +51,7 @@ public final class StatsSampler: @unchecked Sendable {
         hid = nil; smc = nil
         procReader.reset(); diskReader.reset(); netReader.reset(); selfReader.reset()
         lastTopCPU = []; lastTopMem = []
+        tickCount = 0; lastSensors = nil; lastBluetooth = []; lastBattery = nil
     }
 
     private func tick() {
@@ -57,13 +64,13 @@ public final class StatsSampler: @unchecked Sendable {
         let now = Date()
         var cpu: StatsCPU?, gpu: StatsGPU?, mem: StatsMemory?, disk: StatsDisk?, net: StatsNetwork?, sensors: StatsSensors?, battery: StatsBattery?
         var bt: [StatsBluetoothDevice] = []
-        batteryHIDTemp = nil
-
+        defer { tickCount &+= 1 }
+        let first = tickCount == 0
         let wantsProcs = detail && (modules.contains(.cpu) || modules.contains(.memory))
-        if wantsProcs {
+        if wantsProcs, first || tickCount % 2 == 0 {
             let r = procReader.read(now: now)
             lastTopCPU = r.cpu; lastTopMem = r.memory
-        } else if !detail {
+        } else if !detail || !wantsProcs {
             procReader.reset(); lastTopCPU = []; lastTopMem = []
         }
 
@@ -81,35 +88,44 @@ public final class StatsSampler: @unchecked Sendable {
             net = n; history.netDown.append(n.downBps); history.netUp.append(n.upBps)
         }
         if modules.contains(.sensors) {
-            if hid == nil { hid = HIDTemperatureReader() }
-            let temps = hid?.read() ?? []
-            let sum = HIDTemperatureReader.summarize(temps)
-            var fans: (count: Int?, fans: [StatsSensors.Fan]) = (nil, [])
-            var power: Double?
-            if detail {
-                if smc == nil { smc = SMCReader() }
-                if let smc, smc.isAvailable { fans = smc.fans(); power = smc.systemPower() }
+            if !detail || first || tickCount % 3 == 0 || lastSensors == nil {
+                if hid == nil { hid = HIDTemperatureReader() }
+                let temps = hid?.read() ?? []
+                let sum = HIDTemperatureReader.summarize(temps)
+                var fans: (count: Int?, fans: [StatsSensors.Fan]) = (nil, [])
+                var power: Double?
+                if detail {
+                    if smc == nil { smc = SMCReader() }
+                    if let smc, smc.isAvailable { fans = smc.fans(); power = smc.systemPower() }
+                }
+                var byName: [String: Double] = [:]
+                for t in temps { byName[t.name] = max(byName[t.name] ?? -.infinity, t.celsius) }
+                batteryHIDTemp = byName["gas gauge battery"]
+                lastSensors = StatsSensors(cpuTemp: sum.cpu, gpuTemp: sum.gpu, socTemp: sum.soc,
+                                           all: byName.map { .init(name: $0.key, celsius: $0.value) }.sorted { $0.name < $1.name },
+                                           fans: fans.fans, fanCount: fans.count, systemPowerWatts: power)
             }
-            var byName: [String: Double] = [:]
-            for t in temps { byName[t.name] = max(byName[t.name] ?? -.infinity, t.celsius) }
-            batteryHIDTemp = byName["gas gauge battery"]
-            sensors = StatsSensors(cpuTemp: sum.cpu, gpuTemp: sum.gpu, socTemp: sum.soc,
-                                   all: byName.map { .init(name: $0.key, celsius: $0.value) }.sorted { $0.name < $1.name },
-                                   fans: fans.fans, fanCount: fans.count, systemPowerWatts: power)
-            if let t = sum.cpu { history.cpuTemp.append(t) }
+            sensors = lastSensors
+            if let t = lastSensors?.cpuTemp { history.cpuTemp.append(t) }
         } else {
-            hid = nil; smc = nil
+            hid = nil; smc = nil; lastSensors = nil; batteryHIDTemp = nil
         }
         if modules.contains(.battery) {
-            battery = BatteryReader.read()
-            if let b = battery, b.temperatureC == nil, let t = batteryHIDTemp { battery = b.with(temperatureC: t) }
-        }
+            if !detail || first || tickCount % 5 == 0 || lastBattery == nil {
+                lastBattery = BatteryReader.read()
+                if let b = lastBattery, b.temperatureC == nil, let t = batteryHIDTemp { lastBattery = b.with(temperatureC: t) }
+            }
+            battery = lastBattery
+        } else { lastBattery = nil }
         var selfUsage: StatsSelfUsage?
         if modules.contains(.vela) {
             selfUsage = selfReader.read(now: now)
             if let u = selfUsage { history.velaCPU.append(u.totalCPUPercent) }
         } else { selfReader.reset() }
-        if detail, modules.contains(.bluetooth) { bt = BluetoothBatteryReader.read() }
+        if detail, modules.contains(.bluetooth) {
+            if first || tickCount % 30 == 0 { lastBluetooth = BluetoothBatteryReader.read() }
+            bt = lastBluetooth
+        }
 
         return StatsSnapshot(date: now, cpu: cpu, gpu: gpu, memory: mem, disk: disk, network: net, sensors: sensors, battery: battery,
                              bluetooth: bt, thermal: ProcessInfo.processInfo.thermalState.rawValue, history: history, selfUsage: selfUsage)

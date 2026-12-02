@@ -1,7 +1,31 @@
 import SwiftUI
 import VelaCore
 
-/// Tiny filled line chart drawn with Canvas (no Swift Charts dependency).
+/// Tiny filled line chart built from vector shapes. (A `Canvas` per sparkline cost ~100 MB of backing stores.)
+private struct SparkShape: Shape {
+    let values: [Double]
+    let maxValue: Double?
+    let closed: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        guard values.count > 1 else { return p }
+        let top = max(maxValue ?? (values.max() ?? 1), 0.000_001)
+        let step = rect.width / CGFloat(StatsHistory.capacity - 1)
+        let startX = rect.width - step * CGFloat(values.count - 1)
+        for (i, v) in values.enumerated() {
+            let pt = CGPoint(x: startX + step * CGFloat(i), y: rect.height - CGFloat(min(1, max(0, v / top))) * (rect.height - 1) - 0.5)
+            i == 0 ? p.move(to: pt) : p.addLine(to: pt)
+        }
+        if closed {
+            p.addLine(to: CGPoint(x: rect.width, y: rect.height))
+            p.addLine(to: CGPoint(x: startX, y: rect.height))
+            p.closeSubpath()
+        }
+        return p
+    }
+}
+
 private struct Sparkline: View {
     let values: [Double]
     var color: Color
@@ -9,22 +33,10 @@ private struct Sparkline: View {
     var maxValue: Double?
 
     var body: some View {
-        Canvas { ctx, size in
-            guard values.count > 1 else { return }
-            let top = max(maxValue ?? (values.max() ?? 1), 0.000_001)
-            let step = size.width / CGFloat(StatsHistory.capacity - 1)
-            let startX = size.width - step * CGFloat(values.count - 1)
-            var line = Path()
-            for (i, v) in values.enumerated() {
-                let p = CGPoint(x: startX + step * CGFloat(i), y: size.height - CGFloat(min(1, max(0, v / top))) * (size.height - 1) - 0.5)
-                i == 0 ? line.move(to: p) : line.addLine(to: p)
-            }
-            var fill = line
-            fill.addLine(to: CGPoint(x: size.width, y: size.height))
-            fill.addLine(to: CGPoint(x: startX, y: size.height))
-            fill.closeSubpath()
-            ctx.fill(fill, with: .color(color.opacity(0.18)))
-            ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+        ZStack {
+            SparkShape(values: values, maxValue: maxValue, closed: true).fill(color.opacity(0.18))
+            SparkShape(values: values, maxValue: maxValue, closed: false)
+                .stroke(color, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
         }
         .frame(height: 26)
         .accessibilityHidden(true)

@@ -172,8 +172,7 @@ enum GPUReader {
     static func read() -> StatsGPU? {
         var best: StatsGPU?
         StatsSys.forEachService("IOAccelerator") { svc in
-            guard let props = StatsSys.properties(of: svc),
-                  let perf = props["PerformanceStatistics"] as? [String: Any],
+            guard let perf = IORegistryEntryCreateCFProperty(svc, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
                   let util = StatsSys.number(perf["Device Utilization %"]) else { return }
             let mem = StatsSys.number(perf["In use system memory"]).map { UInt64(max(0, $0)) }
             let cand = StatsGPU(utilization: StatsMath.clampFraction(util / 100), memoryInUse: mem)
@@ -220,22 +219,32 @@ final class DiskReader {
         return StatsVolume(name: v.volumeName ?? url.lastPathComponent, path: url.path, totalBytes: UInt64(total), freeBytes: UInt64(max(0, free)))
     }
 
-    func read(now: Date) -> StatsDisk? {
-        guard let boot = Self.volume(url: URL(fileURLWithPath: "/")) else { return nil }
+    /// Volumes and SMART change slowly and cost far more than the I/O counters (~7 of ~8 ms), so they refresh every 15 s.
+    private var slow: (boot: StatsVolume, others: [StatsVolume], smart: String?, at: Date)?
+
+    private func refreshSlow(now: Date) {
+        guard let boot = Self.volume(url: URL(fileURLWithPath: "/")) else { slow = nil; return }
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsLocalKey], options: [.skipHiddenVolumes]) ?? []
         let others = urls.filter { $0.path != "/" && (try? $0.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true }
             .compactMap(Self.volume(url:))
-        var r: UInt64 = 0, w: UInt64 = 0
         var smart: String?
-        StatsSys.forEachService("IOBlockStorageDriver") { svc in
-            if let props = StatsSys.properties(of: svc), let st = props["Statistics"] as? [String: Any] {
-                r &+= UInt64(StatsSys.number(st["Bytes (Read)"]) ?? 0)
-                w &+= UInt64(StatsSys.number(st["Bytes (Write)"]) ?? 0)
-            }
-        }
         StatsSys.forEachService("IOBlockStorageDevice") { svc in
             if smart == nil, let s = IORegistryEntrySearchCFProperty(svc, kIOServicePlane, "SMART Status" as CFString, kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? String {
                 smart = s
+            }
+        }
+        slow = (boot, others, smart, now)
+    }
+
+    func read(now: Date) -> StatsDisk? {
+        if slow == nil || now.timeIntervalSince(slow!.at) >= 15 { refreshSlow(now: now) }
+        guard let slow else { return nil }
+        var r: UInt64 = 0, w: UInt64 = 0
+        StatsSys.forEachService("IOBlockStorageDriver") { svc in
+            // Only the Statistics key is needed; fetching it alone avoids copying the whole property tree.
+            if let st = IORegistryEntryCreateCFProperty(svc, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any] {
+                r &+= UInt64(StatsSys.number(st["Bytes (Read)"]) ?? 0)
+                w &+= UInt64(StatsSys.number(st["Bytes (Write)"]) ?? 0)
             }
         }
         var rb = 0.0, wb = 0.0
@@ -245,10 +254,10 @@ final class DiskReader {
             wb = StatsMath.bytesPerSecond(delta: StatsMath.counterDelta(previous: p.write, current: w), seconds: dt)
         }
         prev = (r, w, now)
-        return StatsDisk(boot: boot, others: others, readBps: rb, writeBps: wb, smartStatus: smart)
+        return StatsDisk(boot: slow.boot, others: slow.others, readBps: rb, writeBps: wb, smartStatus: slow.smart)
     }
 
-    func reset() { prev = nil }
+    func reset() { prev = nil; slow = nil }
 }
 
 // MARK: - Network
