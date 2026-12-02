@@ -33,6 +33,10 @@ public final class NotchWindowController {
     private var interactiveRegions: [NotchInteractiveRegion] = []
     private var mouseMoveGlobalMonitor: Any?
     private var mouseMoveLocalMonitor: Any?
+    /// Hover-opened hub: first click/key inside marks it "interacted" so it stops auto-collapsing.
+    private var hoverInteractionMonitor: Any?
+    private var hoverCollapseTask: Task<Void, Never>?
+    private var hoverCardCloseTask: Task<Void, Never>?
 
     public init(
         store: VelaStore,
@@ -139,17 +143,90 @@ public final class NotchWindowController {
         // Global monitor sees moves over other apps (panel is click-through there); local sees moves over the panel.
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp]
         mouseMoveGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.updateMouseTransparency() }
+            Task { @MainActor [weak self] in
+                self?.updateMouseTransparency()
+                self?.evaluateHoverAutoClose()
+            }
         }
         mouseMoveLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             self?.updateMouseTransparency()
+            self?.evaluateHoverAutoClose()
             return event
+        }
+    }
+
+    // MARK: Hover-opened hub / Now Playing card: close when the pointer leaves
+
+    /// Runs on pointer moves only. A cancelable grace task exists only while a hover-opened surface has the pointer outside.
+    private func evaluateHoverAutoClose() {
+        let held = NSEvent.pressedMouseButtons != 0
+        let inside = isPointInteractive(NSEvent.mouseLocation)
+
+        // A drawer or approval being open counts as engagement, like a click.
+        let engaged = store.hubInteracted || store.activeInlineDrawer != .none || store.pendingApprovalCount > 0 || held
+        let collapseHub = store.displayMode == .expandedHub && HoverIntent.shouldAutoCollapse(
+            openedByHover: store.hubOpenedByHover, interacted: engaged, pointerInside: inside)
+        if collapseHub {
+            if hoverCollapseTask == nil {
+                hoverCollapseTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(HoverIntent.collapseGrace))
+                    guard !Task.isCancelled, let self else { return }
+                    self.hoverCollapseTask = nil
+                    if self.hoverShouldCollapseHubNow() { self.store.collapse() }
+                }
+            }
+        } else {
+            hoverCollapseTask?.cancel(); hoverCollapseTask = nil
+        }
+
+        let closeCard = store.displayMode == .collapsed && store.isNowPlayingCardOpen && HoverIntent.shouldAutoCloseMusicCard(
+            openedByHover: store.nowPlayingOpenedByHover, pointerInside: inside, mouseButtonHeld: held)
+        if closeCard {
+            if hoverCardCloseTask == nil {
+                hoverCardCloseTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(HoverIntent.collapseGrace))
+                    guard !Task.isCancelled, let self else { return }
+                    self.hoverCardCloseTask = nil
+                    if self.store.nowPlayingOpenedByHover, !self.isPointInteractive(NSEvent.mouseLocation),
+                       NSEvent.pressedMouseButtons == 0 {
+                        self.store.isNowPlayingCardOpen = false
+                    }
+                }
+            }
+        } else {
+            hoverCardCloseTask?.cancel(); hoverCardCloseTask = nil
+        }
+    }
+
+    private func hoverShouldCollapseHubNow() -> Bool {
+        store.displayMode == .expandedHub && HoverIntent.shouldAutoCollapse(
+            openedByHover: store.hubOpenedByHover,
+            interacted: store.hubInteracted || store.activeInlineDrawer != .none || store.pendingApprovalCount > 0
+                || NSEvent.pressedMouseButtons != 0,
+            pointerInside: isPointInteractive(NSEvent.mouseLocation))
+    }
+
+    /// Watches for the first click / key inside a hover-opened hub; it then becomes a normal (focused) hub.
+    private func syncHoverInteractionMonitor() {
+        let wants = store.displayMode == .expandedHub && store.hubOpenedByHover && !store.hubInteracted
+        if wants, hoverInteractionMonitor == nil {
+            hoverInteractionMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+                guard let self, event.window === self.panel else { return event }
+                self.store.hubInteracted = true
+                self.syncWindowFocusMode() // become key synchronously so this very click can focus a text field
+                return event
+            }
+        } else if !wants, let m = hoverInteractionMonitor {
+            NSEvent.removeMonitor(m)
+            hoverInteractionMonitor = nil
         }
     }
 
     private func observeDisplayMode() {
         withObservationTracking {
             _ = store.displayMode
+            _ = store.hubOpenedByHover
+            _ = store.hubInteracted
             _ = store.isNotchHidden
             _ = store.isNowPlayingCardOpen
         } onChange: { [weak self] in
@@ -185,7 +262,7 @@ public final class NotchWindowController {
     }
 
     private func syncWindowFocusMode() {
-        defer { syncNowPlayingDismissMonitors() }
+        defer { syncNowPlayingDismissMonitors(); syncHoverInteractionMonitor() }
         if store.isNotchHidden {
             panel.allowsKeyFocus = false
             panel.orderOut(nil)
@@ -196,9 +273,15 @@ public final class NotchWindowController {
 
         switch store.displayMode {
         case .expandedHub:
-            panel.allowsKeyFocus = true
-            panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            if store.hubOpenedByHover && !store.hubInteracted {
+                // Opened by hover only: don't steal keyboard focus from the frontmost app until the user engages.
+                panel.allowsKeyFocus = false
+                panel.orderFrontRegardless()
+            } else {
+                panel.allowsKeyFocus = true
+                panel.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
             installOutsideClickMonitor()
             removeApprovalKeyMonitor()
         case .compactAlert:

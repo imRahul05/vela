@@ -1287,6 +1287,61 @@ struct VelaSelfTest {
         }
         // ===== end v1.8.1 tests =====
 
+        // ===== v1.10 hover-to-expand tests =====
+        do {
+            func freshDefaults() -> UserDefaults {
+                let name = "vela.selftest.hover.\(UUID().uuidString)"
+                let d = UserDefaults(suiteName: name)!
+                d.removePersistentDomain(forName: name)
+                return d
+            }
+            let fresh = freshDefaults()
+            check("NotchHoverAction defaults to expand on a fresh install", NotchHoverAction.load(from: fresh) == .expand)
+            let legacyOff = freshDefaults(); legacyOff.set(false, forKey: NotchHoverAction.legacyPeekKey)
+            let legacyOn = freshDefaults(); legacyOn.set(true, forKey: NotchHoverAction.legacyPeekKey)
+            check("Migration: old Hover Peek explicitly off -> .off; on / unset -> .expand",
+                  NotchHoverAction.load(from: legacyOff) == .off && NotchHoverAction.load(from: legacyOn) == .expand)
+            let both = freshDefaults(); both.set(false, forKey: NotchHoverAction.legacyPeekKey); both.set("peek", forKey: NotchHoverAction.defaultsKey)
+            let junk = freshDefaults(); junk.set("bogus", forKey: NotchHoverAction.defaultsKey)
+            check("New hoverAction key wins over the legacy key; invalid value falls back to default",
+                  NotchHoverAction.load(from: both) == .peek && NotchHoverAction.load(from: junk) == .expand)
+            let persisted = freshDefaults()
+            for a in NotchHoverAction.allCases { persisted.set(a.rawValue, forKey: NotchHoverAction.defaultsKey)
+                if NotchHoverAction.load(from: persisted) != a { check("hoverAction round-trip \(a)", false) } }
+            check("NotchHoverAction round-trips all cases and has titles", NotchHoverAction.allCases.count == 3
+                  && NotchHoverAction.peek.title == "Peek (wider)")
+
+            func expand(_ action: NotchHoverAction = .expand, collapsed: Bool = true, drop: Bool = false,
+                        rec: Bool = false, locked: Bool = false, held: Bool = false) -> Bool {
+                HoverIntent.shouldExpand(action: action, isCollapsed: collapsed, dropDownShowing: drop,
+                                         recordingOwnsNotch: rec, screenLocked: locked, mouseButtonHeld: held)
+            }
+            check("HoverIntent.shouldExpand: only in .expand mode on a quiet collapsed notch",
+                  expand() && !expand(.peek) && !expand(.off) && !expand(collapsed: false))
+            check("HoverIntent.shouldExpand blocked by drop-downs, recording, locked screen, held button",
+                  !expand(drop: true) && !expand(rec: true) && !expand(locked: true) && !expand(held: true))
+            check("HoverIntent timing: intent delay 0.2 s < grace 0.4 s",
+                  HoverIntent.expandDelay >= 0.18 && HoverIntent.expandDelay <= 0.22 && HoverIntent.collapseGrace == 0.4)
+            check("shouldAutoCollapse: hover-opened + not interacted + pointer away only",
+                  HoverIntent.shouldAutoCollapse(openedByHover: true, interacted: false, pointerInside: false)
+                  && !HoverIntent.shouldAutoCollapse(openedByHover: true, interacted: false, pointerInside: true)
+                  && !HoverIntent.shouldAutoCollapse(openedByHover: true, interacted: true, pointerInside: false)
+                  && !HoverIntent.shouldAutoCollapse(openedByHover: false, interacted: false, pointerInside: false))
+            check("Music hover opens the card unless off / unavailable / already open / dragging",
+                  HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: true, cardOpen: false, mouseButtonHeld: false)
+                  && HoverIntent.shouldOpenMusicCard(action: .peek, musicAvailable: true, cardOpen: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .off, musicAvailable: true, cardOpen: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: false, cardOpen: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: true, cardOpen: true, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: true, cardOpen: false, mouseButtonHeld: true))
+            check("Music card auto-close: hover-opened, pointer away, no button held; click-pinned never",
+                  HoverIntent.shouldAutoCloseMusicCard(openedByHover: true, pointerInside: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldAutoCloseMusicCard(openedByHover: true, pointerInside: true, mouseButtonHeld: false)
+                  && !HoverIntent.shouldAutoCloseMusicCard(openedByHover: true, pointerInside: false, mouseButtonHeld: true)
+                  && !HoverIntent.shouldAutoCloseMusicCard(openedByHover: false, pointerInside: false, mouseButtonHeld: false))
+        }
+        // ===== end v1.10 hover tests =====
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

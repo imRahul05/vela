@@ -216,6 +216,7 @@ private struct SetupPermissionsView: View {
 
                         VStack(spacing: 5) {
                             ShortcutHintRow(keys: "⌃⌥Space", action: "Open / close Vela Hub (or un-hide Notch)")
+                            ShortcutHintRow(keys: "Hover notch", action: "Opens the hub (change under On Hover: Expand / Peek / Off)")
                             ShortcutHintRow(keys: "← / → · Swipe", action: "Switch tabs (two-finger swipe or arrow keys)")
                             ShortcutHintRow(keys: "⌘1 … ⌘7", action: "Jump directly to any tab (⌘[ / ⌘] also work)")
                             ShortcutHintRow(keys: "⌘↩ / ⌘⌫", action: "Allow or Deny a live permission banner")

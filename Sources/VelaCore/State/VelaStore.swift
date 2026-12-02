@@ -40,10 +40,14 @@ public final class VelaStore {
     public var hapticsEnabled: Bool = true {
         didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "vela.haptics.enabled") }
     }
-    /// Pointer rests on the collapsed notch -> show the most relevant line without expanding.
-    public var hoverPeekEnabled: Bool = true {
-        didSet { UserDefaults.standard.set(hoverPeekEnabled, forKey: "vela.notch.hoverPeekEnabled") }
+    /// What hovering the collapsed notch does (see `NotchHoverAction`); migrates the old Hover Peek toggle on load.
+    public var hoverAction: NotchHoverAction = .expand {
+        didSet { UserDefaults.standard.set(hoverAction.rawValue, forKey: NotchHoverAction.defaultsKey) }
     }
+    /// Transient hover-open state (never persisted). Set by the notch view, cleared when the hub / card closes.
+    public var hubOpenedByHover = false
+    public var hubInteracted = false
+    public var nowPlayingOpenedByHover = false
     private var alertSnooze = AlertSnooze()
     public var botMotionEnabled: Bool = true {
         didSet {
@@ -1990,9 +1994,7 @@ public final class VelaStore {
         if defaults.object(forKey: "vela.haptics.enabled") != nil {
             self.hapticsEnabled = defaults.bool(forKey: "vela.haptics.enabled")
         }
-        if defaults.object(forKey: "vela.notch.hoverPeekEnabled") != nil {
-            self.hoverPeekEnabled = defaults.bool(forKey: "vela.notch.hoverPeekEnabled")
-        }
+        self.hoverAction = NotchHoverAction.load(from: defaults)
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")
         }

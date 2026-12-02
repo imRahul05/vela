@@ -608,10 +608,27 @@ struct HubAppearanceDrawer: View {
                 store.hapticsEnabled.toggle()
                 if store.hapticsEnabled { VelaHaptics.expandCollapse() }
             }
-            feelToggle("Hover Peek", symbol: "eye", isOn: store.hoverPeekEnabled) {
-                store.hoverPeekEnabled.toggle()
+            Spacer(minLength: 0)
+        }
+        HStack(spacing: 6) {
+            Text("On Hover")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
+                .frame(width: 42, alignment: .leading)
+            ForEach(NotchHoverAction.allCases) { action in
+                feelToggle(action.title, symbol: Self.hoverSymbol(action), isOn: store.hoverAction == action) {
+                    store.hoverAction = action
+                }
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private static func hoverSymbol(_ action: NotchHoverAction) -> String {
+        switch action {
+        case .expand: "arrow.up.left.and.arrow.down.right"
+        case .peek: "eye"
+        case .off: "nosign"
         }
     }
 
