@@ -3,6 +3,42 @@ import VelaCore
 
 // Extracted from NotchRootView so each part reads only the store properties it needs in its own body.
 
+extension BatteryLevel {
+    var color: Color { Color(hex: self == .good ? "#34D399" : (self == .medium ? "#FBBF24" : "#F87171")) }
+}
+
+/// Bluetooth device battery chips for the hub header (lowest first); hides entirely when none report.
+struct HubBatteryChips: View {
+    let devices: [StatsBluetoothDevice]
+
+    private func chips(_ n: Int) -> some View {
+        HStack(spacing: 5) {
+            ForEach(StatsBluetoothDevice.headerSelection(devices, limit: n)) { d in
+                HStack(spacing: 2.5) {
+                    Image(systemName: d.symbol).font(.system(size: 9))
+                    Text("\(d.percent)%").font(.system(size: 9.5, weight: .semibold, design: .rounded)).monospacedDigit()
+                }
+                .foregroundStyle(d.level.color)
+                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                .background(d.level.color.opacity(0.14), in: Capsule())
+                .help("\(d.name): \(d.percent)%")
+                .velaA11y(label: d.name, value: "\(d.percent) percent")
+            }
+        }
+    }
+
+    var body: some View {
+        if !devices.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                chips(3).fixedSize()
+                chips(2).fixedSize()
+                chips(1).fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+    }
+}
+
 struct HubHeaderRightWing: View {
     let store: VelaStore
     let displayManager: DisplayManager
@@ -69,58 +105,44 @@ struct HubHeaderRightWing: View {
 
     @ViewBuilder
     private var hubAppearanceButton: some View {
-        Button {
-            withAnimation(morphSpring) {
-                store.toggleInlineDrawer(.appearance)
-            }
-        } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF") : .white.opacity(0.62))
-                .frame(width: 24, height: 24)
-                .background(
-                    (store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF").opacity(0.18) : Color.white.opacity(0.08)),
-                    in: Circle()
-                )
-                .contentShape(Circle())
+        stateButton("slider.horizontal.3", tint: store.activeInlineDrawer == .appearance ? Color(hex: "#6EA8FF") : nil) {
+            withAnimation(morphSpring) { store.toggleInlineDrawer(.appearance) }
         }
-        .buttonStyle(.plain)
         .velaA11y(label: "Appearance and settings", value: store.activeInlineDrawer == .appearance ? "Open" : "Closed")
         .help("Notch Size, Shape & Quick Guide")
     }
 
-    @ViewBuilder
-    private var hubDNDButton: some View {
-        Button {
-            store.isDoNotDisturb.toggle()
-        } label: {
-            Image(systemName: store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(store.isDoNotDisturb ? Color(hex: "#FBBF24") : .white.opacity(0.6))
+    /// Round icon button whose tint + filled glass background make its on/off state obvious.
+    private func stateButton(_ symbol: String, tint: Color?, size: CGFloat = 10, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(tint ?? .white.opacity(0.6))
                 .frame(width: 24, height: 24)
-                .background(Color.white.opacity(0.08), in: Circle())
+                .background(tint.map { $0.opacity(0.2) } ?? Color.white.opacity(0.08), in: Circle())
+                .overlay(Circle().strokeBorder((tint ?? .clear).opacity(0.45), lineWidth: 0.75))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var hubDNDButton: some View {
+        // Alerts on = green bell; muted (Do Not Disturb) = red slashed bell.
+        stateButton(store.isDoNotDisturb ? "bell.slash.fill" : "bell.fill",
+                    tint: Color(hex: store.isDoNotDisturb ? "#F87171" : "#34D399")) {
+            store.isDoNotDisturb.toggle()
+        }
         .velaA11y(label: "Do Not Disturb", value: store.isDoNotDisturb ? "On" : "Off")
-        .help(store.isDoNotDisturb ? "Resume Alerts" : "Pause Alerts (Do Not Disturb)")
+        .help(store.isDoNotDisturb ? "Alerts paused — click to resume" : "Alerts on — click to pause (Do Not Disturb)")
     }
 
     @ViewBuilder
     private var hubHideButton: some View {
-        Button {
-            store.hideNotch()
-        } label: {
-            Image(systemName: "eye.slash.fill")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.white.opacity(0.58))
-                .frame(width: 24, height: 24)
-                .background(Color.white.opacity(0.08), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .velaA11y(label: "Hide notch")
-        .help("Hide Notch (Vela stays running in Menu Bar)")
+        // The hub is only reachable while the notch is visible, so show "visible" (eye); clicking ghosts it.
+        stateButton("eye.fill", tint: Color(hex: "#FB923C"), size: 9.5) { store.hideNotch() }
+            .velaA11y(label: "Hide notch", value: "Visible")
+            .help("Notch visible — click to hide (Vela stays running in Menu Bar)")
     }
 
     @ViewBuilder
@@ -606,9 +628,12 @@ struct HubAppearanceDrawer: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.5))
                 .frame(width: 42, alignment: .leading)
-            feelToggle("Haptic Feedback", symbol: "hand.tap", isOn: store.hapticsEnabled) {
+            feelToggle("Haptic Feedback", symbol: "hand.tap", isOn: store.hapticsEnabled, tint: "#34D399") {
                 store.hapticsEnabled.toggle()
                 if store.hapticsEnabled { VelaHaptics.expandCollapse() }
+            }
+            feelToggle("Device batteries in header", symbol: "battery.75percent", isOn: store.showHeaderBatteries, tint: "#34D399") {
+                store.showHeaderBatteries.toggle()
             }
             Spacer(minLength: 0)
         }
@@ -674,7 +699,7 @@ struct HubAppearanceDrawer: View {
         }
     }
 
-    private func feelToggle(_ title: String, symbol: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func feelToggle(_ title: String, symbol: String, isOn: Bool, tint: String = "#6EA8FF", action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
@@ -685,8 +710,8 @@ struct HubAppearanceDrawer: View {
             .foregroundStyle(isOn ? .white : .white.opacity(0.65))
             .padding(.horizontal, 9)
             .padding(.vertical, 4.5)
-            .background(isOn ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06), in: Capsule())
-            .overlay(Capsule().strokeBorder(isOn ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75))
+            .background(isOn ? Color(hex: tint).opacity(0.24) : Color.white.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(isOn ? Color(hex: tint).opacity(0.55) : Color.clear, lineWidth: 0.75))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

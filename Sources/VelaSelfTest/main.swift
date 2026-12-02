@@ -1419,6 +1419,46 @@ struct VelaSelfTest {
         }
         // ===== end v1.10 System Stats tests =====
 
+        // ===== v1.10.1 Stats layout, device batteries =====
+        do {
+            let h: [StatsModule: Double] = [.bluetooth: 40, .battery: 70, .cpu: 190, .memory: 200, .gpu: 100, .disk: 150, .network: 190, .sensors: 120]
+            let (l, r) = StatsLayout.columns(order: StatsLayout.defaultOrder, heights: h)
+            let lh = l.reduce(0) { $0 + h[$1]! }, rh = r.reduce(0) { $0 + h[$1]! }
+            check("Balancer keeps columns within one card height and loses no card", abs(lh - rh) <= 200 && Set(l + r) == Set(StatsModule.allCases) && l.count + r.count == 8)
+            check("Balancer: shorter column gets next card; ties go left", StatsLayout.columns(order: [.cpu, .gpu, .disk], heights: [.cpu: 100, .gpu: 30, .disk: 30]) == ([.cpu], [.gpu, .disk])
+                  && StatsLayout.columns(order: [.cpu], heights: [:]).0 == [.cpu])
+            check("Default order puts Bluetooth and Battery first", Array(StatsLayout.defaultOrder.prefix(2)) == [.bluetooth, .battery] && Set(StatsLayout.defaultOrder).count == 8)
+            check("Sanitize drops unknown/duplicates and appends missing",
+                  StatsLayout.sanitize(["gpu", "bogus", "gpu", "cpu"]) == [.gpu, .cpu] + StatsLayout.defaultOrder.filter { $0 != .gpu && $0 != .cpu }
+                  && StatsLayout.sanitize([]) == StatsLayout.defaultOrder)
+            let o = StatsLayout.defaultOrder
+            check("Move lands before target upwards, after downwards, no-op on self",
+                  StatsLayout.move(.sensors, onto: .bluetooth, in: o).first == .sensors
+                  && StatsLayout.move(.bluetooth, onto: .sensors, in: o).last == .bluetooth
+                  && StatsLayout.move(.cpu, onto: .cpu, in: o) == o && StatsLayout.move(.cpu, onto: .gpu, in: o).count == 8)
+            let suite2 = "vela.stats.layout.\(UUID().uuidString)"
+            let d2 = UserDefaults(suiteName: suite2)!
+            defer { d2.removePersistentDomain(forName: suite2) }
+            var cs = StatsSettings()
+            cs.order = StatsLayout.move(.sensors, onto: .bluetooth, in: cs.order)
+            cs.save(to: d2)
+            check("Card order persists and resets", StatsSettings.load(from: d2).order == cs.order && cs.order != StatsLayout.defaultOrder)
+            d2.set(["order": ["network", "nope"]], forKey: StatsSettings.defaultsKey)
+            check("Persisted order with unknown/missing modules is repaired", StatsSettings.load(from: d2).order.count == 8 && StatsSettings.load(from: d2).order.first == .network)
+
+            check("Battery color thresholds", BatteryLevel(percent: 51) == .good && BatteryLevel(percent: 50) == .medium
+                  && BatteryLevel(percent: 20) == .medium && BatteryLevel(percent: 19) == .low && BatteryLevel(percent: 0) == .low && BatteryLevel(percent: 100) == .good)
+            func dev(_ n: String, _ p: Int = 50) -> StatsBluetoothDevice { StatsBluetoothDevice(name: n, percent: p) }
+            check("Device symbols by type", dev("Rahul's Magic Mouse").symbol == "computermouse.fill" && dev("Magic Keyboard").symbol == "keyboard"
+                  && dev("Magic Trackpad").symbol == "rectangle.and.hand.point.up.left" && dev("AirPods Pro").symbol == "airpodspro"
+                  && dev("AirPods").symbol == "airpods" && dev("AirPods Max").symbol == "airpodsmax" && dev("Beats Studio").symbol == "headphones"
+                  && dev("Gadget").symbol == "dot.radiowaves.left.and.right")
+            let sel = StatsBluetoothDevice.headerSelection([dev("A", 80), dev("B", 12), dev("C", 45), dev("D", 12), dev("E", 99)])
+            check("Header chips: lowest first, max 3, name tiebreak", sel.map(\.name) == ["B", "D", "C"] && StatsBluetoothDevice.headerSelection([]).isEmpty)
+            check("Height estimate grows with content", StatsLayout.estimatedHeight(.bluetooth, StatsSnapshot(bluetooth: [dev("A"), dev("B")])) > StatsLayout.estimatedHeight(.bluetooth, StatsSnapshot(bluetooth: [dev("A")])))
+        }
+        // ===== end v1.10.1 tests =====
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

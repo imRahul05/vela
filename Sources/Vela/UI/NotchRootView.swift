@@ -1358,6 +1358,7 @@ struct NotchRootView: View {
                     Text("Vela")
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.94))
+                    HubBatteryChips(devices: store.hubBluetooth)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 16)

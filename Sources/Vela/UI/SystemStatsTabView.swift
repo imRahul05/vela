@@ -106,6 +106,8 @@ private struct UnavailableNote: View {
 struct SystemStatsTabView: View {
     @Bindable var store: VelaStore
     @State private var showSettings = false
+    @State private var dropTarget: StatsModule?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var snap: StatsSnapshot? { store.systemStats }
     private var hist: StatsHistory { snap?.history ?? StatsHistory() }
@@ -127,18 +129,47 @@ struct SystemStatsTabView: View {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 28)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
+                    let cols = columns
                     HStack(alignment: .top, spacing: 8) {
-                        VStack(spacing: 8) { ForEach(columnModules(0), id: \.self) { card(for: $0) } }
-                        VStack(spacing: 8) { ForEach(columnModules(1), id: \.self) { card(for: $0) } }
+                        VStack(spacing: 8) { ForEach(cols.0, id: \.self) { reorderable($0) } }
+                        VStack(spacing: 8) { ForEach(cols.1, id: \.self) { reorderable($0) } }
                     }
                 }
             }
         }
     }
 
-    /// Alternating column split keeps the two columns roughly balanced.
-    private func columnModules(_ col: Int) -> [StatsModule] {
-        StatsModule.allCases.filter { enabled.contains($0) }.enumerated().filter { $0.offset % 2 == col }.map(\.element)
+    /// Height-balanced masonry split of the enabled cards in the user's order.
+    private var columns: ([StatsModule], [StatsModule]) {
+        let order = store.statsSettings.order.filter { enabled.contains($0) }
+        let heights = Dictionary(uniqueKeysWithValues: order.map {
+            ($0, StatsLayout.estimatedHeight($0, snap, publicIP: store.statsSettings.publicIPEnabled))
+        })
+        return StatsLayout.columns(order: order, heights: heights)
+    }
+
+    /// Card with drag-to-reorder: dropping onto another card moves it there; an accent outline marks the drop target.
+    private func reorderable(_ m: StatsModule) -> some View {
+        let order = store.statsSettings.order
+        return card(for: m)
+            .draggable(m.rawValue)
+            .dropDestination(for: String.self) { items, _ in
+                dropTarget = nil
+                guard let raw = items.first, let dragged = StatsModule(rawValue: raw) else { return false }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    store.statsSettings.order = StatsLayout.move(dragged, onto: m, in: order)
+                }
+                return true
+            } isTargeted: { on in
+                if on { dropTarget = m } else if dropTarget == m { dropTarget = nil }
+            }
+            .overlay {
+                if dropTarget == m {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(hex: "#6EA8FF"), lineWidth: 1.5)
+                        .background(Color(hex: "#6EA8FF").opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     private var header: some View {
@@ -150,12 +181,12 @@ struct SystemStatsTabView: View {
             Button { withAnimation(.snappy(duration: 0.18)) { showSettings.toggle() } } label: {
                 Image(systemName: showSettings ? "xmark" : "slider.horizontal.3")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(showSettings ? Color(hex: "#6EA8FF") : .white.opacity(0.75))
                     .frame(width: 26, height: 22)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(showSettings ? Color(hex: "#6EA8FF").opacity(0.2) : Color.white.opacity(0.08), in: Capsule())
             }
             .buttonStyle(.plain)
-            .velaA11y(label: showSettings ? "Close stats settings" : "Stats settings", button: true)
+            .velaA11y(label: "Stats settings", value: showSettings ? "Open" : "Closed", button: true)
         }
     }
 
@@ -308,14 +339,24 @@ struct SystemStatsTabView: View {
     }
 
     private var batteryCard: some View {
-        StatsCard(module: .battery, trailing: snap?.battery?.percent.map { "\($0)%" }, tint: green) {
+        let pct = snap?.battery?.percent
+        let tint = pct.map { BatteryLevel(percent: $0).color } ?? green
+        return StatsCard(module: .battery, trailing: pct.map { "\($0)%" }, tint: tint) {
             if let b = snap?.battery {
-                StatLine(label: "Power source", value: b.onAC ? (b.isCharging ? "AC · Charging" : "AC") : "Battery")
-                if let m = b.minutesRemaining { StatLine(label: b.isCharging ? "Until full" : "Remaining", value: StatsFormat.minutes(m)) }
-                if let h = b.healthPercent { StatLine(label: "Health (max capacity)", value: "\(h)%") }
-                if let c = b.cycleCount { StatLine(label: "Cycles", value: "\(c)") }
-                if let t = b.temperatureC { StatLine(label: "Temperature", value: StatsFormat.temperature(t)) }
-                if let w = b.adapterWatts, b.onAC { StatLine(label: "Adapter", value: "\(w) W") }
+                if let pct {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.1))
+                            Capsule().fill(tint).frame(width: geo.size.width * Double(min(pct, 100)) / 100)
+                        }
+                    }
+                    .frame(height: 3)
+                }
+                let source = b.onAC ? (b.isCharging ? "AC · Charging" : "AC") : "Battery"
+                StatLine(label: source, value: b.minutesRemaining.map { "\(b.isCharging ? "Full in" : "Left") \(StatsFormat.minutes($0))" } ?? (b.adapterWatts.flatMap { b.onAC ? "\($0) W" : nil } ?? ""))
+                let detail = [b.healthPercent.map { "Health \($0)%" }, b.cycleCount.map { "\($0) cycles" }, b.temperatureC.map { StatsFormat.temperature($0) }]
+                    .compactMap { $0 }.joined(separator: " · ")
+                if !detail.isEmpty { Text(detail).font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).lineLimit(1) }
             } else { UnavailableNote(text: "No battery") }
         }
     }
@@ -323,7 +364,17 @@ struct SystemStatsTabView: View {
     private var bluetoothCard: some View {
         StatsCard(module: .bluetooth, tint: blue) {
             if let list = snap?.bluetooth, !list.isEmpty {
-                ForEach(list) { StatLine(label: $0.name, value: "\($0.percent)%") }
+                ForEach(StatsBluetoothDevice.headerSelection(list, limit: 8)) { d in
+                    HStack(spacing: 5) {
+                        Image(systemName: d.symbol).font(.system(size: 10)).foregroundStyle(d.level.color).frame(width: 14)
+                        Text(d.name).lineLimit(1).truncationMode(.tail).foregroundStyle(.white.opacity(0.85))
+                        Spacer(minLength: 4)
+                        Text("\(d.percent)%").font(.system(size: 10.5, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(d.level.color)
+                    }
+                    .font(.system(size: 10))
+                    .help("\(d.name): \(d.percent)%")
+                    .velaA11y(label: d.name, value: "\(d.percent) percent")
+                }
             } else { UnavailableNote(text: "No devices reporting battery") }
         }
     }
@@ -347,6 +398,14 @@ struct SystemStatsTabView: View {
                         }
                         .toggleStyle(.switch).controlSize(.mini)
                     }
+                }
+                HStack {
+                    Text("Drag cards in the Stats tab to reorder them.").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.4))
+                    Spacer()
+                    Button("Reset layout") { store.statsSettings.order = StatsLayout.defaultOrder }
+                        .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(hex: "#6EA8FF"))
+                        .disabled(store.statsSettings.order == StatsLayout.defaultOrder)
+                        .opacity(store.statsSettings.order == StatsLayout.defaultOrder ? 0.4 : 1)
                 }
                 Divider().overlay(Color.white.opacity(0.1))
                 settingToggle("Show one metric in the collapsed notch", on: \.miniIndicatorEnabled)

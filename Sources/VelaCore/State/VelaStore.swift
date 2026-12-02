@@ -6,7 +6,9 @@ import Observation
 @Observable
 public final class VelaStore {
     // MARK: - UI & Notch State
-    public var displayMode: NotchDisplayMode = .collapsed
+    public var displayMode: NotchDisplayMode = .collapsed {
+        didSet { if displayMode != oldValue { syncHubBluetooth() } }
+    }
     public var selectedTab: HubTab = .activity
     public var isDoNotDisturb: Bool = false
     public var isNotchHidden: Bool = false
@@ -204,6 +206,12 @@ public final class VelaStore {
             applyStatsSamplingPlan()
         }
     }
+    /// Bluetooth device batteries shown as chips in the expanded hub header (read only while expanded, independent of the Stats plugin).
+    public var showHeaderBatteries: Bool = true {
+        didSet { UserDefaults.standard.set(showHeaderBatteries, forKey: "vela.header.deviceBatteries"); syncHubBluetooth() }
+    }
+    public private(set) var hubBluetooth: [StatsBluetoothDevice] = []
+    @ObservationIgnored private var hubBluetoothTask: Task<Void, Never>?
     public private(set) var publicIP: String?
     public private(set) var isFetchingPublicIP = false
     @ObservationIgnored private var statsSampler: StatsSampler?
@@ -782,6 +790,28 @@ public final class VelaStore {
             selectedNowPlayingBundleID = nil
             nowPlaying = nil
             nowPlayingStatus = .stopped
+        }
+    }
+
+    // MARK: - Header device batteries (no timer while the hub is collapsed)
+
+    private func syncHubBluetooth() {
+        guard showHeaderBatteries, displayMode == .expandedHub else {
+            hubBluetoothTask?.cancel()
+            hubBluetoothTask = nil
+            if !hubBluetooth.isEmpty { hubBluetooth = [] }
+            return
+        }
+        guard hubBluetoothTask == nil else { return }
+        hubBluetoothTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if self?.isDisplayAsleep != true {
+                    let devices = await Task.detached(priority: .utility) { BluetoothBatteryReader.read() }.value
+                    guard !Task.isCancelled else { return }
+                    self?.hubBluetooth = devices
+                }
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
         }
     }
 
@@ -2127,6 +2157,9 @@ public final class VelaStore {
             self.hapticsEnabled = defaults.bool(forKey: "vela.haptics.enabled")
         }
         self.hoverAction = NotchHoverAction.load(from: defaults)
+        if defaults.object(forKey: "vela.header.deviceBatteries") != nil {
+            self.showHeaderBatteries = defaults.bool(forKey: "vela.header.deviceBatteries")
+        }
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")
         }

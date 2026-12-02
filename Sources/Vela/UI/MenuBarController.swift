@@ -120,6 +120,11 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         hapticItem.state = store.hapticsEnabled ? .on : .off
         menu.addItem(hapticItem)
 
+        let batteriesItem = NSMenuItem(title: "Device Batteries in Header", action: #selector(toggleHeaderBatteries), keyEquivalent: "")
+        batteriesItem.target = self
+        batteriesItem.state = store.showHeaderBatteries ? .on : .off
+        menu.addItem(batteriesItem)
+
         let hoverMenu = NSMenu()
         for action in NotchHoverAction.allCases {
             let item = NSMenuItem(title: action.title, action: #selector(selectHoverAction(_:)), keyEquivalent: "")
@@ -503,6 +508,10 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         store.hapticsEnabled.toggle()
         // Test pulse so the user can feel it right away (only while a finger rests on the trackpad).
         if store.hapticsEnabled { VelaHaptics.expandCollapse() }
+    }
+
+    @objc private func toggleHeaderBatteries() {
+        store.showHeaderBatteries.toggle()
     }
 
     @objc private func selectHoverAction(_ sender: NSMenuItem) {

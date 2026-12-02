@@ -210,6 +210,8 @@ public struct StatsSettings: Equatable, Sendable {
     public var alertsEnabled = false
     /// Privacy: the public IP is only ever fetched when the user taps "Show", and only if this is on.
     public var publicIPEnabled = false
+    /// Card order in the Stats tab (always a full permutation of `StatsModule`).
+    public var order: [StatsModule] = StatsLayout.defaultOrder
 
     public init() {}
 
@@ -223,11 +225,12 @@ public struct StatsSettings: Equatable, Sendable {
         s.miniMetric = (d["metric"] as? String).flatMap(StatsMiniMetric.init(rawValue:)) ?? .cpu
         s.alertsEnabled = d["alerts"] as? Bool ?? false
         s.publicIPEnabled = d["publicIP"] as? Bool ?? false
+        s.order = StatsLayout.sanitize(d["order"] as? [String] ?? [])
         return s
     }
 
     public func save(to defaults: UserDefaults = .standard) {
         defaults.set(["modules": enabledModules.map(\.rawValue).sorted(), "mini": miniIndicatorEnabled, "metric": miniMetric.rawValue,
-                      "alerts": alertsEnabled, "publicIP": publicIPEnabled] as [String: Any], forKey: Self.defaultsKey)
+                      "alerts": alertsEnabled, "publicIP": publicIPEnabled, "order": order.map(\.rawValue)] as [String: Any], forKey: Self.defaultsKey)
     }
 }

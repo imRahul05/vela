@@ -126,6 +126,7 @@ public struct StatsBluetoothDevice: Sendable, Identifiable {
     public var id: String { name }
     public let name: String
     public let percent: Int
+    public init(name: String, percent: Int) { self.name = name; self.percent = percent }
 }
 
 public struct StatsHistory: Sendable {
