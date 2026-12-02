@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-public struct ListeningPort: Identifiable, Codable, Sendable, Equatable {
+public struct ListeningPort: Identifiable, Decodable, Sendable, Equatable {
     public let id: String
     public let port: Int
     public let pid: Int32

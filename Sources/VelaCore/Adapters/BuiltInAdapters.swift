@@ -78,7 +78,7 @@ public struct ClaudeCodeAdapter: AgentAdapter {
         )
     }
 
-    private struct ClaudeHookPayload: Codable {
+    private struct ClaudeHookPayload: Decodable {
         let session_id: String?
         let hook_event_name: String?
         let notification_type: String?
@@ -252,7 +252,7 @@ public struct AntigravityAdapter: AgentAdapter {
         )
     }
 
-    private struct AntigravityHookPayload: Codable {
+    private struct AntigravityHookPayload: Decodable {
         let conversationId: String?
         let parentConversationId: String?
         let rootConversationId: String?
@@ -446,7 +446,7 @@ public struct CodexAdapter: AgentAdapter {
         )
     }
 
-    private struct CodexNotifyPayload: Codable {
+    private struct CodexNotifyPayload: Decodable {
         let type: String?
         let threadId: String?
         let lastAssistantMessage: String?

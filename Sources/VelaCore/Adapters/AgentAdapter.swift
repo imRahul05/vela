@@ -47,7 +47,7 @@ public struct AdapterDescriptor: Codable, Identifiable, Sendable, Equatable {
 }
 
 /// Standard incoming JSON payload accepted by `POST /event` across all adapters.
-public struct GenericEventPayload: Codable, Sendable {
+public struct GenericEventPayload: Decodable, Sendable {
     public let adapter: String?
     public let source: String?
     public let sessionId: String?

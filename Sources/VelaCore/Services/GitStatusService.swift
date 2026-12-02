@@ -14,7 +14,7 @@ public enum GitCICheckState: String, Codable, Sendable, Equatable {
     case none
 }
 
-public struct GitPRSummary: Identifiable, Codable, Sendable, Equatable {
+public struct GitPRSummary: Identifiable, Decodable, Sendable, Equatable {
     public let id: String
     public let number: Int
     public let title: String
