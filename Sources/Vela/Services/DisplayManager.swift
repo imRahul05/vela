@@ -39,8 +39,10 @@ public final class DisplayManager {
     }
     public var onDisplayChanged: (() -> Void)?
     /// The display the user explicitly picked. `selectedDisplayId` falls back to the built-in screen while it is
-    /// unplugged, and snaps back to this one as soon as it reconnects.
+    /// unplugged, and snaps back to this one as soon as it reconnects. Saved by display UUID (stable across
+    /// relaunches, reboots and ports, unlike `CGDirectDisplayID`) so the notch stays where the user put it.
     private var preferredDisplayId: CGDirectDisplayID?
+    private static let preferredDisplayKey = "vela.display.preferredUUID"
 
     private var screenObserver: NSObjectProtocol?
 
@@ -79,6 +81,7 @@ public final class DisplayManager {
     public func selectDisplay(_ id: CGDirectDisplayID) {
         guard displays.contains(where: { $0.id == id }) else { return }
         preferredDisplayId = id
+        if let uuid = Self.uuid(of: id) { UserDefaults.standard.set(uuid, forKey: Self.preferredDisplayKey) }
         selectedDisplayId = id
     }
 
@@ -108,6 +111,12 @@ public final class DisplayManager {
 
         self.displays = options
 
+        // Resolve the saved choice to this session's display id (ids can change between launches and reconnects).
+        if let saved = UserDefaults.standard.string(forKey: Self.preferredDisplayKey),
+           let match = options.first(where: { Self.uuid(of: $0.id) == saved }) {
+            preferredDisplayId = match.id
+        }
+
         // Use the user's chosen display whenever it is connected (re-attaching after a reconnect); otherwise
         // fall back to Built-in / first screen without forgetting the preference.
         if let preferred = preferredDisplayId, options.contains(where: { $0.id == preferred }) {
@@ -117,6 +126,11 @@ public final class DisplayManager {
         } else {
             selectedDisplayId = options.first(where: { $0.isBuiltIn })?.id ?? options.first?.id
         }
+    }
+
+    private static func uuid(of id: CGDirectDisplayID) -> String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
     }
 
     private static func displayID(for screen: NSScreen) -> CGDirectDisplayID {
