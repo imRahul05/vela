@@ -118,18 +118,47 @@ jobs:
           JSON
           cat build/vela-meta.json
 
-      - name: Publish GitHub Release
+      # Notes come from CHANGELOG.md (falls back to merged-PR notes, then GitHub's auto notes).
+      - name: Build release notes
+        id: notes
         if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if ./scripts/release-notes.sh "${{ steps.meta.outputs.tag }}" build/vela-meta.json; then
+            cat build/release-notes.md
+            echo "have_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "have_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAVE_NOTES: ${{ steps.notes.outputs.have_notes }}
+        run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          if [ "$HAVE_NOTES" = "true" ]; then
+            NOTES_ARGS=(--notes-file build/release-notes.md)
+          else
+            NOTES_ARGS=(--generate-notes)
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/Vela.dmg build/Vela.dmg.sha256 build/vela-meta.json --clobber
+            [ "$HAVE_NOTES" = "true" ] && gh release edit "$TAG" --notes-file build/release-notes.md
           else
             gh release create "$TAG" build/Vela.dmg build/Vela.dmg.sha256 build/vela-meta.json \
               --target "${{ github.sha }}" \
               --title "Vela $TAG" \
               --discussion-category "Announcements" \
-              --generate-notes
+              "${NOTES_ARGS[@]}"
           fi
+
+      # `gh release create --discussion-category` only fires for brand-new releases. This makes sure
+      # every release has an Announcements post (never fails the release).
+      - name: Ensure Announcements discussion
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/ensure-discussion.sh "${{ steps.meta.outputs.tag }}"

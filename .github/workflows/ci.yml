@@ -36,7 +36,7 @@ jobs:
           CHANGED="$(git diff --name-only "$BASE_SHA"..."$HEAD_SHA")"
           echo "Changed files:"
           echo "$CHANGED"
-          if echo "$CHANGED" | grep -Eq '^(Package\.swift|Sources/|Resources/|scripts/|Helpers/|\.github/workflows/ci\.yml$)'; then
+          if echo "$CHANGED" | grep -Eq '^(Package\.swift|Sources/|Resources/|scripts/|Helpers/|CHANGELOG\.md$|\.github/workflows/ci\.yml$)'; then
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
             echo "No app files changed; the macOS build is skipped."
@@ -51,6 +51,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # A version bump in Info.plist must come with a CHANGELOG.md section.
+      - name: Check changelog
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          python3 -I scripts/changelog.py selftest
+          python3 -I scripts/changelog.py check --base "origin/${{ github.base_ref }}"
 
       - name: Cache SwiftPM build artifacts
         uses: actions/cache@v4
