@@ -1,0 +1,127 @@
+name: Bug report
+description: Something in Vela isn't working the way it should
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. A few details here save a lot of back-and-forth.
+
+        **Please don't paste API keys, tokens, meeting transcripts or clipboard contents.** Blur or remove anything private from logs and screenshots.
+
+        Not sure it's a bug? Ask in [Discussions](https://github.com/imRahul05/vela/discussions) instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: Vela version
+      description: "Run this in Terminal: `defaults read /Applications/Vela.app/Contents/Info CFBundleShortVersionString`"
+      placeholder: "1.9.0"
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+      description: Apple menu → About This Mac
+      placeholder: "macOS 26.1, MacBook Pro 14-inch (M3 Pro)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: display
+    attributes:
+      label: Where does the notch appear?
+      options:
+        - Built-in display with a camera notch
+        - Built-in display without a notch
+        - External display
+        - More than one display
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of Vela?
+      options:
+        - Notch / hub / menu bar
+        - Agent alerts and approvals
+        - Agent Handoff
+        - Universal Dictation
+        - Meeting Transcriber
+        - Now Playing
+        - Smart Clipboard
+        - Mac & Dev Cleaner
+        - Phone Companion
+        - Focus Timer
+        - GitHub PR & CI watcher
+        - Local Dev Ports
+        - Setup, install or self-update
+        - Something else
+    validations:
+      required: true
+
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent or tool is involved, if any?
+      options:
+        - None / not related to an agent
+        - Claude Code
+        - Antigravity
+        - Codex
+        - OpenCode
+        - Cursor
+        - A custom JSON adapter or vela-notify
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the notch
+        2. Click …
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash report (if Vela quit unexpectedly)
+      description: Drag in the newest file from `~/Library/Logs/DiagnosticReports/` whose name starts with `Vela-` (it ends in `.ips`). This is usually the fastest way to find the cause.
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or a screen recording
+      description: Especially helpful for anything visual, like layout glitches or animation problems.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched existing issues and didn't find this one.
+          required: true
+        - label: I'm on the latest release, or I've said which version I'm on above.
+          required: true

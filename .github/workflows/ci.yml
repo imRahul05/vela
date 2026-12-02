@@ -1,24 +1,52 @@
 name: CI
 
+# No `paths:` filter on purpose. Branch protection requires the check named
+# "Build & Test Vela (macOS)". If the whole workflow is skipped by a paths filter,
+# that check never reports and a docs-only PR can never merge. Instead the cheap
+# `changes` job decides, and the macOS job is skipped (which counts as passing).
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'Package.swift'
-      - 'Sources/**'
-      - 'Resources/**'
-      - 'scripts/**'
-      - '.github/workflows/ci.yml'
 
 concurrency:
   group: ci-pr-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect app changes
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Did anything that goes into the app change?
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          CHANGED="$(git diff --name-only "$BASE_SHA"..."$HEAD_SHA")"
+          echo "Changed files:"
+          echo "$CHANGED"
+          if echo "$CHANGED" | grep -Eq '^(Package\.swift|Sources/|Resources/|scripts/|Helpers/|\.github/workflows/ci\.yml$)'; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No app files changed; the macOS build is skipped."
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
   macos-build-and-test:
     name: Build & Test Vela (macOS)
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: github.event.pull_request.draft == false && needs.changes.outputs.app == 'true'
     runs-on: macos-26
     steps:
       - name: Checkout repository
