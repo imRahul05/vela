@@ -1508,6 +1508,32 @@ struct VelaSelfTest {
         }
         // ===== end Vela self-usage card =====
 
+        // ===== v1.10.1 Antigravity plugin hooks =====
+        do {
+            let home = FileManager.default.temporaryDirectory.appendingPathComponent("vela-ag-\(UUID().uuidString)")
+            let fm = FileManager.default
+            try? fm.createDirectory(at: home.appendingPathComponent(".gemini/config"), withIntermediateDirectories: true)
+            // A foreign hook group in the legacy file must survive connect + disconnect.
+            let legacy = home.appendingPathComponent(".gemini/config/hooks.json")
+            try? Data(#"{"other-tool":{"Stop":[]}}"#.utf8).write(to: legacy)
+            let ag = AntigravityIntegration(homeDirectory: home)
+            try? ag.connect()
+            let pluginJSON = ag.pluginDir.appendingPathComponent("plugin.json")
+            let pluginHooks = ag.pluginDir.appendingPathComponent("hooks.json")
+            let hooksText = (try? String(contentsOf: pluginHooks, encoding: .utf8)) ?? ""
+            check("Antigravity connect installs vela-notch plugin (plugin.json + root hooks.json)",
+                  fm.fileExists(atPath: pluginJSON.path) && hooksText.contains("PreInvocation") && hooksText.contains("X-Vela-Adapter: antigravity"))
+            check("Antigravity plugin up to date right after connect", ag.isConnected() && !ag.needsUpgrade())
+            try? fm.removeItem(at: ag.pluginDir)
+            check("Missing plugin (pre-1.10.1 install) triggers upgrade", ag.needsUpgrade())
+            try? ag.disconnect()
+            let legacyText = (try? String(contentsOf: legacy, encoding: .utf8)) ?? ""
+            check("Antigravity disconnect removes plugin and keeps foreign hooks",
+                  !fm.fileExists(atPath: ag.pluginDir.path) && !ag.isConnected() && legacyText.contains("other-tool"))
+            try? fm.removeItem(at: home)
+        }
+        // ===== end v1.10.1 tests =====
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

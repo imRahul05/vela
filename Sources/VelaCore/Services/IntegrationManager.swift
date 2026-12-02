@@ -195,7 +195,10 @@ public struct ClaudeCodeIntegration: AgentIntegration {
     }
 }
 
-/// Non-destructive, idempotent integration for Antigravity App, CLI, and IDE (`~/.gemini/config/hooks.json`).
+/// Non-destructive, idempotent integration for Antigravity App, CLI, and IDE.
+/// Antigravity 2.37+ only runs hooks shipped inside a plugin (`~/.gemini/config/plugins/<name>/hooks.json`, next to a
+/// `plugin.json`), so Vela installs a small `vela-notch` plugin. The legacy `~/.gemini/config/hooks.json` entry is kept
+/// for older Antigravity versions.
 public struct AntigravityIntegration: AgentIntegration {
     public let id = "antigravity"
     public let displayName = "Antigravity"
@@ -211,6 +214,42 @@ public struct AntigravityIntegration: AgentIntegration {
         self.geminiRootDir = homeDirectory.appendingPathComponent(".gemini", isDirectory: true)
         self.geminiConfigDir = geminiRootDir.appendingPathComponent("config", isDirectory: true)
         self.configFileURL = geminiConfigDir.appendingPathComponent("hooks.json")
+        self.pluginDir = geminiConfigDir.appendingPathComponent("plugins/vela-notch", isDirectory: true)
+    }
+
+    /// `~/.gemini/config/plugins/vela-notch` (plugin.json + hooks.json at the plugin root).
+    public let pluginDir: URL
+
+    private static var hookGroups: [String: Any] {
+        let handler: [String: Any] = ["type": "command", "command": command, "timeout": 3]
+        return [hookKey: ["PreInvocation": [handler], "Stop": [handler]]]
+    }
+
+    private static var pluginManifest: [String: Any] { [
+        "name": "vela-notch",
+        "displayName": "Vela Notch Alerts",
+        "version": "1.0.0",
+        "description": "Sends Antigravity working / finished events to the Vela notch app on this Mac (http://127.0.0.1:7878). Managed by Vela."
+    ] }
+
+    private static func json(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// True when the plugin is missing or its hooks differ from what this Vela version writes.
+    public func needsUpgrade() -> Bool {
+        guard isConnected() else { return false }
+        let hooksURL = pluginDir.appendingPathComponent("hooks.json")
+        guard FileManager.default.fileExists(atPath: pluginDir.appendingPathComponent("plugin.json").path),
+              let data = try? Data(contentsOf: hooksURL),
+              let current = try? JSONSerialization.jsonObject(with: data) as? NSDictionary else { return true }
+        return !current.isEqual(to: Self.hookGroups)
+    }
+
+    private func writePlugin() throws {
+        try FileManager.default.createDirectory(at: pluginDir, withIntermediateDirectories: true)
+        try Self.json(Self.pluginManifest).write(to: pluginDir.appendingPathComponent("plugin.json"), options: .atomic)
+        try Self.json(Self.hookGroups).write(to: pluginDir.appendingPathComponent("hooks.json"), options: .atomic)
     }
 
     public func isInstalled() -> Bool {
@@ -247,6 +286,7 @@ public struct AntigravityIntegration: AgentIntegration {
 
         let output = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
         try output.write(to: configFileURL, options: .atomic)
+        try writePlugin()
     }
 
     public func disconnect() throws {
@@ -257,6 +297,10 @@ public struct AntigravityIntegration: AgentIntegration {
         root.removeValue(forKey: Self.hookKey)
         let output = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
         try output.write(to: configFileURL, options: .atomic)
+        // Only remove the folder Vela owns.
+        if FileManager.default.fileExists(atPath: pluginDir.path) {
+            try FileManager.default.removeItem(at: pluginDir)
+        }
     }
 }
 
