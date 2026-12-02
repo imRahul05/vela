@@ -2,7 +2,7 @@
 
 **Your MacBook notch, upgraded for AI workflows.**
 
-Vela is a **`1.8 MB` DMG (`4.7 MB` installed)** native Swift 6 + SwiftUI macOS notch companion built for Apple Silicon. It auto-connects to **Claude Code**, **Antigravity**, **Codex**, **OpenCode**, **Cursor**, and custom JSON adapters, launches any installed browser, uses optional on-device **Apple Intelligence** (`FoundationModels`), and expands with **13 opt-in plugins** you can install or remove in one click with 0% CPU when off.
+Vela is a **`1.7 MB` DMG (`4.5 MB` installed)** native Swift 6 + SwiftUI macOS notch companion built for Apple Silicon. It auto-connects to **Claude Code**, **Antigravity**, **Codex**, **OpenCode**, **Cursor**, and custom JSON adapters, launches any installed browser, uses optional on-device **Apple Intelligence** (`FoundationModels`), and expands with **13 opt-in plugins** you can install or remove in one click with 0% CPU when off.
 
 ---
 
