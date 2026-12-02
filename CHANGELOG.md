@@ -12,7 +12,7 @@ are built from the matching section of this file.
 ### Added
 - **Guided first launch.** Vela is not notarized yet, so macOS shows "Vela.app Not Opened" the first time. The DMG now opens as a designed window with a drag-to-Applications arrow and a short first-launch guide (Done, Privacy & Security, Open Anyway), and the same steps, plus a Terminal alternative, are in the README and every release's notes.
 
-## [1.10.1] - Unreleased
+## [1.10.1] - 2026-12-02
 
 ### Fixed
 - **Antigravity alerts work again on Antigravity 2.37+.** Antigravity 2.37 only runs hooks that ship inside a plugin, so the hooks Vela wrote to `~/.gemini/config/hooks.json` stopped firing: no blue bot while Antigravity worked and no alert when it finished. Vela now installs a small `vela-notch` Antigravity plugin (`~/.gemini/config/plugins/vela-notch/`) with the same hooks, keeps the old entry for earlier Antigravity versions, adds the plugin automatically for existing users on launch, and removes it when you disconnect Antigravity.
