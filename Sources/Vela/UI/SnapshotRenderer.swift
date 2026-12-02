@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import SwiftUI
 import VelaCore
@@ -155,3 +156,4 @@ enum SnapshotRenderer {
         try? png.write(to: url, options: .atomic)
     }
 }
+#endif

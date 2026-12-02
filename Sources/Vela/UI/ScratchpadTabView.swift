@@ -34,16 +34,12 @@ struct ScratchpadTabView: View {
                     Text("Save")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(Color.white, in: Capsule())
+                        .capsuleFill(Color.white, h: 10, v: 4.5)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.scratchpadDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .roundedFill(Color.white.opacity(0.07), radius: 10, h: 10, v: 6)
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
@@ -106,9 +102,7 @@ struct ScratchpadTabView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .roundedFill(Color.white.opacity(0.05), radius: 10, h: 10, v: 7)
                         }
                     }
                 }

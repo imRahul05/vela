@@ -27,6 +27,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         installAppIcon()
         installStandardEditMenu()
 
+        #if DEBUG
         if let idx = CommandLine.arguments.firstIndex(of: "--render-previews"),
            CommandLine.arguments.indices.contains(idx + 1) {
             let outURL = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
@@ -34,6 +35,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        #endif
 
         let store = VelaStore()
         let displayManager = DisplayManager()

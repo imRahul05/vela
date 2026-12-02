@@ -25,9 +25,7 @@ struct PortsTabView: View {
                         .font(.system(size: 10.5, weight: .medium))
                 }
                 .foregroundStyle(.white.opacity(0.75))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.08), in: Capsule())
+                .capsuleFill(Color.white.opacity(0.08), h: 8, v: 3.5)
             }
             .buttonStyle(.plain)
         }
@@ -62,9 +60,7 @@ struct PortsTabView: View {
                 Text("Open")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.white, in: Capsule())
+                    .capsuleFill(Color.white, h: 9, v: 4)
             }
             .buttonStyle(.plain)
 
@@ -80,9 +76,7 @@ struct PortsTabView: View {
             .buttonStyle(.plain)
             .help("Stop PID \(item.pid)")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .roundedFill(Color.white.opacity(0.05), radius: 10, h: 10, v: 7)
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.75)

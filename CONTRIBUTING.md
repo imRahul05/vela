@@ -81,6 +81,7 @@ UI-only changes can't be covered this way. In that case, describe how you checke
 
 - `main` is protected. Nothing is pushed to it directly; every change goes through a pull request.
 - The macOS build and self-tests run when your PR changes app code (`Sources/`, `Resources/`, `scripts/`, `Helpers/`, `Package.swift`). Docs-only PRs skip the build.
+- Releases: if your PR bumps `CFBundleShortVersionString` in `Resources/Info.plist`, also add a `## [x.y.z] - Unreleased` section to [CHANGELOG.md](CHANGELOG.md) (Added / Changed / Fixed / Performance / Size / CI & Build). CI fails a version bump without one, and the release notes are built from that section. Leave the date as `Unreleased`; the release workflow stamps it.
 - Checks don't run on **Draft** pull requests. Mark it **Ready for review** when you want them to run.
 - On your very first contribution, GitHub asks me to approve the workflow run before it starts. That's normal.
 - All review conversations need to be resolved before merging.

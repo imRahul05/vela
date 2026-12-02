@@ -6,7 +6,9 @@ import Observation
 @Observable
 public final class VelaStore {
     // MARK: - UI & Notch State
-    public var displayMode: NotchDisplayMode = .collapsed
+    public var displayMode: NotchDisplayMode = .collapsed {
+        didSet { if displayMode != oldValue { syncHubBluetooth() } }
+    }
     public var selectedTab: HubTab = .activity
     public var isDoNotDisturb: Bool = false
     public var isNotchHidden: Bool = false
@@ -40,10 +42,14 @@ public final class VelaStore {
     public var hapticsEnabled: Bool = true {
         didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "vela.haptics.enabled") }
     }
-    /// Pointer rests on the collapsed notch -> show the most relevant line without expanding.
-    public var hoverPeekEnabled: Bool = true {
-        didSet { UserDefaults.standard.set(hoverPeekEnabled, forKey: "vela.notch.hoverPeekEnabled") }
+    /// What hovering the collapsed notch does (see `NotchHoverAction`); migrates the old Hover Peek toggle on load.
+    public var hoverAction: NotchHoverAction = .expand {
+        didSet { UserDefaults.standard.set(hoverAction.rawValue, forKey: NotchHoverAction.defaultsKey) }
     }
+    /// Transient hover-open state (never persisted). Set by the notch view, cleared when the hub / card closes.
+    public var hubOpenedByHover = false
+    public var hubInteracted = false
+    public var nowPlayingOpenedByHover = false
     private var alertSnooze = AlertSnooze()
     public var botMotionEnabled: Bool = true {
         didSet {
@@ -188,6 +194,35 @@ public final class VelaStore {
     public private(set) var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     public private(set) var listeningPorts: [ListeningPort] = []
     public private(set) var isScanningPorts: Bool = false
+
+    // MARK: System Stats plugin state (sampling policy lives in `StatsSamplingPolicy`)
+    /// Latest immutable sample; nil until the first tick after install / while nothing is visible for a long time.
+    public private(set) var systemStats: StatsSnapshot?
+    public var statsSettings: StatsSettings = .load() {
+        didSet {
+            guard statsSettings != oldValue else { return }
+            statsSettings.save()
+            if !statsSettings.publicIPEnabled { publicIP = nil }
+            applyStatsSamplingPlan()
+        }
+    }
+    /// Bluetooth device batteries shown as chips in the expanded hub header (read only while expanded, independent of the Stats plugin).
+    public var showHeaderBatteries: Bool = true {
+        didSet { UserDefaults.standard.set(showHeaderBatteries, forKey: "vela.header.deviceBatteries"); syncHubBluetooth() }
+    }
+    public private(set) var hubBluetooth: [StatsBluetoothDevice] = []
+    @ObservationIgnored private var hubBluetoothTask: Task<Void, Never>?
+    public private(set) var publicIP: String?
+    public private(set) var isFetchingPublicIP = false
+    /// Stats cards currently scrolled into view (reported by the Stats tab). nil = not reported yet: sample every enabled card.
+    @ObservationIgnored public var statsVisibleModules: Set<StatsModule>? {
+        didSet { if statsVisibleModules != oldValue, isStatsTabVisible { applyStatsSamplingPlan() } }
+    }
+    @ObservationIgnored private var statsSampler: StatsSampler?
+    @ObservationIgnored private var statsAppHidden = false
+    @ObservationIgnored private var statsObservationArmed = false
+    @ObservationIgnored private var statsObserversInstalled = false
+    @ObservationIgnored private var statsAlertLimiter = StatsAlertLimiter()
     public private(set) var scratchpadNotes: [ScratchpadNote] = []
     public var scratchpadDraft: String = ""
     public private(set) var scratchpadFeedback: String?
@@ -397,6 +432,10 @@ public final class VelaStore {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.nowPlayingPluginId })
     }
 
+    public var isStatsPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.statsPluginId })
+    }
+
     public var isDictationPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.dictationPluginId })
     }
@@ -508,6 +547,7 @@ public final class VelaStore {
         if isPortsPluginInstalled { tabs.append(.ports) }
         if isScratchpadPluginInstalled { tabs.append(.notes) }
         if isCleanerPluginInstalled { tabs.append(.clean) }
+        if isStatsPluginInstalled { tabs.append(.stats) }
         return tabs
     }
 
@@ -701,6 +741,7 @@ public final class VelaStore {
         }
 
         syncNowPlayingService()
+        syncSystemStats()
 
         meetingPollTask?.cancel()
         meetingPollTask = nil
@@ -754,6 +795,135 @@ public final class VelaStore {
             nowPlaying = nil
             nowPlayingStatus = .stopped
         }
+    }
+
+    // MARK: - Header device batteries (no timer while the hub is collapsed)
+
+    private func syncHubBluetooth() {
+        guard showHeaderBatteries, displayMode == .expandedHub else {
+            hubBluetoothTask?.cancel()
+            hubBluetoothTask = nil
+            if !hubBluetooth.isEmpty { hubBluetooth = [] }
+            return
+        }
+        guard hubBluetoothTask == nil else { return }
+        hubBluetoothTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if self?.isDisplayAsleep != true {
+                    let devices = await Task.detached(priority: .utility) { BluetoothBatteryReader.read() }.value
+                    guard !Task.isCancelled else { return }
+                    self?.hubBluetooth = devices
+                }
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
+    }
+
+    // MARK: - System Stats (opt-in plugin; timer exists only while something shows stats)
+
+    public var isStatsTabVisible: Bool { displayMode == .expandedHub && selectedTab == .stats }
+
+    /// Collapsed-notch text for the chosen metric, or nil when the indicator is off / not collapsed / no data yet.
+    public var statsMiniText: String? {
+        guard isStatsPluginInstalled, statsSettings.miniIndicatorEnabled, displayMode == .collapsed else { return nil }
+        return statsSettings.miniMetric.text(for: systemStats)
+    }
+
+    private func syncSystemStats() {
+        if isStatsPluginInstalled {
+            installStatsObserversIfNeeded()
+            armStatsObservation()
+            applyStatsSamplingPlan()
+        } else {
+            statsSampler?.apply(plan: nil, modules: [])
+            statsSampler = nil
+            systemStats = nil
+            publicIP = nil
+        }
+    }
+
+    private func installStatsObserversIfNeeded() {
+        guard !statsObserversInstalled else { return }
+        statsObserversInstalled = true
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.statsAppHidden = true; self?.applyStatsSamplingPlan() }
+        }
+        nc.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.statsAppHidden = false; self?.applyStatsSamplingPlan() }
+        }
+    }
+
+    /// Re-evaluates the sampling plan whenever visibility inputs change (observation fires before the change lands, so hop a turn).
+    private func armStatsObservation() {
+        guard !statsObservationArmed else { return }
+        statsObservationArmed = true
+        withObservationTracking {
+            _ = displayMode; _ = selectedTab; _ = isDisplayAsleep; _ = installedPlugins
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.statsObservationArmed = false
+                if self.isStatsPluginInstalled { self.armStatsObservation() }
+                self.applyStatsSamplingPlan()
+            }
+        }
+    }
+
+    private func applyStatsSamplingPlan() {
+        guard isStatsPluginInstalled else { statsSampler?.apply(plan: nil, modules: []); return }
+        let miniShowing = statsSettings.miniIndicatorEnabled && displayMode == .collapsed
+        let plan = StatsSamplingPolicy.plan(
+            installed: true, displayLive: !isDisplayAsleep && !statsAppHidden,
+            tabVisible: isStatsTabVisible, miniIndicatorShowing: miniShowing, alertsEnabled: statsSettings.alertsEnabled,
+            refresh: statsSettings.refresh)
+        var modules: Set<StatsModule> = []
+        if isStatsTabVisible {
+            // Only cards that are enabled AND on screen are sampled; off-screen cards keep their last value.
+            modules = StatsCadence.modulesToSample(enabled: statsSettings.enabledModules, visible: statsVisibleModules)
+        } else {
+            // Only what the indicator and alerts need: sensors/top processes stay off while the tab is hidden.
+            if miniShowing {
+                switch statsSettings.miniMetric {
+                case .cpu: modules.insert(.cpu)
+                case .memory: modules.insert(.memory)
+                case .network: modules.insert(.network)
+                case .temperature: modules.insert(.sensors)
+                }
+            }
+            if statsSettings.alertsEnabled { modules.formUnion([.memory, .disk]) }
+        }
+        if statsSampler == nil {
+            statsSampler = StatsSampler { [weak self] snap in
+                Task { @MainActor in self?.receiveStats(snap) }
+            }
+        }
+        statsSampler?.apply(plan: plan, modules: modules)
+    }
+
+    private func receiveStats(_ snap: StatsSnapshot) {
+        guard isStatsPluginInstalled else { return }
+        systemStats = snap
+        guard statsSettings.alertsEnabled else { return }
+        for kind in StatsAlertEvaluator.conditions(snap) where statsAlertLimiter.shouldFire(kind) {
+            let event = AgentEvent(
+                sessionId: "vela-stats:\(kind.rawValue)",
+                adapterId: "terminal",
+                sourceName: "Vela Stats",
+                status: .needsAttention,
+                title: kind.title,
+                message: "Open the Stats tab for details."
+            )
+            Task { await ingest(event: event) }
+        }
+    }
+
+    /// On demand only (user tapped Show, and opted in). Never polled.
+    public func fetchPublicIP() async {
+        guard statsSettings.publicIPEnabled, !isFetchingPublicIP else { return }
+        isFetchingPublicIP = true
+        publicIP = await StatsPublicIP.fetch()
+        isFetchingPublicIP = false
     }
 
     public func nowPlayingCommand(_ command: NowPlayingCommand) {
@@ -1042,6 +1212,8 @@ public final class VelaStore {
                 handoffStatusMessage = nil
             } else if id == BuiltInPluginTemplates.focusPluginId {
                 stopFocusTimer()
+            } else if id == BuiltInPluginTemplates.statsPluginId {
+                if selectedTab == .stats { selectedTab = .activity }
             }
             syncClipboardWatcher()
             syncPhoneCompanionServer()
@@ -1990,8 +2162,9 @@ public final class VelaStore {
         if defaults.object(forKey: "vela.haptics.enabled") != nil {
             self.hapticsEnabled = defaults.bool(forKey: "vela.haptics.enabled")
         }
-        if defaults.object(forKey: "vela.notch.hoverPeekEnabled") != nil {
-            self.hoverPeekEnabled = defaults.bool(forKey: "vela.notch.hoverPeekEnabled")
+        self.hoverAction = NotchHoverAction.load(from: defaults)
+        if defaults.object(forKey: "vela.header.deviceBatteries") != nil {
+            self.showHeaderBatteries = defaults.bool(forKey: "vela.header.deviceBatteries")
         }
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")

@@ -120,10 +120,22 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         hapticItem.state = store.hapticsEnabled ? .on : .off
         menu.addItem(hapticItem)
 
-        let peekItem = NSMenuItem(title: "Hover Peek", action: #selector(toggleHoverPeek), keyEquivalent: "")
-        peekItem.target = self
-        peekItem.state = store.hoverPeekEnabled ? .on : .off
-        menu.addItem(peekItem)
+        let batteriesItem = NSMenuItem(title: "Device Batteries in Header", action: #selector(toggleHeaderBatteries), keyEquivalent: "")
+        batteriesItem.target = self
+        batteriesItem.state = store.showHeaderBatteries ? .on : .off
+        menu.addItem(batteriesItem)
+
+        let hoverMenu = NSMenu()
+        for action in NotchHoverAction.allCases {
+            let item = NSMenuItem(title: action.title, action: #selector(selectHoverAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action.rawValue
+            item.state = store.hoverAction == action ? .on : .off
+            hoverMenu.addItem(item)
+        }
+        let hoverRoot = NSMenuItem(title: "On Hover", action: nil, keyEquivalent: "")
+        hoverRoot.submenu = hoverMenu
+        menu.addItem(hoverRoot)
 
         let dndItem = NSMenuItem(title: "Do Not Disturb", action: #selector(toggleDND), keyEquivalent: "")
         dndItem.target = self
@@ -411,6 +423,8 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                     store.expand(tab: .meetings)
                 } else if pluginId == BuiltInPluginTemplates.portsPluginId {
                     store.expand(tab: .ports)
+                } else if pluginId == BuiltInPluginTemplates.statsPluginId {
+                    store.expand(tab: .stats)
                 } else if pluginId == BuiltInPluginTemplates.scratchpadPluginId {
                     store.expand(tab: .notes)
                 } else if pluginId == BuiltInPluginTemplates.gitPluginId || pluginId == BuiltInPluginTemplates.handoffPluginId {
@@ -496,8 +510,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         if store.hapticsEnabled { VelaHaptics.expandCollapse() }
     }
 
-    @objc private func toggleHoverPeek() {
-        store.hoverPeekEnabled.toggle()
+    @objc private func toggleHeaderBatteries() {
+        store.showHeaderBatteries.toggle()
+    }
+
+    @objc private func selectHoverAction(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let v = NotchHoverAction(rawValue: raw) {
+            store.hoverAction = v
+        }
     }
 
     @objc private func toggleDND() {

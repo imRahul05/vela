@@ -2,13 +2,15 @@
 
 **Your MacBook notch, upgraded for AI workflows.**
 
-Vela is a **`1.7 MB` DMG (`4.3 MB` installed)** native Swift 6 + SwiftUI macOS notch companion built for Apple Silicon. It auto-connects to **Claude Code**, **Antigravity**, **Codex**, **OpenCode**, **Cursor**, and custom JSON adapters, launches any installed browser, uses optional on-device **Apple Intelligence** (`FoundationModels`), and expands with **12 opt-in plugins** you can install or remove in one click with 0% CPU when off.
+Vela is a **`1.7 MB` DMG (`4.6 MB` installed)** native Swift 6 + SwiftUI macOS notch companion built for Apple Silicon. It auto-connects to **Claude Code**, **Antigravity**, **Codex**, **OpenCode**, **Cursor**, and custom JSON adapters, launches any installed browser, uses optional on-device **Apple Intelligence** (`FoundationModels`), and expands with **13 opt-in plugins** you can install or remove in one click with 0% CPU when off.
 
 ---
 
 ## Download & 1-Click Self-Updates
 
 Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imRahul05/vela/releases/latest), drag **Vela.app** into **Applications**, and press **`⌃⌥Space`** from anywhere. Requires macOS 26 or later on Apple Silicon. Future releases update in 1 click directly from the Notch with fail-closed `CryptoKit` SHA-256 verification.
+
+**What's new:** see the [Changelog](CHANGELOG.md).
 
 **Shortcuts:** `⌃⌥Space` opens the hub · `⌃⌥,` opens Setup · `⌥D` dictates into any app (with the Universal Dictation plugin).
 
@@ -20,13 +22,13 @@ Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imR
 * **Parallel Multi-Agent Alerts & Approvals:** Tracks multiple concurrent chats independently across Claude Code (orange), Antigravity App/CLI/IDE (blue), Codex (green), OpenCode (amber), Cursor (purple), and any custom tool POSTing to `http://127.0.0.1:7878/event` — with interactive `Allow (⌘↩)` / `Deny (⌘⌫)` prompts right in the notch.
 * **Full-Notch Liquid Battery Fill & Low-Battery Alert:** Event-driven `IOKit` power monitoring (0% polling) smoothly fills the entire collapsed notch left-to-right for 4.5s on charger plug-in (with `Fully Charged` / `Charging · Xm left`) and alerts once at `≤ 20%` / `≤ 10%` unplugged.
 * **Zero-Config Agent Hooks:** Detects installed agents on first launch and wires their hooks automatically — no AI or manual setup. Upgrades add new hook events by themselves, keep your own hooks, back up the file first, and respect integrations you turn off. Claude Code subagents, parallel sessions and expired approvals are all handled.
-* **Feels Native:** Trackpad haptics on expand, tab switch and Allow/Deny, a hover peek on the collapsed notch, Reduce Motion support, VoiceOver labels, per-agent turn timers, alert snooze and grouping, and the notch snaps back to your chosen display when it reconnects (Haptics and Hover Peek can be toggled).
+* **Feels Native:** Trackpad haptics on expand, tab switch and Allow/Deny, hover to open the notch (or peek / off), Reduce Motion support, VoiceOver labels, per-agent turn timers, alert snooze and grouping, and the notch snaps back to your chosen display when it reconnects (Haptics and On Hover can be changed).
 * **Sleep & Low-Power Mode Aware:** Automatically pauses background PR/Meeting polling while the screen sleeps and doubles intervals in macOS Low Power Mode.
 * **Multi-Browser Quick Hub & On-Device Apple Intelligence:** Dynamically discovers every installed browser (with an optional Active Tab Peek), handles natural-language commands, and supports Direct Prompt Dispatch & Auto-Mode in the Ask tab.
 
 ---
 
-## 12 Opt-In Plugins (0% CPU When Uninstalled)
+## 13 Opt-In Plugins (0% CPU When Uninstalled)
 
 Install or remove any plugin anytime from the Notch **`+`** button or **Menubar `✦` → Plugins**:
 
@@ -42,6 +44,7 @@ Install or remove any plugin anytime from the Notch **`+`** button or **Menubar 
 10. **Phone Companion** — Instant local Wi-Fi QR dashboard + \$0 5G push alerts via `ntfy.sh`, Telegram Bot, Tailscale, or an end-to-end **AES-256-GCM** encrypted Vercel relay.
 11. **Universal Dictation** — Press `⌥D` to dictate into any app with on-device speech recognition and optional AI polish.
 12. **Now Playing** — Shows what's playing in any app or browser tab (YouTube, Spotify, Music…) as notch wings or a separate bubble, with a Liquid Glass card for play/pause, skip, seek and a switcher when several apps play at once.
+13. **System Stats** — Live CPU (per-core, top processes), GPU, memory pressure, disk, network, temperatures, fans, battery health and Bluetooth device batteries as compact sparkline cards in a **Stats** tab, with an optional collapsed-notch indicator and rate-limited alerts. Samples only while visible; public IP lookup is opt-in.
 
 ---
 

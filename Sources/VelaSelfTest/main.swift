@@ -1287,6 +1287,227 @@ struct VelaSelfTest {
         }
         // ===== end v1.8.1 tests =====
 
+        // ===== v1.10 hover-to-expand tests =====
+        do {
+            func freshDefaults() -> UserDefaults {
+                let name = "vela.selftest.hover.\(UUID().uuidString)"
+                let d = UserDefaults(suiteName: name)!
+                d.removePersistentDomain(forName: name)
+                return d
+            }
+            let fresh = freshDefaults()
+            check("NotchHoverAction defaults to expand on a fresh install", NotchHoverAction.load(from: fresh) == .expand)
+            let legacyOff = freshDefaults(); legacyOff.set(false, forKey: NotchHoverAction.legacyPeekKey)
+            let legacyOn = freshDefaults(); legacyOn.set(true, forKey: NotchHoverAction.legacyPeekKey)
+            check("Migration: old Hover Peek explicitly off -> .off; on / unset -> .expand",
+                  NotchHoverAction.load(from: legacyOff) == .off && NotchHoverAction.load(from: legacyOn) == .expand)
+            let both = freshDefaults(); both.set(false, forKey: NotchHoverAction.legacyPeekKey); both.set("peek", forKey: NotchHoverAction.defaultsKey)
+            let junk = freshDefaults(); junk.set("bogus", forKey: NotchHoverAction.defaultsKey)
+            check("New hoverAction key wins over the legacy key; invalid value falls back to default",
+                  NotchHoverAction.load(from: both) == .peek && NotchHoverAction.load(from: junk) == .expand)
+            let persisted = freshDefaults()
+            for a in NotchHoverAction.allCases { persisted.set(a.rawValue, forKey: NotchHoverAction.defaultsKey)
+                if NotchHoverAction.load(from: persisted) != a { check("hoverAction round-trip \(a)", false) } }
+            check("NotchHoverAction round-trips all cases and has titles", NotchHoverAction.allCases.count == 3
+                  && NotchHoverAction.peek.title == "Peek (wider)")
+
+            func expand(_ action: NotchHoverAction = .expand, collapsed: Bool = true, drop: Bool = false,
+                        rec: Bool = false, locked: Bool = false, held: Bool = false) -> Bool {
+                HoverIntent.shouldExpand(action: action, isCollapsed: collapsed, dropDownShowing: drop,
+                                         recordingOwnsNotch: rec, screenLocked: locked, mouseButtonHeld: held)
+            }
+            check("HoverIntent.shouldExpand: only in .expand mode on a quiet collapsed notch",
+                  expand() && !expand(.peek) && !expand(.off) && !expand(collapsed: false))
+            check("HoverIntent.shouldExpand blocked by drop-downs, recording, locked screen, held button",
+                  !expand(drop: true) && !expand(rec: true) && !expand(locked: true) && !expand(held: true))
+            check("HoverIntent timing: intent delay 0.2 s < grace 0.4 s",
+                  HoverIntent.expandDelay >= 0.18 && HoverIntent.expandDelay <= 0.22 && HoverIntent.collapseGrace == 0.4)
+            check("shouldAutoCollapse: hover-opened + not interacted + pointer away only",
+                  HoverIntent.shouldAutoCollapse(openedByHover: true, interacted: false, pointerInside: false)
+                  && !HoverIntent.shouldAutoCollapse(openedByHover: true, interacted: false, pointerInside: true)
+                  && !HoverIntent.shouldAutoCollapse(openedByHover: true, interacted: true, pointerInside: false)
+                  && !HoverIntent.shouldAutoCollapse(openedByHover: false, interacted: false, pointerInside: false))
+            check("Music hover opens the card unless off / unavailable / already open / dragging",
+                  HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: true, cardOpen: false, mouseButtonHeld: false)
+                  && HoverIntent.shouldOpenMusicCard(action: .peek, musicAvailable: true, cardOpen: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .off, musicAvailable: true, cardOpen: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: false, cardOpen: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: true, cardOpen: true, mouseButtonHeld: false)
+                  && !HoverIntent.shouldOpenMusicCard(action: .expand, musicAvailable: true, cardOpen: false, mouseButtonHeld: true))
+            check("Music card auto-close: hover-opened, pointer away, no button held; click-pinned never",
+                  HoverIntent.shouldAutoCloseMusicCard(openedByHover: true, pointerInside: false, mouseButtonHeld: false)
+                  && !HoverIntent.shouldAutoCloseMusicCard(openedByHover: true, pointerInside: true, mouseButtonHeld: false)
+                  && !HoverIntent.shouldAutoCloseMusicCard(openedByHover: true, pointerInside: false, mouseButtonHeld: true)
+                  && !HoverIntent.shouldAutoCloseMusicCard(openedByHover: false, pointerInside: false, mouseButtonHeld: false))
+        }
+        // ===== end v1.10 hover tests =====
+        // ===== v1.10 System Stats tests =====
+        do {
+            var rb = RingBuffer<Int>(capacity: 3)
+            [1, 2, 3, 4, 5].forEach { rb.append($0) }
+            check("RingBuffer keeps only the newest `capacity` values", rb.values == [3, 4, 5])
+            var tiny = RingBuffer<Int>(capacity: 0)
+            tiny.append(7); tiny.append(8)
+            check("RingBuffer clamps capacity to >= 1", tiny.values == [8])
+
+            let a = StatsMath.CPUTicks(user: 100, system: 50, idle: 850, nice: 0)
+            let b = StatsMath.CPUTicks(user: 160, system: 80, idle: 910, nice: 0)
+            let load = StatsMath.cpuLoad(previous: a, current: b)
+            check("CPU ticks -> total/user/system load", abs(load.total - 0.6) < 1e-9 && abs(load.user - 0.4) < 1e-9 && abs(load.system - 0.2) < 1e-9)
+            let wrapped = StatsMath.cpuLoad(previous: .init(user: UInt32.max - 9, system: 0, idle: 0, nice: 0),
+                                            current: .init(user: 10, system: 0, idle: 20, nice: 0))
+            check("CPU ticks survive 32-bit wrap", abs(wrapped.total - 0.5) < 1e-9)
+            check("CPU load with no elapsed ticks is zero", StatsMath.cpuLoad(previous: a, current: a) == .zero)
+            check("Process CPU %: 0.5s CPU over 1s wall = 50%", abs(StatsMath.processCPUPercent(deltaCPUNanos: 500_000_000, wallSeconds: 1) - 50) < 1e-9)
+
+            check("Counter delta: normal", StatsMath.counterDelta(previous: 100, current: 350) == 250)
+            check("Counter delta: 32-bit wrap", StatsMath.counterDelta(previous: UInt64(UInt32.max) - 9, current: 20, bits: 32) == 30)
+            check("Counter delta: 64-bit decrease treated as reset", StatsMath.counterDelta(previous: 500, current: 10) == 0)
+            check("Bytes/s from delta and interval", StatsMath.bytesPerSecond(delta: 3_000, seconds: 2) == 1_500 && StatsMath.bytesPerSecond(delta: 5, seconds: 0) == 0)
+
+            check("Format bytes/s", StatsFormat.bytesPerSecond(0) == "0 B/s" && StatsFormat.bytesPerSecond(1_500) == "1.50 KB/s" && StatsFormat.bytesPerSecond(12_300_000) == "12.3 MB/s")
+            check("Format percent clamps and rounds", StatsFormat.percent(0.426) == "43%" && StatsFormat.percent(1.7) == "100%" && StatsFormat.percent(-1) == "0%" && StatsFormat.percentValue(107.4) == "107%")
+            check("Format temperature, N/A when absent or absurd", StatsFormat.temperature(52.4) == "52°C" && StatsFormat.temperature(nil) == "N/A" && StatsFormat.temperature(.nan) == "N/A")
+            check("Format duration", StatsFormat.minutes(45) == "45m" && StatsFormat.minutes(135) == "2h 15m")
+
+            func plan(_ tab: Bool, _ mini: Bool, _ alerts: Bool, installed: Bool = true, live: Bool = true) -> StatsSamplingPlan? {
+                StatsSamplingPolicy.plan(installed: installed, displayLive: live, tabVisible: tab, miniIndicatorShowing: mini, alertsEnabled: alerts)
+            }
+            check("Sampling: tab visible -> default 2s refresh with sensors/top processes", plan(true, true, true)?.interval == 2 && plan(true, false, false)?.includesDetail == true && plan(true, false, false)?.mode == .full)
+            check("Sampling: refresh setting retimes the tab plan",
+                  StatsRefresh.allCases.map { StatsSamplingPolicy.plan(installed: true, displayLive: true, tabVisible: true, miniIndicatorShowing: false, alertsEnabled: false, refresh: $0)?.interval } == [1, 2, 5])
+            check("Sampling: mini indicator only -> 3s, no detail", plan(false, true, true)?.interval == 3 && plan(false, true, false)?.includesDetail == false)
+            check("Sampling: alerts only -> 30s with generous leeway", plan(false, false, true)?.interval == 30 && (plan(false, false, true)?.leeway ?? 0) >= 1 && plan(false, false, true)?.mode == .alerts)
+            check("Sampling: nothing visible/enabled -> no timer", plan(false, false, false) == nil)
+            check("Sampling: not installed or display asleep/app hidden -> no timer", plan(true, true, true, installed: false) == nil && plan(true, true, true, live: false) == nil)
+
+            let enabledAll = Set(StatsModule.allCases)
+            check("Visibility policy: enabled AND on screen", StatsCadence.modulesToSample(enabled: [.cpu, .gpu, .disk], visible: [.gpu, .disk, .network]) == [.gpu, .disk])
+            check("Visibility policy: nothing reported yet samples every enabled card", StatsCadence.modulesToSample(enabled: enabledAll, visible: nil) == enabledAll)
+            check("Visibility policy: settings open / nothing visible samples nothing", StatsCadence.modulesToSample(enabled: enabledAll, visible: []).isEmpty)
+            check("Visibility policy: disabled cards are never sampled even if visible", StatsCadence.modulesToSample(enabled: [.cpu], visible: [.cpu, .memory]) == [.cpu])
+            let c1 = StatsCadence(refresh: .fast), c2 = StatsCadence(refresh: .balanced), c5 = StatsCadence(refresh: .relaxed)
+            check("Cadence: totals follow the refresh setting", c1.totals == 1 && c2.totals == 2 && c5.totals == 5)
+            check("Cadence: slow data keeps its floor (gpu 2, procs 3, temps/fans 5) and never beats the refresh rate",
+                  c1.gpu == 2 && c1.processes == 3 && c1.sensors == 5 && c2.gpu == 2 && c2.processes == 3 && c5.gpu == 5 && c5.processes == 5 && c5.sensors == 5)
+            check("Cadence: event-driven data has slow safety nets", c2.battery >= 60 && c2.volumes >= 60 && c2.bluetooth >= 60 && c2.network >= 30)
+
+            var limiter = StatsAlertLimiter(cooldown: 600)
+            let t = Date(timeIntervalSince1970: 1_000_000)
+            check("Alert limiter fires first time", limiter.shouldFire(.memory, now: t))
+            check("Alert limiter suppresses within cooldown", !limiter.shouldFire(.memory, now: t.addingTimeInterval(599)))
+            check("Alert limiter is per kind", limiter.shouldFire(.disk, now: t.addingTimeInterval(1)))
+            check("Alert limiter re-fires after cooldown", limiter.shouldFire(.memory, now: t.addingTimeInterval(601)))
+
+            let healthyMem = StatsMemory(totalBytes: 16, usedBytes: 8, appBytes: 4, wiredBytes: 2, compressedBytes: 2, swapUsedBytes: 0, swapTotalBytes: 0, pressure: .normal, topProcesses: [])
+            let critMem = StatsMemory(totalBytes: 16, usedBytes: 15, appBytes: 4, wiredBytes: 2, compressedBytes: 2, swapUsedBytes: 0, swapTotalBytes: 0, pressure: .critical, topProcesses: [])
+            let fullDisk = StatsDisk(boot: StatsVolume(name: "HD", path: "/", totalBytes: 1000, freeBytes: 40), others: [], readBps: 0, writeBps: 0, smartStatus: nil)
+            check("Alert conditions: healthy system raises none", StatsAlertEvaluator.conditions(StatsSnapshot(memory: healthyMem)).isEmpty)
+            check("Alert conditions: critical memory, <5% disk, serious thermal",
+                  Set(StatsAlertEvaluator.conditions(StatsSnapshot(memory: critMem, disk: fullDisk, thermal: 2))) == [.memory, .disk, .thermal])
+
+            check("Mini metric text", StatsMiniMetric.cpu.text(for: StatsSnapshot(cpu: StatsCPU(total: 0.37, user: 0.2, system: 0.17, perCore: [], clusters: [], topProcesses: []))) == "CPU 37%"
+                  && StatsMiniMetric.temperature.text(for: StatsSnapshot()) == nil && StatsMiniMetric.cpu.text(for: nil) == nil)
+
+            let suite = "vela.stats.selftest.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            check("Stats settings default: all modules on, mini/alerts/public IP off",
+                  StatsSettings.load(from: defaults) == StatsSettings() && !StatsSettings().miniIndicatorEnabled && !StatsSettings().alertsEnabled && !StatsSettings().publicIPEnabled)
+            var custom = StatsSettings()
+            custom.enabledModules = [.cpu, .network]
+            custom.miniIndicatorEnabled = true
+            custom.miniMetric = .network
+            custom.alertsEnabled = true
+            custom.save(to: defaults)
+            check("Stats settings: refresh defaults to 2 s", StatsSettings().refresh == .balanced)
+            custom.refresh = .relaxed
+            custom.save(to: defaults)
+            check("Stats settings persist round-trip", StatsSettings.load(from: defaults) == custom && StatsSettings.load(from: defaults).refresh == .relaxed)
+            defaults.set(["refresh": 7] as [String: Any], forKey: StatsSettings.defaultsKey)
+            check("Stats settings: unknown refresh value falls back to default", StatsSettings.load(from: defaults).refresh == .balanced)
+            custom.refresh = .balanced; custom.save(to: defaults)
+            // Modules absent from a saved list (new in a later version) default ON unless explicitly disabled.
+            defaults.set(["modules": ["cpu", "network"]] as [String: Any], forKey: StatsSettings.defaultsKey)
+            check("Stats settings: legacy saved list keeps new .vela card ON", StatsSettings.load(from: defaults).enabledModules == [.cpu, .network, .vela])
+            defaults.set(["disabled": ["gpu"]] as [String: Any], forKey: StatsSettings.defaultsKey)
+            check("Stats settings: only explicitly disabled modules are OFF",
+                  StatsSettings.load(from: defaults).enabledModules == Set(StatsModule.allCases).subtracting([.gpu]))
+
+            check("System Stats plugin is registered under System with a Stats tab",
+                  BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.statsPluginId }
+                  && PluginCategory.category(forPluginId: BuiltInPluginTemplates.statsPluginId) == .system
+                  && HubTab.stats.sfSymbol == "gauge")
+
+            let live = StatsSampler { _ in }.sample(detail: false, modules: [.cpu, .memory, .disk, .network, .battery])
+            check("Live sampler returns sane memory and disk", (live.memory?.usedFraction ?? -1) > 0 && (live.disk?.boot.totalBytes ?? 0) > 0)
+        }
+        // ===== end v1.10 System Stats tests =====
+
+        // ===== v1.10.1 Stats layout, device batteries =====
+        do {
+            let h: [StatsModule: Double] = [.bluetooth: 40, .battery: 70, .cpu: 190, .memory: 200, .gpu: 100, .disk: 150, .network: 190, .sensors: 120, .vela: 110]
+            let (l, r) = StatsLayout.columns(order: StatsLayout.defaultOrder, heights: h)
+            let lh = l.reduce(0) { $0 + h[$1]! }, rh = r.reduce(0) { $0 + h[$1]! }
+            check("Balancer keeps columns within one card height and loses no card", abs(lh - rh) <= 200 && Set(l + r) == Set(StatsModule.allCases) && l.count + r.count == 9)
+            check("Balancer: shorter column gets next card; ties go left", StatsLayout.columns(order: [.cpu, .gpu, .disk], heights: [.cpu: 100, .gpu: 30, .disk: 30]) == ([.cpu], [.gpu, .disk])
+                  && StatsLayout.columns(order: [.cpu], heights: [:]).0 == [.cpu])
+            check("Default order puts Bluetooth and Battery first", Array(StatsLayout.defaultOrder.prefix(2)) == [.bluetooth, .battery] && Set(StatsLayout.defaultOrder).count == 9)
+            check("Sanitize drops unknown/duplicates and appends missing",
+                  StatsLayout.sanitize(["gpu", "bogus", "gpu", "cpu"]) == [.gpu, .cpu] + StatsLayout.defaultOrder.filter { $0 != .gpu && $0 != .cpu }
+                  && StatsLayout.sanitize([]) == StatsLayout.defaultOrder)
+            let o = StatsLayout.defaultOrder
+            check("Move lands before target upwards, after downwards, no-op on self",
+                  StatsLayout.move(.sensors, onto: .bluetooth, in: o).first == .sensors
+                  && StatsLayout.move(.bluetooth, onto: .sensors, in: o).last == .bluetooth
+                  && StatsLayout.move(.cpu, onto: .cpu, in: o) == o && StatsLayout.move(.cpu, onto: .gpu, in: o).count == 9)
+            let suite2 = "vela.stats.layout.\(UUID().uuidString)"
+            let d2 = UserDefaults(suiteName: suite2)!
+            defer { d2.removePersistentDomain(forName: suite2) }
+            var cs = StatsSettings()
+            cs.order = StatsLayout.move(.sensors, onto: .bluetooth, in: cs.order)
+            cs.save(to: d2)
+            check("Card order persists and resets", StatsSettings.load(from: d2).order == cs.order && cs.order != StatsLayout.defaultOrder)
+            d2.set(["order": ["network", "nope"]], forKey: StatsSettings.defaultsKey)
+            check("Persisted order with unknown/missing modules is repaired", StatsSettings.load(from: d2).order.count == 9 && StatsSettings.load(from: d2).order.first == .network)
+
+            check("Battery color thresholds", BatteryLevel(percent: 51) == .good && BatteryLevel(percent: 50) == .medium
+                  && BatteryLevel(percent: 20) == .medium && BatteryLevel(percent: 19) == .low && BatteryLevel(percent: 0) == .low && BatteryLevel(percent: 100) == .good)
+            func dev(_ n: String, _ p: Int = 50) -> StatsBluetoothDevice { StatsBluetoothDevice(name: n, percent: p) }
+            check("Device symbols by type", dev("Rahul's Magic Mouse").symbol == "computermouse.fill" && dev("Magic Keyboard").symbol == "keyboard"
+                  && dev("Magic Trackpad").symbol == "rectangle.and.hand.point.up.left" && dev("AirPods Pro").symbol == "airpodspro"
+                  && dev("AirPods").symbol == "airpods" && dev("AirPods Max").symbol == "airpodsmax" && dev("Beats Studio").symbol == "headphones"
+                  && dev("Gadget").symbol == "dot.radiowaves.left.and.right")
+            let sel = StatsBluetoothDevice.headerSelection([dev("A", 80), dev("B", 12), dev("C", 45), dev("D", 12), dev("E", 99)])
+            check("Header chips: lowest first, max 3, name tiebreak", sel.map(\.name) == ["B", "D", "C"] && StatsBluetoothDevice.headerSelection([]).isEmpty)
+            check("Height estimate grows with content", StatsLayout.estimatedHeight(.bluetooth, StatsSnapshot(bluetooth: [dev("A"), dev("B")])) > StatsLayout.estimatedHeight(.bluetooth, StatsSnapshot(bluetooth: [dev("A")])))
+        }
+        // ===== end v1.10.1 tests =====
+
+        // ===== Vela self-usage card =====
+        do {
+            check("Self CPU %: 0.5 core-seconds over 1s = 50%, 2 cores = 200%",
+                  abs(StatsMath.nanosPercent(previous: 1_000, current: 500_001_000, wallSeconds: 1) - 50) < 0.001
+                  && abs(StatsMath.nanosPercent(previous: 0, current: 2_000_000_000, wallSeconds: 1) - 200) < 0.001
+                  && StatsMath.nanosPercent(previous: 0, current: 10, wallSeconds: 0) == 0)
+            check("GPU %: counter reset (decrease) counts as 0, not a huge spike",
+                  StatsMath.nanosPercent(previous: 9_000_000_000, current: 5_000, wallSeconds: 1) == 0
+                  && abs(StatsMath.nanosPercent(previous: 74_000_000, current: 84_000_000, wallSeconds: 1) - 1) < 0.001)
+            check("Footprint formatting", StatsFormat.bytes(45_300_000) == "45.3 MB" && StatsFormat.bytes(900) == "900 B"
+                 )
+            let u = StatsSelfUsage(app: .init(cpuPercent: 1.5, footprintBytes: 1), helper: .init(cpuPercent: 0.5, footprintBytes: 1), gpuPercent: nil, threads: 3)
+            check("Total CPU includes the helper", u.totalCPUPercent == 2.0
+                  && StatsSelfUsage(app: u.app, helper: nil, gpuPercent: nil, threads: 1).totalCPUPercent == 1.5)
+            check("Layout: .vela sits right after Bluetooth and Battery", Array(StatsLayout.defaultOrder.prefix(3)) == [.bluetooth, .battery, .vela])
+            check("Migration: a saved order without .vela gets it appended",
+                  StatsLayout.sanitize(["network", "cpu", "gpu", "memory", "disk", "sensors", "battery", "bluetooth"]).last == .vela
+                  && StatsLayout.sanitize(["network", "cpu", "gpu", "memory", "disk", "sensors", "battery", "bluetooth"]).count == 9)
+            check("Vela card height estimate is positive and grows with the helper row",
+                  StatsLayout.estimatedHeight(.vela, StatsSnapshot(selfUsage: u)) > StatsLayout.estimatedHeight(.vela, StatsSnapshot(selfUsage: StatsSelfUsage(app: u.app, helper: nil, gpuPercent: nil, threads: 1)))
+                  && StatsLayout.estimatedHeight(.vela, nil) > 0)
+        }
+        // ===== end Vela self-usage card =====
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)

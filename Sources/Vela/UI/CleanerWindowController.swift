@@ -277,9 +277,7 @@ private struct CleanerInspectorView: View {
                     .font(VelaFont.medium(10.5))
             }
             .foregroundStyle(active ? .black : .white.opacity(0.68))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4.5)
-            .background(active ? Color.white : Color.clear, in: Capsule())
+            .capsuleFill(active ? Color.white : Color.clear, h: 10, v: 4.5)
         }
         .buttonStyle(.plain)
     }
@@ -296,9 +294,7 @@ private struct CleanerInspectorView: View {
                     .font(VelaFont.medium(10.5))
             }
             .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.08), in: Capsule())
+            .capsuleFill(Color.white.opacity(0.08), h: 10, v: 6)
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75))
         }
         .buttonStyle(.plain)
@@ -321,9 +317,7 @@ private struct CleanerInspectorView: View {
                     .font(VelaFont.medium(11))
             }
             .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.08), in: Capsule())
+            .capsuleFill(Color.white.opacity(0.08), h: 12, v: 6)
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75))
         }
         .buttonStyle(.plain)
@@ -347,9 +341,7 @@ private struct CleanerInspectorView: View {
                         Text(health.text)
                             .font(VelaFont.medium(9.5))
                             .foregroundStyle(health.color)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(health.color.opacity(0.14), in: Capsule())
+                            .capsuleFill(health.color.opacity(0.14), h: 8, v: 2.5)
                     }
                 }
 
@@ -517,9 +509,7 @@ private struct CleanerInspectorView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Color(hex: "#34D399").opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .roundedFill(Color(hex: "#34D399").opacity(0.07), radius: 10, h: 12, v: 9)
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color(hex: "#34D399").opacity(0.2), lineWidth: 0.75)
@@ -533,9 +523,7 @@ private struct CleanerInspectorView: View {
                         Text(q)
                             .font(VelaFont.regular(10))
                             .foregroundStyle(.white.opacity(0.65))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.05), in: Capsule())
+                            .capsuleFill(Color.white.opacity(0.05), h: 9, v: 4)
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5))
                     }
                     .buttonStyle(.plain)
@@ -553,9 +541,7 @@ private struct CleanerInspectorView: View {
                     Text("Vela")
                         .font(VelaFont.medium(10))
                         .foregroundStyle(Color(hex: "#7DD3FC"))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color(hex: "#38BDF8").opacity(0.12), in: Capsule())
+                        .capsuleFill(Color(hex: "#38BDF8").opacity(0.12), h: 7, v: 2)
 
                     Text(summary)
                         .font(VelaFont.regular(11.5))
@@ -809,9 +795,7 @@ private struct StorageStatCard: View {
                 .foregroundStyle(tint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .roundedFill(Color.white.opacity(0.045), radius: 10, h: 11, v: 8)
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.75)

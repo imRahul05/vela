@@ -378,6 +378,7 @@ public enum HubTab: String, CaseIterable, Identifiable, Sendable {
     case notes = "Notes"
     case meetings = "Meet"
     case clean = "Clean"
+    case stats = "Stats"
 
     public var id: String { rawValue }
 
@@ -391,6 +392,7 @@ public enum HubTab: String, CaseIterable, Identifiable, Sendable {
         case .notes: return "note.text"
         case .meetings: return "waveform"
         case .clean: return "wand.and.stars"
+        case .stats: return "gauge"
         }
     }
 }

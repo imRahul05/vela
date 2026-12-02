@@ -63,10 +63,7 @@ struct DictationTopBar: View {
                         Text("Done · ⌥D")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .foregroundStyle(.black)
-                            .padding(.horizontal, 8.5)
-                            .padding(.vertical, 3)
-                            .background(Color.white, in: Capsule())
-                            .contentShape(Capsule())
+                            .capsuleChip(Color.white, h: 8.5, v: 3)
                     }
                     .buttonStyle(.plain)
                     .help("Finish & insert text (⌥D)")

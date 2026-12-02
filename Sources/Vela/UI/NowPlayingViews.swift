@@ -521,10 +521,7 @@ struct NowPlayingCardView: View {
                         .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(isHoveringChip ? .primary : .secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(.primary.opacity(isHoveringChip ? 0.18 : 0.08), in: Capsule())
-                .contentShape(Capsule())
+                .capsuleChip(.primary.opacity(isHoveringChip ? 0.18 : 0.08), h: 7, v: 3)
             }
             .buttonStyle(.plain)
             .onHover { isHoveringChip = $0 }

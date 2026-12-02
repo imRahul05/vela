@@ -1,7 +1,7 @@
 import Foundation
 import FoundationModels
 
-public struct AIAlertSummary: Codable, Sendable, Equatable {
+public struct AIAlertSummary: Decodable, Sendable, Equatable {
     public let headline: String
     public let summary: String
     public let priority: String
@@ -27,7 +27,7 @@ public actor AppleIntelligenceService {
         case unavailable(String)
     }
 
-    private struct CommandPlan: Codable {
+    private struct CommandPlan: Decodable {
         let action: String
         let browserName: String?
         let queryOrURL: String?
@@ -35,7 +35,7 @@ public actor AppleIntelligenceService {
         let reply: String?
     }
 
-    private struct AIMeetingSummaryPayload: Codable {
+    private struct AIMeetingSummaryPayload: Decodable {
         let title: String?
         let summary: String
         let decisions: [String]?

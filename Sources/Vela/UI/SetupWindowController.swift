@@ -122,9 +122,7 @@ private struct SetupPermissionsView: View {
                                 .controlSize(.small)
                                 .disabled(!item.isInstalled && !item.isConnected)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .roundedFill(Color.primary.opacity(0.06), radius: 12, h: 12, v: 9)
                         }
                     }
 
@@ -216,14 +214,13 @@ private struct SetupPermissionsView: View {
 
                         VStack(spacing: 5) {
                             ShortcutHintRow(keys: "⌃⌥Space", action: "Open / close Vela Hub (or un-hide Notch)")
+                            ShortcutHintRow(keys: "Hover notch", action: "Opens the hub (change under On Hover: Expand / Peek / Off)")
                             ShortcutHintRow(keys: "← / → · Swipe", action: "Switch tabs (two-finger swipe or arrow keys)")
                             ShortcutHintRow(keys: "⌘1 … ⌘7", action: "Jump directly to any tab (⌘[ / ⌘] also work)")
                             ShortcutHintRow(keys: "⌘↩ / ⌘⌫", action: "Allow or Deny a live permission banner")
                             ShortcutHintRow(keys: "⌃⌥,", action: "Open this Setup & Permissions window")
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .roundedFill(Color.primary.opacity(0.06), radius: 12, h: 12, v: 9)
                     }
                 }
                 .padding(.bottom, 4)
@@ -268,9 +265,7 @@ private struct ShortcutHintRow: View {
             Text(keys)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2.5)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .roundedFill(Color.primary.opacity(0.07), radius: 5, h: 6, v: 2.5)
             Text(action)
                 .font(.system(size: 11))
                 .foregroundStyle(.primary.opacity(0.8))
@@ -315,9 +310,7 @@ private struct PermissionGuideRow: View {
                 .controlSize(.small)
                 .fixedSize()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .roundedFill(Color.primary.opacity(0.06), radius: 12, h: 12, v: 9)
     }
 }
 

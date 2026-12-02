@@ -1,20 +1,20 @@
 import Foundation
 
-public enum GitPRState: String, Codable, Sendable, Equatable {
+public enum GitPRState: String, Decodable, Sendable, Equatable {
     case open
     case merged
     case draft
     case closed
 }
 
-public enum GitCICheckState: String, Codable, Sendable, Equatable {
+public enum GitCICheckState: String, Decodable, Sendable, Equatable {
     case passing
     case failing
     case pending
     case none
 }
 
-public struct GitPRSummary: Identifiable, Codable, Sendable, Equatable {
+public struct GitPRSummary: Identifiable, Decodable, Sendable, Equatable {
     public let id: String
     public let number: Int
     public let title: String

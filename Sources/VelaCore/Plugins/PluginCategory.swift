@@ -29,6 +29,7 @@ public enum PluginCategory: String, Sendable, CaseIterable, Identifiable {
             return .media
         case BuiltInPluginTemplates.cleanerPluginId,
              BuiltInPluginTemplates.portsPluginId,
+             BuiltInPluginTemplates.statsPluginId,
              BuiltInPluginTemplates.phonePluginId:
             return .system
         case BuiltInPluginTemplates.gitPluginId,

@@ -221,11 +221,7 @@ private struct PhoneCompanionView: View {
                             .foregroundStyle(Color(hex: "#7DD3FC"))
                         }
                         TextField("Secret topic (e.g. vela-a94f2b81c0)", text: $store.ntfyTopic)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(8)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .monoFieldStyle()
                         Text("Install the free 'ntfy' app on iPhone/Android and subscribe to this exact secret topic.")
                             .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.48))
@@ -244,23 +240,13 @@ private struct PhoneCompanionView: View {
                                 Text("Configured")
                                     .font(.system(size: 9, weight: .medium, design: .monospaced))
                                     .foregroundStyle(Color(hex: "#34D399"))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(hex: "#34D399").opacity(0.14), in: Capsule())
+                                    .capsuleFill(Color(hex: "#34D399").opacity(0.14), h: 6, v: 2)
                             }
                         }
                         TextField("Bot Token from @BotFather", text: $store.telegramBotToken)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(8)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .monoFieldStyle()
                         TextField("Numeric Chat ID (from @userinfobot)", text: $store.telegramChatId)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(8)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .monoFieldStyle()
                         Text("Tip: Tap Start on your new bot in Telegram so it can message you.")
                             .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.48))
@@ -279,11 +265,7 @@ private struct PhoneCompanionView: View {
                                 .foregroundStyle(.white)
                         }
                         TextField("Hosted or self-hosted URL (e.g. https://vela-sync.vercel.app)", text: $store.encryptedWebhookURL)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(8)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .monoFieldStyle()
 
                         if let cloudURL = store.cloudPhoneCompanionURL, let qr = Self.makeQRCode(from: cloudURL) {
                             HStack(spacing: 12) {
@@ -363,9 +345,7 @@ private struct PhoneCompanionView: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Color.white.opacity(0.1), in: Capsule())
+                .capsuleFill(Color.white.opacity(0.1), h: 14, v: 7)
 
                 Button {
                     Task { await store.sendTestPhoneAlert() }
@@ -378,9 +358,7 @@ private struct PhoneCompanionView: View {
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                     }
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 7)
-                    .background(Color.white, in: Capsule())
+                    .capsuleFill(Color.white, h: 15, v: 7)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isSendingPhoneTest)
@@ -406,5 +384,16 @@ private struct PhoneCompanionView: View {
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
         guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: 156, height: 156))
+    }
+}
+
+private extension View {
+    /// Plain monospaced text-field chrome shared by the phone-companion setup fields.
+    func monoFieldStyle() -> some View {
+        self.textFieldStyle(.plain)
+            .font(.system(size: 11, weight: .regular, design: .monospaced))
+            .foregroundStyle(.white)
+            .padding(8)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

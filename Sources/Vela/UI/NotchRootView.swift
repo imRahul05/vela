@@ -20,6 +20,10 @@ struct NotchRootView: View {
     @State private var isHoveringCollapsed = false
     /// Set after the pointer rests on the collapsed notch for ~350 ms (see `.task(id: isHoveringCollapsed)`).
     @State private var peekReady = false
+    /// Pointer is over the music wings / bubble (opens the Now Playing card instead of the hub).
+    @State private var isHoveringMusic = false
+    /// When the notch last collapsed; hover events right after are ignored (see `HoverIntent.recollapseCooldown`).
+    @State private var lastCollapse = Date.distantPast
     @State private var isHoveringAlert = false
     /// Compact approval style: the user tapped the pill to read the full request (keeps `.compactAlert` mode so ⌘↩ / ⌘⌫ still work).
     @State private var approvalDetailsOpen = false
@@ -120,8 +124,9 @@ struct NotchRootView: View {
         if store.nowPlayingStyle == .bubble, let info = store.nowPlaying {
             // Mounted only in bubble style (no ring timer otherwise); always mounted while a track exists so the offset animates from the notch's old edge; hidden = scaled to the notch edge.
             NowPlayingBubbleView(info: info, visuals: nowPlayingVisuals, isShown: showsMusicBubble, edgeShift: bubbleOnRight ? -23 : 23) {
-                if store.displayMode == .collapsed && isMusicAvailable { store.isNowPlayingCardOpen.toggle() }
+                if store.displayMode == .collapsed && isMusicAvailable { toggleNowPlayingCard() }
             }
+            .onHover { setMusicHover($0) }
             .offset(x: bubbleCenterOffset, y: bubbleTop)
             .animation(morphSpring, value: bubbleCenterOffset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -166,7 +171,8 @@ struct NotchRootView: View {
 
     /// Pointer rested on the collapsed notch and there is something worth saying; nothing urgent owns the notch.
     private var isPeeking: Bool {
-        peekReady && store.hoverPeekEnabled && store.displayMode == .collapsed
+        peekReady && store.hoverAction == .peek && store.displayMode == .collapsed
+            && !isHoveringMusic && !showsNowPlayingCard
             && !isShowingChargingDropDown && !isShowingDictationDropDown && !store.isRecordingMeeting
             && peek != nil
     }
@@ -231,9 +237,6 @@ struct NotchRootView: View {
         }
         return "Vela notch"
     }
-
-    /// Hover reveal is suppressed while music owns the wings so the notch width stays stable.
-    private var revealsHover: Bool { isHoveringCollapsed && !showsMusicWings }
 
     /// The card stays mounted while a track exists and grows out of the notch's bottom edge when opened
     /// (see `NowPlayingCardView`); it is closed (zero height, invisible, non-interactive) otherwise.
@@ -372,6 +375,8 @@ struct NotchRootView: View {
             return (store.scratchpadNotes.isEmpty ? 206 : 292) + extra
         case .clean:
             return (store.cleanerResults.isEmpty ? 214 : 308) + extra
+        case .stats:
+            return 360 + extra
         }
     }
 
@@ -449,7 +454,7 @@ struct NotchRootView: View {
                 // Symmetric around the camera: one wing's worth of art + indicator on each side.
                 return max(notchWidth + (effectiveMusicLayout == .artAndBars ? 100 : 120), 240)
             }
-            if hasActiveStatus || revealsHover || showsMusicWings {
+            if hasActiveStatus || showsMusicWings {
                 // Compute left-wing requirement for grouped badges (`[AG ×3] [CC]`) so nothing clips near the camera notch
                 let badgeCount = collapsedLiveBots.count
                 let countPills = collapsedLiveBots.filter { $0.count > 1 }.count
@@ -468,6 +473,10 @@ struct NotchRootView: View {
                 }
                 // Music sharing the right wing with agent badges needs at least art + indicator room.
                 return max(notchWidth + max(extraWing, showsMusicWings ? 120 : 0), 312)
+            }
+            if let mini = store.statsMiniText {
+                // Lowest priority: only reached when no agent status, hover label or music owns the wings.
+                return max(notchWidth + (Self.peekTextWidth(mini) + 28) * 2, 188)
             }
             return max(notchWidth, 188)
         case .compactAlert:
@@ -681,7 +690,7 @@ struct NotchRootView: View {
     private var rimTopOpacityValue: Double {
         if store.displayMode == .collapsed {
             if hasActiveStatus { return 0.36 }
-            return isHoveringCollapsed ? 0.18 : 0.06
+            return 0.06
         }
         return hasActiveStatus ? 0.28 : 0.16
     }
@@ -719,6 +728,10 @@ struct NotchRootView: View {
                     // 3. Expanded hub
                     expandedHubContent
                         .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
+                        // A tab switch changes the hub height; springing the whole content frame re-lays out every card on every
+                        // frame and balloons transient layer backing stores (~100 MB). The notch shape still springs; the content
+                        // jumps to its final layout and is revealed by that animated clip.
+                        .transaction(value: store.selectedTab) { $0.animation = nil }
                         .transition(contentTransition)
                 }
             }
@@ -785,7 +798,6 @@ struct NotchRootView: View {
             .animation(morphSpring, value: isCompactApproval)
             .animation(morphSpring, value: isShowingDictationDropDown)
             .animation(.easeOut(duration: 0.20), value: dictationTranscriptHeight)
-            .animation(.easeOut(duration: 0.20), value: isHoveringCollapsed)
             .animation(.easeOut(duration: 0.20), value: store.overallStatus)
             .animation(.easeOut(duration: 0.20), value: store.activeWorkingCount)
             .animation(.easeInOut(duration: 0.25), value: store.showsThunderBurst)
@@ -812,6 +824,14 @@ struct NotchRootView: View {
         .onChange(of: store.displayMode) { _, mode in
             if mode != .compactAlert { approvalDetailsOpen = false }
             peekReady = false
+            // The collapsed view unmounts while open, so its hover callbacks may never report an exit.
+            isHoveringCollapsed = false
+            isHoveringMusic = false
+            if mode != .expandedHub { store.hubOpenedByHover = false; store.hubInteracted = false }
+            if mode == .collapsed { lastCollapse = Date() }
+        }
+        .onChange(of: store.isNowPlayingCardOpen) { _, open in
+            if !open { store.nowPlayingOpenedByHover = false }
         }
         .onAppear { onInteractiveRegionsChange(interactiveRegions) }
         .onChange(of: interactiveRegions) { _, regions in onInteractiveRegionsChange(regions) }
@@ -831,15 +851,87 @@ struct NotchRootView: View {
             }
         }
         // One hover owner for both states, so swapping wings ↔ peek never reports a spurious exit.
-        .onHover { isHoveringCollapsed = $0 }
-        .task(id: isHoveringCollapsed) {
+        .onHover { setCollapsedHover($0) }
+        .task(id: hoverTaskKey) {
             // Armed only while hovering: no timer exists when the pointer is away.
-            guard isHoveringCollapsed, store.hoverPeekEnabled else {
-                if peekReady { withAnimation(morphSpring) { peekReady = false } }
-                return
+            await runHoverIntent()
+        }
+    }
+
+    // MARK: - Hover behaviour (Expand / Peek / Off)
+
+    /// 0 = pointer away, 1 = on the notch, 2 = on the music wings / bubble. Changing it restarts the cancelable intent task.
+    private var hoverTaskKey: Int { isHoveringMusic ? 2 : (isHoveringCollapsed ? 1 : 0) }
+
+    private func setCollapsedHover(_ hovering: Bool) {
+        // Ignore the re-entry right after a collapse (pointer parked on the notch after Esc), see `HoverIntent.recollapseCooldown`.
+        isHoveringCollapsed = hovering && Date().timeIntervalSince(lastCollapse) > HoverIntent.recollapseCooldown
+    }
+
+    private func setMusicHover(_ hovering: Bool) {
+        isHoveringMusic = hovering && Date().timeIntervalSince(lastCollapse) > HoverIntent.recollapseCooldown
+    }
+
+    private func runHoverIntent() async {
+        let key = hoverTaskKey
+        if key != 1 || store.hoverAction != .peek {
+            if peekReady { withAnimation(morphSpring) { peekReady = false } }
+        }
+        switch key {
+        case 1:
+            switch store.hoverAction {
+            case .expand:
+                try? await Task.sleep(for: .seconds(HoverIntent.expandDelay))
+                guard !Task.isCancelled, canHoverExpand, !showsNowPlayingCard else { return }
+                hoverExpand()
+            case .peek:
+                try? await Task.sleep(for: .milliseconds(350))
+                if !Task.isCancelled { withAnimation(morphSpring) { peekReady = true } }
+            case .off:
+                break
             }
-            try? await Task.sleep(for: .milliseconds(350))
-            if !Task.isCancelled { withAnimation(morphSpring) { peekReady = true } }
+        case 2:
+            try? await Task.sleep(for: .seconds(HoverIntent.expandDelay))
+            guard !Task.isCancelled, HoverIntent.shouldOpenMusicCard(
+                action: store.hoverAction, musicAvailable: isMusicAvailable,
+                cardOpen: store.isNowPlayingCardOpen, mouseButtonHeld: NSEvent.pressedMouseButtons != 0
+            ) else { return }
+            store.nowPlayingOpenedByHover = true
+            store.isNowPlayingCardOpen = true
+        default:
+            break
+        }
+    }
+
+    private var canHoverExpand: Bool {
+        HoverIntent.shouldExpand(
+            action: store.hoverAction,
+            isCollapsed: store.displayMode == .collapsed && !store.isNotchHidden,
+            dropDownShowing: isShowingChargingDropDown || isShowingDictationDropDown,
+            recordingOwnsNotch: store.isRecordingMeeting,
+            screenLocked: Self.isScreenLocked,
+            mouseButtonHeld: NSEvent.pressedMouseButtons != 0
+        )
+    }
+
+    private static var isScreenLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
+    /// Same path and tab choice as a click; the hub is flagged so it auto-collapses when the pointer leaves
+    /// (`NotchWindowController` watches the pointer). No haptic: hover-expanding with a tap on every pass felt noisy.
+    private func hoverExpand() {
+        userExpand(tab: .activity, haptic: false)
+        store.hubOpenedByHover = true
+        store.hubInteracted = false
+    }
+
+    /// Click on the music wings / bubble: toggles, or pins a card that hover opened.
+    private func toggleNowPlayingCard() {
+        if store.isNowPlayingCardOpen && store.nowPlayingOpenedByHover {
+            store.nowPlayingOpenedByHover = false
+        } else {
+            store.isNowPlayingCardOpen.toggle()
         }
     }
 
@@ -865,12 +957,13 @@ struct NotchRootView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .onHover { setMusicHover($0) }
+                    .onTapGesture { toggleNowPlayingCard() }
                     .velaA11y(label: "Now playing \(info.title)\(info.artist.map { " by \($0)" } ?? "")", button: true, children: .ignore)
                     .transition(.opacity)
                 }
 
-                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && (hasActiveStatus || revealsHover)) {
+                if (!store.activeLiveSessions.isEmpty) || (!store.isRecordingMeeting && hasActiveStatus) {
                     MultiAgentNotchBotsView(
                         bots: collapsedLiveBots,
                         overflowCount: collapsedOverflowAgents,
@@ -938,16 +1031,28 @@ struct NotchRootView: View {
                     .padding(.trailing, 12)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .contentShape(Rectangle())
-                    .onTapGesture { store.isNowPlayingCardOpen.toggle() }
+                    .onHover { setMusicHover($0) }
+                    .onTapGesture { toggleNowPlayingCard() }
                     .velaA11y(label: "Now playing \(info.title)\(info.artist.map { " by \($0)" } ?? "")", button: true, children: .ignore)
                     .transition(.opacity)
-                } else if hasActiveStatus || revealsHover {
+                } else if hasActiveStatus {
                     Text(collapsedRightLabel)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(1)
                         .padding(.trailing, 12)
                         .transition(VelaMotion.pop(reduceMotion))
+                } else if let mini = store.statsMiniText {
+                    Text(mini)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.trailing, 12)
+                        .contentShape(Rectangle())
+                        .onTapGesture { userExpand(tab: .stats) }
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -960,8 +1065,8 @@ struct NotchRootView: View {
     }
 
     /// User-initiated expand (tap on the notch): haptic + expand. Never used for incoming events.
-    private func userExpand(tab: HubTab) {
-        VelaHaptics.expandCollapse()
+    private func userExpand(tab: HubTab, haptic: Bool = true) {
+        if haptic { VelaHaptics.expandCollapse() }
         store.expand(tab: tab)
     }
 
@@ -1024,10 +1129,7 @@ struct NotchRootView: View {
                                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.85))
                                 .lineLimit(1)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.14), in: Capsule())
-                                .contentShape(Capsule())
+                                .capsuleChip(Color.white.opacity(0.14), h: 8, v: 3)
                         }
                         .buttonStyle(.plain)
                         .velaA11y(label: "Approval expired", hint: "Opens the terminal to answer there")
@@ -1043,9 +1145,7 @@ struct NotchRootView: View {
                                 .opacity(0.6)
                         }
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color(hex: "#34D399"), in: Capsule())
+                        .capsuleFill(Color(hex: "#34D399"), h: 8, v: 3)
                     }
                     .buttonStyle(.plain)
                     .velaA11y(label: "Allow", hint: "Command Return")
@@ -1056,9 +1156,7 @@ struct NotchRootView: View {
                         Text("Deny")
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.78))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.12), in: Capsule())
+                            .capsuleFill(Color.white.opacity(0.12), h: 8, v: 3)
                     }
                     .buttonStyle(.plain)
                     .velaA11y(label: "Deny", hint: "Command Delete")
@@ -1129,9 +1227,7 @@ struct NotchRootView: View {
                                             .opacity(0.75)
                                     }
                                     .foregroundStyle(Color(hex: "#FCA5A5"))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+                                    .capsuleFill(Color(hex: "#EF4444").opacity(0.18), h: 9, v: 5)
                                     .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.4), lineWidth: 0.75))
                                 }
                                 .buttonStyle(.plain)
@@ -1150,9 +1246,7 @@ struct NotchRootView: View {
                                             .opacity(0.65)
                                     }
                                     .foregroundStyle(.black)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color(hex: "#34D399"), in: Capsule())
+                                    .capsuleFill(Color(hex: "#34D399"), h: 10, v: 5)
                                 }
                                 .buttonStyle(.plain)
                                 .velaA11y(label: "Allow", hint: "Command Return")
@@ -1186,9 +1280,7 @@ struct NotchRootView: View {
                                 Text(ApprovalAlertGuard.isExpiredNotice(alert) || alert.approvalId != nil ? "Open terminal" : (alert.actionURL != nil ? "Open" : "Focus"))
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(.black)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Color.white, in: Capsule())
+                                    .capsuleFill(Color.white, h: 10, v: 4)
                             }
                             .buttonStyle(.plain)
 
@@ -1234,9 +1326,7 @@ struct NotchRootView: View {
                         .foregroundStyle(Color(hex: "#E2E8F0"))
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .roundedFill(Color.white.opacity(0.07), radius: 8, h: 10, v: 6)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 10)
                         .transition(VelaMotion.slide(reduceMotion))
@@ -1257,6 +1347,7 @@ struct NotchRootView: View {
                     Text("Vela")
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.94))
+                    HubBatteryChips(devices: store.hubBluetooth)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 16)
@@ -1309,7 +1400,7 @@ struct NotchRootView: View {
             "3/3 · Plugins & Custom Notch"
         ]
         let details = [
-            "Click the notch or press \(shortcutLabel) anytime. Swipe with 2 fingers or press ⌘1–⌘7 to switch tabs.",
+            "Hover or click the notch, or press \(shortcutLabel) anytime. Swipe with 2 fingers or press ⌘1–⌘7 to switch tabs.",
             "Claude Code, Antigravity & Codex appear live with 1-click Allow/Deny. Use Ask for on-device Apple Intelligence.",
             "Click + in the tab bar to toggle Meeting Transcriber, Clipboard & more — or click the sliders / drag the bottom-right corner to resize."
         ]
@@ -1349,10 +1440,7 @@ struct NotchRootView: View {
                         Label("Try Demo Alert", systemImage: "bell.badge")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color(hex: "#6EA8FF"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color(hex: "#6EA8FF").opacity(0.16), in: Capsule())
-                            .contentShape(Capsule())
+                            .capsuleChip(Color(hex: "#6EA8FF").opacity(0.16), h: 8, v: 3.5)
                     }
                     .buttonStyle(.plain)
                 } else if step == 2 {
@@ -1364,10 +1452,7 @@ struct NotchRootView: View {
                         Label("Open Plugins", systemImage: "plus.circle")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color(hex: "#34D399"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color(hex: "#34D399").opacity(0.16), in: Capsule())
-                            .contentShape(Capsule())
+                            .capsuleChip(Color(hex: "#34D399").opacity(0.16), h: 8, v: 3.5)
                     }
                     .buttonStyle(.plain)
                 }
@@ -1390,17 +1475,12 @@ struct NotchRootView: View {
                     Text(step < 2 ? "Next →" : "Done")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3.5)
-                        .background(Color(hex: "#6EA8FF"), in: Capsule())
-                        .contentShape(Capsule())
+                        .capsuleChip(Color(hex: "#6EA8FF"), h: 10, v: 3.5)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(Color(hex: "#6EA8FF").opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .roundedFill(Color(hex: "#6EA8FF").opacity(0.12), radius: 11, h: 11, v: 8)
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(Color(hex: "#6EA8FF").opacity(0.32), lineWidth: 0.75)

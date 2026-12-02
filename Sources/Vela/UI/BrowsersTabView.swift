@@ -94,9 +94,7 @@ struct BrowsersTabView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10.5, weight: .semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.1), in: Capsule())
+                    .capsuleFill(Color.white.opacity(0.1), h: 8, v: 4)
                     .foregroundStyle(.white.opacity(0.9))
                 }
                 .padding(.horizontal, 10)
