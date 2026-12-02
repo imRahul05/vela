@@ -46,3 +46,25 @@ extension View {
         modifier(ShapeChip(fill: fill, shape: RoundedRectangle(cornerRadius: radius, style: .continuous), h: h, v: v))
     }
 }
+
+private struct SelectablePill: ViewModifier {
+    let active: Bool
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(active ? .white : .white.opacity(0.65))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(active ? tint.opacity(0.24) : Color.white.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? tint.opacity(0.55) : Color.clear, lineWidth: 0.75))
+            .contentShape(Capsule())
+    }
+}
+
+extension View {
+    /// Tinted toggle pill used by the notch appearance chips.
+    func selectablePill(_ active: Bool, tint: Color) -> some View {
+        modifier(SelectablePill(active: active, tint: tint))
+    }
+}

@@ -523,17 +523,7 @@ struct HubAppearanceDrawer: View {
                 Text(style.displayName)
                     .font(.system(size: 10, weight: active ? .semibold : .medium))
             }
-            .foregroundStyle(active ? .white : .white.opacity(0.65))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(
-                active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
-            )
-            .contentShape(Capsule())
+            .selectablePill(active, tint: Color(hex: "#6EA8FF"))
         }
         .buttonStyle(.plain)
     }
@@ -548,17 +538,7 @@ struct HubAppearanceDrawer: View {
         } label: {
             Text(preset.displayName)
                 .font(.system(size: 10, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? .white : .white.opacity(0.65))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
-                .background(
-                    active ? Color(hex: "#6EA8FF").opacity(0.24) : Color.white.opacity(0.06),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule().strokeBorder(active ? Color(hex: "#6EA8FF").opacity(0.55) : Color.clear, lineWidth: 0.75)
-                )
-                .contentShape(Capsule())
+                .selectablePill(active, tint: Color(hex: "#6EA8FF"))
         }
         .buttonStyle(.plain)
     }
@@ -684,10 +664,7 @@ struct HubAppearanceDrawer: View {
                 Text(title)
                     .font(.system(size: 10, weight: isOn ? .semibold : .medium))
             }
-            .foregroundStyle(isOn ? .white : .white.opacity(0.65))
-            .capsuleFill(isOn ? Color(hex: tint).opacity(0.24) : Color.white.opacity(0.06), h: 9, v: 4.5)
-            .overlay(Capsule().strokeBorder(isOn ? Color(hex: tint).opacity(0.55) : Color.clear, lineWidth: 0.75))
-            .contentShape(Capsule())
+            .selectablePill(isOn, tint: Color(hex: tint))
         }
         .buttonStyle(.plain)
         .velaA11y(label: title, value: isOn ? "On" : "Off")
