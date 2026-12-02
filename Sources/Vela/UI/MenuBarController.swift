@@ -418,6 +418,8 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
                     store.expand(tab: .meetings)
                 } else if pluginId == BuiltInPluginTemplates.portsPluginId {
                     store.expand(tab: .ports)
+                } else if pluginId == BuiltInPluginTemplates.statsPluginId {
+                    store.expand(tab: .stats)
                 } else if pluginId == BuiltInPluginTemplates.scratchpadPluginId {
                     store.expand(tab: .notes)
                 } else if pluginId == BuiltInPluginTemplates.gitPluginId || pluginId == BuiltInPluginTemplates.handoffPluginId {

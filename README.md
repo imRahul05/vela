@@ -2,7 +2,7 @@
 
 **Your MacBook notch, upgraded for AI workflows.**
 
-Vela is a **`1.7 MB` DMG (`4.3 MB` installed)** native Swift 6 + SwiftUI macOS notch companion built for Apple Silicon. It auto-connects to **Claude Code**, **Antigravity**, **Codex**, **OpenCode**, **Cursor**, and custom JSON adapters, launches any installed browser, uses optional on-device **Apple Intelligence** (`FoundationModels`), and expands with **12 opt-in plugins** you can install or remove in one click with 0% CPU when off.
+Vela is a **`1.7 MB` DMG (`4.3 MB` installed)** native Swift 6 + SwiftUI macOS notch companion built for Apple Silicon. It auto-connects to **Claude Code**, **Antigravity**, **Codex**, **OpenCode**, **Cursor**, and custom JSON adapters, launches any installed browser, uses optional on-device **Apple Intelligence** (`FoundationModels`), and expands with **13 opt-in plugins** you can install or remove in one click with 0% CPU when off.
 
 ---
 
@@ -26,7 +26,7 @@ Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imR
 
 ---
 
-## 12 Opt-In Plugins (0% CPU When Uninstalled)
+## 13 Opt-In Plugins (0% CPU When Uninstalled)
 
 Install or remove any plugin anytime from the Notch **`+`** button or **Menubar `✦` → Plugins**:
 
@@ -42,6 +42,7 @@ Install or remove any plugin anytime from the Notch **`+`** button or **Menubar 
 10. **Phone Companion** — Instant local Wi-Fi QR dashboard + \$0 5G push alerts via `ntfy.sh`, Telegram Bot, Tailscale, or an end-to-end **AES-256-GCM** encrypted Vercel relay.
 11. **Universal Dictation** — Press `⌥D` to dictate into any app with on-device speech recognition and optional AI polish.
 12. **Now Playing** — Shows what's playing in any app or browser tab (YouTube, Spotify, Music…) as notch wings or a separate bubble, with a Liquid Glass card for play/pause, skip, seek and a switcher when several apps play at once.
+13. **System Stats** — Live CPU (per-core, top processes), GPU, memory pressure, disk, network, temperatures, fans, battery health and Bluetooth device batteries as compact sparkline cards in a **Stats** tab, with an optional collapsed-notch indicator and rate-limited alerts. Samples only while visible; public IP lookup is opt-in.
 
 ---
 

@@ -96,9 +96,10 @@ public enum BuiltInPluginTemplates {
     public static let focusPluginId = "vela-focus"
     public static let dictationPluginId = "vela-dictation"
     public static let nowPlayingPluginId = "vela-now-playing"
+    public static let statsPluginId = "vela-stats"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest]
+        [dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest, statsManifest]
     }
 
     public static let dictationManifest = VelaPluginManifest(
@@ -117,6 +118,16 @@ public enum BuiltInPluginTemplates {
         version: "1.0.0",
         description: "Shows what's playing in any app or browser tab in the notch, with play, pause and skip controls.",
         sfSymbol: "music.note",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let statsManifest = VelaPluginManifest(
+        id: statsPluginId,
+        name: "System Stats",
+        version: "1.0.0",
+        description: "Live CPU, GPU, memory, disk, network, sensors, battery and Bluetooth stats with sparklines in the notch. Samples only while visible (0% CPU otherwise).",
+        sfSymbol: "gauge",
         sourceURL: nil,
         cleanerRules: nil
     )

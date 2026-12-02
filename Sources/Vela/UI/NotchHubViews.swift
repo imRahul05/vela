@@ -373,6 +373,8 @@ struct HubTabContent: View {
                 ScratchpadTabView(store: store)
             case .clean:
                 CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
+            case .stats:
+                SystemStatsTabView(store: store)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

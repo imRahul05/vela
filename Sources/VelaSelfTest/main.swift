@@ -1341,6 +1341,83 @@ struct VelaSelfTest {
                   && !HoverIntent.shouldAutoCloseMusicCard(openedByHover: false, pointerInside: false, mouseButtonHeld: false))
         }
         // ===== end v1.10 hover tests =====
+        // ===== v1.10 System Stats tests =====
+        do {
+            var rb = RingBuffer<Int>(capacity: 3)
+            [1, 2, 3, 4, 5].forEach { rb.append($0) }
+            check("RingBuffer keeps only the newest `capacity` values", rb.values == [3, 4, 5])
+            var tiny = RingBuffer<Int>(capacity: 0)
+            tiny.append(7); tiny.append(8)
+            check("RingBuffer clamps capacity to >= 1", tiny.values == [8])
+
+            let a = StatsMath.CPUTicks(user: 100, system: 50, idle: 850, nice: 0)
+            let b = StatsMath.CPUTicks(user: 160, system: 80, idle: 910, nice: 0)
+            let load = StatsMath.cpuLoad(previous: a, current: b)
+            check("CPU ticks -> total/user/system load", abs(load.total - 0.6) < 1e-9 && abs(load.user - 0.4) < 1e-9 && abs(load.system - 0.2) < 1e-9)
+            let wrapped = StatsMath.cpuLoad(previous: .init(user: UInt32.max - 9, system: 0, idle: 0, nice: 0),
+                                            current: .init(user: 10, system: 0, idle: 20, nice: 0))
+            check("CPU ticks survive 32-bit wrap", abs(wrapped.total - 0.5) < 1e-9)
+            check("CPU load with no elapsed ticks is zero", StatsMath.cpuLoad(previous: a, current: a) == .zero)
+            check("Process CPU %: 0.5s CPU over 1s wall = 50%", abs(StatsMath.processCPUPercent(deltaCPUNanos: 500_000_000, wallSeconds: 1) - 50) < 1e-9)
+
+            check("Counter delta: normal", StatsMath.counterDelta(previous: 100, current: 350) == 250)
+            check("Counter delta: 32-bit wrap", StatsMath.counterDelta(previous: UInt64(UInt32.max) - 9, current: 20, bits: 32) == 30)
+            check("Counter delta: 64-bit decrease treated as reset", StatsMath.counterDelta(previous: 500, current: 10) == 0)
+            check("Bytes/s from delta and interval", StatsMath.bytesPerSecond(delta: 3_000, seconds: 2) == 1_500 && StatsMath.bytesPerSecond(delta: 5, seconds: 0) == 0)
+
+            check("Format bytes/s", StatsFormat.bytesPerSecond(0) == "0 B/s" && StatsFormat.bytesPerSecond(1_500) == "1.50 KB/s" && StatsFormat.bytesPerSecond(12_300_000) == "12.3 MB/s")
+            check("Format percent clamps and rounds", StatsFormat.percent(0.426) == "43%" && StatsFormat.percent(1.7) == "100%" && StatsFormat.percent(-1) == "0%" && StatsFormat.percentValue(107.4) == "107%")
+            check("Format temperature, N/A when absent or absurd", StatsFormat.temperature(52.4) == "52°C" && StatsFormat.temperature(nil) == "N/A" && StatsFormat.temperature(.nan) == "N/A")
+            check("Format duration", StatsFormat.minutes(45) == "45m" && StatsFormat.minutes(135) == "2h 15m")
+
+            func plan(_ tab: Bool, _ mini: Bool, _ alerts: Bool, installed: Bool = true, live: Bool = true) -> StatsSamplingPlan? {
+                StatsSamplingPolicy.plan(installed: installed, displayLive: live, tabVisible: tab, miniIndicatorShowing: mini, alertsEnabled: alerts)
+            }
+            check("Sampling: tab visible -> 1s with sensors/top processes", plan(true, true, true)?.interval == 1 && plan(true, false, false)?.includesDetail == true)
+            check("Sampling: mini indicator only -> 3s, no detail", plan(false, true, true)?.interval == 3 && plan(false, true, false)?.includesDetail == false)
+            check("Sampling: alerts only -> 15s with generous leeway", plan(false, false, true)?.interval == 15 && (plan(false, false, true)?.leeway ?? 0) >= 1)
+            check("Sampling: nothing visible/enabled -> no timer", plan(false, false, false) == nil)
+            check("Sampling: not installed or display asleep/app hidden -> no timer", plan(true, true, true, installed: false) == nil && plan(true, true, true, live: false) == nil)
+
+            var limiter = StatsAlertLimiter(cooldown: 600)
+            let t = Date(timeIntervalSince1970: 1_000_000)
+            check("Alert limiter fires first time", limiter.shouldFire(.memory, now: t))
+            check("Alert limiter suppresses within cooldown", !limiter.shouldFire(.memory, now: t.addingTimeInterval(599)))
+            check("Alert limiter is per kind", limiter.shouldFire(.disk, now: t.addingTimeInterval(1)))
+            check("Alert limiter re-fires after cooldown", limiter.shouldFire(.memory, now: t.addingTimeInterval(601)))
+
+            let healthyMem = StatsMemory(totalBytes: 16, usedBytes: 8, appBytes: 4, wiredBytes: 2, compressedBytes: 2, swapUsedBytes: 0, swapTotalBytes: 0, pressure: .normal, topProcesses: [])
+            let critMem = StatsMemory(totalBytes: 16, usedBytes: 15, appBytes: 4, wiredBytes: 2, compressedBytes: 2, swapUsedBytes: 0, swapTotalBytes: 0, pressure: .critical, topProcesses: [])
+            let fullDisk = StatsDisk(boot: StatsVolume(name: "HD", path: "/", totalBytes: 1000, freeBytes: 40), others: [], readBps: 0, writeBps: 0, smartStatus: nil)
+            check("Alert conditions: healthy system raises none", StatsAlertEvaluator.conditions(StatsSnapshot(memory: healthyMem)).isEmpty)
+            check("Alert conditions: critical memory, <5% disk, serious thermal",
+                  Set(StatsAlertEvaluator.conditions(StatsSnapshot(memory: critMem, disk: fullDisk, thermal: 2))) == [.memory, .disk, .thermal])
+
+            check("Mini metric text", StatsMiniMetric.cpu.text(for: StatsSnapshot(cpu: StatsCPU(total: 0.37, user: 0.2, system: 0.17, perCore: [], clusters: [], topProcesses: []))) == "CPU 37%"
+                  && StatsMiniMetric.temperature.text(for: StatsSnapshot()) == nil && StatsMiniMetric.cpu.text(for: nil) == nil)
+
+            let suite = "vela.stats.selftest.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            check("Stats settings default: all modules on, mini/alerts/public IP off",
+                  StatsSettings.load(from: defaults) == StatsSettings() && !StatsSettings().miniIndicatorEnabled && !StatsSettings().alertsEnabled && !StatsSettings().publicIPEnabled)
+            var custom = StatsSettings()
+            custom.enabledModules = [.cpu, .network]
+            custom.miniIndicatorEnabled = true
+            custom.miniMetric = .network
+            custom.alertsEnabled = true
+            custom.save(to: defaults)
+            check("Stats settings persist round-trip", StatsSettings.load(from: defaults) == custom)
+
+            check("System Stats plugin is registered under System with a Stats tab",
+                  BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.statsPluginId }
+                  && PluginCategory.category(forPluginId: BuiltInPluginTemplates.statsPluginId) == .system
+                  && HubTab.stats.sfSymbol == "gauge")
+
+            let live = StatsSampler { _ in }.sample(detail: false, modules: [.cpu, .memory, .disk, .network, .battery])
+            check("Live sampler returns sane memory and disk", (live.memory?.usedFraction ?? -1) > 0 && (live.disk?.boot.totalBytes ?? 0) > 0)
+        }
+        // ===== end v1.10 System Stats tests =====
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {

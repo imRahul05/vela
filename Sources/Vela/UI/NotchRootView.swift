@@ -375,6 +375,8 @@ struct NotchRootView: View {
             return (store.scratchpadNotes.isEmpty ? 206 : 292) + extra
         case .clean:
             return (store.cleanerResults.isEmpty ? 214 : 308) + extra
+        case .stats:
+            return 360 + extra
         }
     }
 
@@ -471,6 +473,10 @@ struct NotchRootView: View {
                 }
                 // Music sharing the right wing with agent badges needs at least art + indicator room.
                 return max(notchWidth + max(extraWing, showsMusicWings ? 120 : 0), 312)
+            }
+            if let mini = store.statsMiniText {
+                // Lowest priority: only reached when no agent status, hover label or music owns the wings.
+                return max(notchWidth + (Self.peekTextWidth(mini) + 28) * 2, 188)
             }
             return max(notchWidth, 188)
         case .compactAlert:
@@ -1032,6 +1038,17 @@ struct NotchRootView: View {
                         .lineLimit(1)
                         .padding(.trailing, 12)
                         .transition(VelaMotion.pop(reduceMotion))
+                } else if let mini = store.statsMiniText {
+                    Text(mini)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.trailing, 12)
+                        .contentShape(Rectangle())
+                        .onTapGesture { userExpand(tab: .stats) }
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
