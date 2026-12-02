@@ -1408,6 +1408,12 @@ struct VelaSelfTest {
             custom.alertsEnabled = true
             custom.save(to: defaults)
             check("Stats settings persist round-trip", StatsSettings.load(from: defaults) == custom)
+            // Modules absent from a saved list (new in a later version) default ON unless explicitly disabled.
+            defaults.set(["modules": ["cpu", "network"]] as [String: Any], forKey: StatsSettings.defaultsKey)
+            check("Stats settings: legacy saved list keeps new .vela card ON", StatsSettings.load(from: defaults).enabledModules == [.cpu, .network, .vela])
+            defaults.set(["disabled": ["gpu"]] as [String: Any], forKey: StatsSettings.defaultsKey)
+            check("Stats settings: only explicitly disabled modules are OFF",
+                  StatsSettings.load(from: defaults).enabledModules == Set(StatsModule.allCases).subtracting([.gpu]))
 
             check("System Stats plugin is registered under System with a Stats tab",
                   BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.statsPluginId }

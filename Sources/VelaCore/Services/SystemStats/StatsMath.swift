@@ -228,7 +228,13 @@ public struct StatsSettings: Equatable, Sendable {
     public static func load(from defaults: UserDefaults = .standard) -> StatsSettings {
         var s = StatsSettings()
         guard let d = defaults.dictionary(forKey: defaultsKey) else { return s }
-        if let mods = d["modules"] as? [String] { s.enabledModules = Set(mods.compactMap(StatsModule.init(rawValue:))) }
+        if let off = d["disabled"] as? [String] {
+            // Modules added later are absent from this list, so they default ON.
+            s.enabledModules.subtract(off.compactMap(StatsModule.init(rawValue:)))
+        } else if let mods = d["modules"] as? [String] {
+            // Legacy format stored the enabled set; `.vela` postdates it and must not read as OFF.
+            s.enabledModules = Set(mods.compactMap(StatsModule.init(rawValue:))).union([.vela])
+        }
         s.miniIndicatorEnabled = d["mini"] as? Bool ?? false
         s.miniMetric = (d["metric"] as? String).flatMap(StatsMiniMetric.init(rawValue:)) ?? .cpu
         s.alertsEnabled = d["alerts"] as? Bool ?? false
@@ -238,7 +244,7 @@ public struct StatsSettings: Equatable, Sendable {
     }
 
     public func save(to defaults: UserDefaults = .standard) {
-        defaults.set(["modules": enabledModules.map(\.rawValue).sorted(), "mini": miniIndicatorEnabled, "metric": miniMetric.rawValue,
+        defaults.set(["disabled": Set(StatsModule.allCases).subtracting(enabledModules).map(\.rawValue).sorted(), "mini": miniIndicatorEnabled, "metric": miniMetric.rawValue,
                       "alerts": alertsEnabled, "publicIP": publicIPEnabled, "order": order.map(\.rawValue)] as [String: Any], forKey: Self.defaultsKey)
     }
 }
