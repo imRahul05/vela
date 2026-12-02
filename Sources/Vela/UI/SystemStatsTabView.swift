@@ -31,37 +31,43 @@ private struct Sparkline: View {
     }
 }
 
-private struct StatsCard<Content: View>: View {
-    let module: StatsModule
-    var trailing: String?
-    var tint: Color = Color(hex: "#34D399")
-    @ViewBuilder var content: Content
+/// One row of a stats card, as plain data. `StatsCard` renders every module through the same views.
+private enum StatBlock {
+    case spark([Double], Color, Double?)
+    case line(String, String, help: String? = nil)
+    case procs([StatsProcess], bytes: Bool)
+    case cores([Double], efficiency: [Bool], label: String)
+    case bar(Double, Color)
+    case volume(StatsVolume, Color)
+    case detail(String)
+    case device(StatsBluetoothDevice)
+    case publicIP
+    case note(String)
+}
 
+private struct StatsCardModel {
+    var module: StatsModule
+    var trailing: String?
+    var tint: Color
+    var blocks: [StatBlock]
+}
+
+private struct LineStyle: ViewModifier {
+    var size: CGFloat = 10
+    func body(content: Content) -> some View { content.font(.system(size: size)) }
+}
+
+private struct UsageBar: View {
+    let fraction: Double
+    let color: Color
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: module.symbol)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(module.title)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.7))
-                Spacer(minLength: 4)
-                if let trailing {
-                    Text(trailing)
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                }
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.1))
+                Capsule().fill(color).frame(width: geo.size.width * fraction)
             }
-            content
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
-        .velaA11y(label: module.title, value: trailing, children: .contain)
+        .frame(height: 3)
     }
 }
 
@@ -74,32 +80,115 @@ private struct StatLine: View {
             Spacer(minLength: 4)
             Text(value).foregroundStyle(.white.opacity(0.85)).monospacedDigit().lineLimit(1)
         }
-        .font(.system(size: 10))
+        .modifier(LineStyle())
     }
 }
 
-private struct ProcessList: View {
-    let rows: [StatsProcess]
-    let format: (Double) -> String
+private struct PublicIPRow: View {
+    let store: VelaStore
     var body: some View {
-        VStack(spacing: 2) {
-            ForEach(rows) { p in
-                HStack(spacing: 4) {
-                    Text(p.name).lineLimit(1).truncationMode(.tail).foregroundStyle(.white.opacity(0.6))
-                    Spacer(minLength: 4)
-                    Text(format(p.value)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
-                }
-                .font(.system(size: 9.5))
+        HStack(spacing: 4) {
+            Text("Public IP").foregroundStyle(.white.opacity(0.5))
+            Spacer(minLength: 4)
+            if let ip = store.publicIP {
+                Text(ip).foregroundStyle(.white.opacity(0.85)).monospacedDigit().textSelection(.enabled)
+            } else {
+                Button(store.isFetchingPublicIP ? "Looking up…" : "Show") { Task { await store.fetchPublicIP() } }
+                    .buttonStyle(.plain).foregroundStyle(Color(hex: "#22D3EE")).disabled(store.isFetchingPublicIP)
             }
         }
-        .padding(.top, 2)
+        .modifier(LineStyle())
     }
 }
 
-private struct UnavailableNote: View {
-    let text: String
+private struct StatBlockView: View {
+    let block: StatBlock
+    let store: VelaStore
+
     var body: some View {
-        Text(text).font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
+        switch block {
+        case let .spark(values, color, maxValue): Sparkline(values: values, color: color, maxValue: maxValue)
+        case let .line(label, value, help):
+            if let help { StatLine(label: label, value: value).help(help) } else { StatLine(label: label, value: value) }
+        case let .procs(rows, bytes):
+            VStack(spacing: 2) {
+                ForEach(rows) { p in
+                    HStack(spacing: 4) {
+                        Text(p.name).lineLimit(1).truncationMode(.tail).foregroundStyle(.white.opacity(0.6))
+                        Spacer(minLength: 4)
+                        Text(bytes ? StatsFormat.bytes(p.value) : StatsFormat.percentValue(p.value)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+                    }
+                    .modifier(LineStyle(size: 9.5))
+                }
+            }
+            .padding(.top, 2)
+        case let .cores(values, efficiency, label):
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(Array(values.enumerated()), id: \.offset) { i, v in
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.08))
+                        RoundedRectangle(cornerRadius: 1.5).fill(efficiency[i] ? Color(hex: "#34D399") : Color(hex: "#60A5FA")).frame(height: max(1.5, 22 * v))
+                    }
+                    .frame(height: 22)
+                }
+            }
+            .accessibilityHidden(true)
+            .overlay(alignment: .topTrailing) {
+                Text(label).font(.system(size: 8, weight: .semibold)).foregroundStyle(.white.opacity(0.35)).offset(y: -9)
+            }
+            .padding(.top, 8)
+        case let .bar(f, color): UsageBar(fraction: f, color: color)
+        case let .volume(v, color):
+            VStack(alignment: .leading, spacing: 2) {
+                StatLine(label: v.name, value: "\(StatsFormat.bytes(Double(v.freeBytes))) free of \(StatsFormat.bytes(Double(v.totalBytes)))")
+                UsageBar(fraction: v.usedFraction, color: color)
+            }
+        case let .detail(text): Text(text).modifier(LineStyle()).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+        case let .device(d):
+            HStack(spacing: 5) {
+                Image(systemName: d.symbol).font(.system(size: 10)).foregroundStyle(d.level.color).frame(width: 14)
+                Text(d.name).lineLimit(1).truncationMode(.tail).foregroundStyle(.white.opacity(0.85))
+                Spacer(minLength: 4)
+                Text("\(d.percent)%").font(.system(size: 10.5, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(d.level.color)
+            }
+            .modifier(LineStyle())
+            .help("\(d.name): \(d.percent)%")
+            .velaA11y(label: d.name, value: "\(d.percent) percent")
+        case .publicIP: PublicIPRow(store: store)
+        case let .note(text): Text(text).modifier(LineStyle()).foregroundStyle(.white.opacity(0.4))
+        }
+    }
+}
+
+private struct StatsCard: View {
+    let model: StatsCardModel
+    let store: VelaStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: model.module.symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(model.tint)
+                Text(model.module.title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer(minLength: 4)
+                if let trailing = model.trailing {
+                    Text(trailing)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                }
+            }
+            ForEach(Array(model.blocks.enumerated()), id: \.offset) { StatBlockView(block: $0.element, store: store) }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
+        .velaA11y(label: model.module.title, value: model.trailing, children: .contain)
     }
 }
 
@@ -123,7 +212,7 @@ struct SystemStatsTabView: View {
             if showSettings {
                 settingsPanel
             } else if enabled.isEmpty {
-                UnavailableNote(text: "All modules are off. Open settings to turn some on.")
+                Text("All modules are off. Open settings to turn some on.").modifier(LineStyle()).foregroundStyle(.white.opacity(0.4))
                     .frame(maxWidth: .infinity).padding(.vertical, 24)
             } else if snap == nil {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 28)
@@ -199,202 +288,113 @@ struct SystemStatsTabView: View {
         }
     }
 
-    @ViewBuilder
     private func card(for module: StatsModule) -> some View {
+        StatsCard(model: model(for: module), store: store)
+    }
+
+    // MARK: Card models
+
+    private func model(for module: StatsModule) -> StatsCardModel {
+        var m = StatsCardModel(module: module, trailing: nil, tint: green, blocks: [])
+        var rows: [StatBlock] = []
+        func spark(_ r: RingBuffer<Double>, _ c: Color, max: Double? = nil) { rows.append(.spark(r.values, c, max)) }
+        func line(_ l: String, _ v: String) { rows.append(.line(l, v)) }
+        func bytes(_ v: UInt64) -> String { StatsFormat.bytes(Double(v)) }
         switch module {
-        case .cpu: cpuCard
-        case .gpu: gpuCard
-        case .memory: memoryCard
-        case .disk: diskCard
-        case .network: networkCard
-        case .sensors: sensorsCard
-        case .battery: batteryCard
-        case .bluetooth: bluetoothCard
-        case .vela: velaCard
-        }
-    }
-
-    // MARK: Cards
-
-    private var cpuCard: some View {
-        StatsCard(module: .cpu, trailing: snap?.cpu.map { StatsFormat.percent($0.total) }, tint: blue) {
+        case .cpu:
+            m.tint = blue
             if let c = snap?.cpu {
-                Sparkline(values: hist.cpu.values, color: blue, maxValue: 1)
-                StatLine(label: "User / System", value: "\(StatsFormat.percent(c.user)) / \(StatsFormat.percent(c.system))")
-                coreBars(c)
-                if !c.topProcesses.isEmpty { ProcessList(rows: c.topProcesses, format: StatsFormat.percentValue) }
-            } else { UnavailableNote(text: "Not available") }
-        }
-    }
-
-    private func coreBars(_ c: StatsCPU) -> some View {
-        var labels: [String] = []
-        for cl in c.clusters { labels += Array(repeating: cl.label, count: cl.coreCount) }
-        return HStack(alignment: .bottom, spacing: 2) {
-            ForEach(Array(c.perCore.enumerated()), id: \.offset) { i, v in
-                let isEfficiency = i < labels.count && labels[i] == "E"
-                ZStack(alignment: .bottom) {
-                    RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.08))
-                    RoundedRectangle(cornerRadius: 1.5).fill(isEfficiency ? green : blue).frame(height: max(1.5, 22 * v))
-                }
-                .frame(height: 22)
-            }
-        }
-        .accessibilityHidden(true)
-        .overlay(alignment: .topTrailing) {
-            Text(c.clusters.map { "\($0.coreCount)\($0.label)" }.joined(separator: " + "))
-                .font(.system(size: 8, weight: .semibold)).foregroundStyle(.white.opacity(0.35)).offset(y: -9)
-        }
-        .padding(.top, 8)
-    }
-
-    private var gpuCard: some View {
-        StatsCard(module: .gpu, trailing: snap?.gpu.map { StatsFormat.percent($0.utilization) }, tint: Color(hex: "#C084FC")) {
+                m.trailing = StatsFormat.percent(c.total)
+                spark(hist.cpu, blue, max: 1)
+                line("User / System", "\(StatsFormat.percent(c.user)) / \(StatsFormat.percent(c.system))")
+                var labels: [String] = []
+                for cl in c.clusters { labels += Array(repeating: cl.label, count: cl.coreCount) }
+                rows.append(.cores(c.perCore, efficiency: c.perCore.indices.map { $0 < labels.count && labels[$0] == "E" },
+                                   label: c.clusters.map { "\($0.coreCount)\($0.label)" }.joined(separator: " + ")))
+                if !c.topProcesses.isEmpty { rows.append(.procs(c.topProcesses, bytes: false)) }
+            } else { rows = [.note("Not available")] }
+        case .gpu:
+            m.tint = Color(hex: "#C084FC")
             if let g = snap?.gpu {
-                Sparkline(values: hist.gpu.values, color: Color(hex: "#C084FC"), maxValue: 1)
-                if let m = g.memoryInUse { StatLine(label: "GPU memory in use", value: StatsFormat.bytes(Double(m))) }
-            } else { UnavailableNote(text: "Not available") }
-        }
-    }
-
-    private var memoryCard: some View {
-        let pressureColor: Color = snap?.memory?.pressure == .critical ? red : (snap?.memory?.pressure == .warning ? amber : green)
-        return StatsCard(module: .memory, trailing: snap?.memory.map { StatsFormat.percent($0.usedFraction) }, tint: pressureColor) {
-            if let m = snap?.memory {
-                Sparkline(values: hist.memory.values, color: pressureColor, maxValue: 1)
-                StatLine(label: "Pressure", value: m.pressure.label)
-                StatLine(label: "Used", value: "\(StatsFormat.bytes(Double(m.usedBytes))) of \(StatsFormat.bytes(Double(m.totalBytes)))")
-                StatLine(label: "App / Wired / Compressed",
-                         value: [m.appBytes, m.wiredBytes, m.compressedBytes].map { StatsFormat.bytes(Double($0)) }.joined(separator: " / "))
-                StatLine(label: "Swap", value: m.swapTotalBytes == 0 ? "None" : "\(StatsFormat.bytes(Double(m.swapUsedBytes))) of \(StatsFormat.bytes(Double(m.swapTotalBytes)))")
-                if !m.topProcesses.isEmpty { ProcessList(rows: m.topProcesses) { StatsFormat.bytes($0) } }
-            } else { UnavailableNote(text: "Not available") }
-        }
-    }
-
-    private func volumeRow(_ v: StatsVolume) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            StatLine(label: v.name, value: "\(StatsFormat.bytes(Double(v.freeBytes))) free of \(StatsFormat.bytes(Double(v.totalBytes)))")
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.1))
-                    Capsule().fill(level(v.usedFraction)).frame(width: geo.size.width * v.usedFraction)
-                }
-            }
-            .frame(height: 3)
-        }
-    }
-
-    private var diskCard: some View {
-        StatsCard(module: .disk, trailing: snap?.disk.map { StatsFormat.percent($0.boot.usedFraction) + " used" }, tint: Color(hex: "#FB923C")) {
+                m.trailing = StatsFormat.percent(g.utilization)
+                spark(hist.gpu, m.tint, max: 1)
+                if let v = g.memoryInUse { line("GPU memory in use", bytes(v)) }
+            } else { rows = [.note("Not available")] }
+        case .memory:
+            let p = snap?.memory?.pressure
+            m.tint = p == .critical ? red : (p == .warning ? amber : green)
+            if let x = snap?.memory {
+                m.trailing = StatsFormat.percent(x.usedFraction)
+                spark(hist.memory, m.tint, max: 1)
+                line("Pressure", x.pressure.label)
+                line("Used", "\(bytes(x.usedBytes)) of \(bytes(x.totalBytes))")
+                line("App / Wired / Compressed", [x.appBytes, x.wiredBytes, x.compressedBytes].map(bytes).joined(separator: " / "))
+                line("Swap", x.swapTotalBytes == 0 ? "None" : "\(bytes(x.swapUsedBytes)) of \(bytes(x.swapTotalBytes))")
+                if !x.topProcesses.isEmpty { rows.append(.procs(x.topProcesses, bytes: true)) }
+            } else { rows = [.note("Not available")] }
+        case .disk:
+            m.tint = Color(hex: "#FB923C")
             if let d = snap?.disk {
-                volumeRow(d.boot)
-                ForEach(d.others) { volumeRow($0) }
-                Sparkline(values: hist.diskRead.values.enumerated().map { $0.element + (hist.diskWrite.values.indices.contains($0.offset) ? hist.diskWrite.values[$0.offset] : 0) },
-                          color: Color(hex: "#FB923C"))
-                StatLine(label: "Read / Write", value: "\(StatsFormat.bytesPerSecond(d.readBps)) / \(StatsFormat.bytesPerSecond(d.writeBps))")
-                StatLine(label: "Health (SMART)", value: d.smartStatus ?? "Not exposed")
-            } else { UnavailableNote(text: "Not available") }
-        }
-    }
-
-    private var networkCard: some View {
-        StatsCard(module: .network, trailing: snap?.network.map { "↓\(StatsFormat.bytes($0.downBps))" }, tint: Color(hex: "#22D3EE")) {
+                m.trailing = StatsFormat.percent(d.boot.usedFraction) + " used"
+                rows += ([d.boot] + d.others).map { .volume($0, level($0.usedFraction)) }
+                let w = hist.diskWrite.values
+                rows.append(.spark(hist.diskRead.values.enumerated().map { $0.element + (w.indices.contains($0.offset) ? w[$0.offset] : 0) }, m.tint, nil))
+                line("Read / Write", "\(StatsFormat.bytesPerSecond(d.readBps)) / \(StatsFormat.bytesPerSecond(d.writeBps))")
+                line("Health (SMART)", d.smartStatus ?? "Not exposed")
+            } else { rows = [.note("Not available")] }
+        case .network:
+            m.tint = Color(hex: "#22D3EE")
             if let n = snap?.network {
-                Sparkline(values: hist.netDown.values, color: Color(hex: "#22D3EE"))
-                Sparkline(values: hist.netUp.values, color: Color(hex: "#F472B6"))
-                StatLine(label: "Down / Up", value: "\(StatsFormat.bytesPerSecond(n.downBps)) / \(StatsFormat.bytesPerSecond(n.upBps))")
-                StatLine(label: "Session", value: "↓\(StatsFormat.bytes(Double(n.sessionDownBytes))) ↑\(StatsFormat.bytes(Double(n.sessionUpBytes)))")
-                StatLine(label: n.interfaceKind, value: "\(n.interfaceName) · \(n.localIP ?? "no IP")")
-                if store.statsSettings.publicIPEnabled { publicIPRow }
-            } else { UnavailableNote(text: "No active network") }
-        }
-    }
-
-    private var publicIPRow: some View {
-        HStack(spacing: 4) {
-            Text("Public IP").foregroundStyle(.white.opacity(0.5))
-            Spacer(minLength: 4)
-            if let ip = store.publicIP {
-                Text(ip).foregroundStyle(.white.opacity(0.85)).monospacedDigit().textSelection(.enabled)
-            } else {
-                Button(store.isFetchingPublicIP ? "Looking up…" : "Show") { Task { await store.fetchPublicIP() } }
-                    .buttonStyle(.plain).foregroundStyle(Color(hex: "#22D3EE")).disabled(store.isFetchingPublicIP)
-            }
-        }
-        .font(.system(size: 10))
-    }
-
-    private var sensorsCard: some View {
-        StatsCard(module: .sensors, trailing: snap?.sensors?.cpuTemp.map { StatsFormat.temperature($0) }, tint: red) {
+                m.trailing = "↓\(StatsFormat.bytes(n.downBps))"
+                spark(hist.netDown, m.tint)
+                spark(hist.netUp, Color(hex: "#F472B6"))
+                line("Down / Up", "\(StatsFormat.bytesPerSecond(n.downBps)) / \(StatsFormat.bytesPerSecond(n.upBps))")
+                line("Session", "↓\(bytes(n.sessionDownBytes)) ↑\(bytes(n.sessionUpBytes))")
+                line(n.interfaceKind, "\(n.interfaceName) · \(n.localIP ?? "no IP")")
+                if store.statsSettings.publicIPEnabled { rows.append(.publicIP) }
+            } else { rows = [.note("No active network")] }
+        case .sensors:
+            m.tint = red
+            m.trailing = snap?.sensors?.cpuTemp.map { StatsFormat.temperature($0) }
             if let s = snap?.sensors, s.hasAnything {
-                Sparkline(values: hist.cpuTemp.values, color: red)
-                if let t = s.cpuTemp { StatLine(label: "CPU", value: StatsFormat.temperature(t)) }
-                if let t = s.gpuTemp { StatLine(label: "GPU", value: StatsFormat.temperature(t)) }
-                if let t = s.socTemp { StatLine(label: "SoC", value: StatsFormat.temperature(t)) }
-                if let p = s.systemPowerWatts { StatLine(label: "System power", value: StatsFormat.watts(p)) }
-                if s.fanCount == 0 { StatLine(label: "Fans", value: "None (fanless)") }
-                ForEach(s.fans, id: \.index) { f in StatLine(label: "Fan \(f.index + 1)", value: StatsFormat.rpm(f.rpm)) }
-            } else { UnavailableNote(text: "Not available on this Mac") }
-        }
-    }
-
-    private var batteryCard: some View {
-        let pct = snap?.battery?.percent
-        let tint = pct.map { BatteryLevel(percent: $0).color } ?? green
-        return StatsCard(module: .battery, trailing: pct.map { "\($0)%" }, tint: tint) {
+                spark(hist.cpuTemp, red)
+                for (l, t) in [("CPU", s.cpuTemp), ("GPU", s.gpuTemp), ("SoC", s.socTemp)] { if let t { line(l, StatsFormat.temperature(t)) } }
+                if let p = s.systemPowerWatts { line("System power", StatsFormat.watts(p)) }
+                if s.fanCount == 0 { line("Fans", "None (fanless)") }
+                for f in s.fans { line("Fan \(f.index + 1)", StatsFormat.rpm(f.rpm)) }
+            } else { rows = [.note("Not available on this Mac")] }
+        case .battery:
+            let pct = snap?.battery?.percent
+            m.tint = pct.map { BatteryLevel(percent: $0).color } ?? green
+            m.trailing = pct.map { "\($0)%" }
             if let b = snap?.battery {
-                if let pct {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.1))
-                            Capsule().fill(tint).frame(width: geo.size.width * Double(min(pct, 100)) / 100)
-                        }
-                    }
-                    .frame(height: 3)
-                }
+                if let pct { rows.append(.bar(Double(min(pct, 100)) / 100, m.tint)) }
                 let source = b.onAC ? (b.isCharging ? "AC · Charging" : "AC") : "Battery"
-                StatLine(label: source, value: b.minutesRemaining.map { "\(b.isCharging ? "Full in" : "Left") \(StatsFormat.minutes($0))" } ?? (b.adapterWatts.flatMap { b.onAC ? "\($0) W" : nil } ?? ""))
+                line(source, b.minutesRemaining.map { "\(b.isCharging ? "Full in" : "Left") \(StatsFormat.minutes($0))" } ?? (b.adapterWatts.flatMap { b.onAC ? "\($0) W" : nil } ?? ""))
                 let detail = [b.healthPercent.map { "Health \($0)%" }, b.cycleCount.map { "\($0) cycles" }, b.temperatureC.map { StatsFormat.temperature($0) }]
                     .compactMap { $0 }.joined(separator: " · ")
-                if !detail.isEmpty { Text(detail).font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).lineLimit(1) }
-            } else { UnavailableNote(text: "No battery") }
-        }
-    }
-
-    private var bluetoothCard: some View {
-        StatsCard(module: .bluetooth, tint: blue) {
+                if !detail.isEmpty { rows.append(.detail(detail)) }
+            } else { rows = [.note("No battery")] }
+        case .bluetooth:
+            m.tint = blue
             if let list = snap?.bluetooth, !list.isEmpty {
-                ForEach(StatsBluetoothDevice.headerSelection(list, limit: 8)) { d in
-                    HStack(spacing: 5) {
-                        Image(systemName: d.symbol).font(.system(size: 10)).foregroundStyle(d.level.color).frame(width: 14)
-                        Text(d.name).lineLimit(1).truncationMode(.tail).foregroundStyle(.white.opacity(0.85))
-                        Spacer(minLength: 4)
-                        Text("\(d.percent)%").font(.system(size: 10.5, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(d.level.color)
-                    }
-                    .font(.system(size: 10))
-                    .help("\(d.name): \(d.percent)%")
-                    .velaA11y(label: d.name, value: "\(d.percent) percent")
-                }
-            } else { UnavailableNote(text: "No devices reporting battery") }
-        }
-    }
-
-    private var velaCard: some View {
-        let tint = Color(hex: "#6EA8FF")
-        return StatsCard(module: .vela, trailing: snap?.selfUsage.map { StatsFormat.percentValue($0.totalCPUPercent) }, tint: tint) {
+                rows = StatsBluetoothDevice.headerSelection(list, limit: 8).map { .device($0) }
+            } else { rows = [.note("No devices reporting battery")] }
+        case .vela:
+            m.tint = Color(hex: "#6EA8FF")
             if let u = snap?.selfUsage {
-                Sparkline(values: hist.velaCPU.values, color: tint)
-                StatLine(label: "CPU", value: StatsFormat.percentValue(u.app.cpuPercent))
-                StatLine(label: "Memory", value: StatsFormat.bytes(Double(u.app.footprintBytes)))
-                StatLine(label: "GPU", value: u.gpuPercent.map { String(format: "%.1f%%", $0) } ?? "—")
-                    .help(u.gpuPercent == nil ? "macOS does not expose GPU time for this process right now (Vela has no active GPU client)." : "Vela's GPU time as a share of one GPU.")
-                StatLine(label: "Threads", value: "\(u.threads)")
-                if let h = u.helper {
-                    StatLine(label: "Now Playing helper", value: "\(StatsFormat.percentValue(h.cpuPercent)) · \(StatsFormat.bytes(Double(h.footprintBytes)))")
-                }
-            } else { UnavailableNote(text: "Not available") }
+                m.trailing = StatsFormat.percentValue(u.totalCPUPercent)
+                spark(hist.velaCPU, m.tint)
+                line("CPU", StatsFormat.percentValue(u.app.cpuPercent))
+                line("Memory", bytes(u.app.footprintBytes))
+                rows.append(.line("GPU", u.gpuPercent.map { String(format: "%.1f%%", $0) } ?? "—",
+                                  help: u.gpuPercent == nil ? "macOS does not expose GPU time for this process right now (Vela has no active GPU client)." : "Vela's GPU time as a share of one GPU."))
+                line("Threads", "\(u.threads)")
+                if let h = u.helper { line("Now Playing helper", "\(StatsFormat.percentValue(h.cpuPercent)) · \(bytes(h.footprintBytes))") }
+            } else { rows = [.note("Not available")] }
         }
+        m.blocks = rows
+        return m
     }
 
     // MARK: Settings
