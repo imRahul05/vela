@@ -2,7 +2,7 @@ import Accelerate
 @preconcurrency import AVFoundation
 import Foundation
 
-public enum DiarizationMode: String, Codable, Sendable, CaseIterable {
+public enum DiarizationMode: String, Decodable, Sendable, CaseIterable {
     case acoustic = "Acoustic (0 KB)"
     case neuralModel = "Local CoreML Model"
 }

@@ -1,13 +1,13 @@
 import Foundation
 
-public enum GitPRState: String, Codable, Sendable, Equatable {
+public enum GitPRState: String, Decodable, Sendable, Equatable {
     case open
     case merged
     case draft
     case closed
 }
 
-public enum GitCICheckState: String, Codable, Sendable, Equatable {
+public enum GitCICheckState: String, Decodable, Sendable, Equatable {
     case passing
     case failing
     case pending
