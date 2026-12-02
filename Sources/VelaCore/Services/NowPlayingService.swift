@@ -341,6 +341,7 @@ public final class NowPlayingService {
             return
         }
         process = proc
+        NowPlayingHelperPID.set(proc.processIdentifier)
         stdinHandle = inPipe.fileHandleForWriting
         startedAt = Date()
         setStatus(.running)
@@ -364,6 +365,7 @@ public final class NowPlayingService {
         stdinHandle = nil
         if let proc = process, proc.isRunning { proc.terminate() }
         process = nil
+        NowPlayingHelperPID.set(0)
     }
 
     private func processExited(generation gen: Int) {

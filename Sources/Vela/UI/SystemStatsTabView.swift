@@ -210,6 +210,7 @@ struct SystemStatsTabView: View {
         case .sensors: sensorsCard
         case .battery: batteryCard
         case .bluetooth: bluetoothCard
+        case .vela: velaCard
         }
     }
 
@@ -376,6 +377,23 @@ struct SystemStatsTabView: View {
                     .velaA11y(label: d.name, value: "\(d.percent) percent")
                 }
             } else { UnavailableNote(text: "No devices reporting battery") }
+        }
+    }
+
+    private var velaCard: some View {
+        let tint = Color(hex: "#6EA8FF")
+        return StatsCard(module: .vela, trailing: snap?.selfUsage.map { StatsFormat.percentValue($0.totalCPUPercent) }, tint: tint) {
+            if let u = snap?.selfUsage {
+                Sparkline(values: hist.velaCPU.values, color: tint)
+                StatLine(label: "CPU", value: StatsFormat.percentValue(u.app.cpuPercent))
+                StatLine(label: "Memory", value: StatsFormat.bytes(Double(u.app.footprintBytes)))
+                StatLine(label: "GPU", value: u.gpuPercent.map { String(format: "%.1f%%", $0) } ?? "—")
+                    .help(u.gpuPercent == nil ? "macOS does not expose GPU time for this process right now (Vela has no active GPU client)." : "Vela's GPU time as a share of one GPU.")
+                StatLine(label: "Threads", value: "\(u.threads)")
+                if let h = u.helper {
+                    StatLine(label: "Now Playing helper", value: "\(StatsFormat.percentValue(h.cpuPercent)) · \(StatsFormat.bytes(Double(h.footprintBytes)))")
+                }
+            } else { UnavailableNote(text: "Not available") }
         }
     }
 

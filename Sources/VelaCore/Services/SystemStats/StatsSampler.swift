@@ -14,6 +14,7 @@ public final class StatsSampler: @unchecked Sendable {
     private let procReader = ProcessReader()
     private let diskReader = DiskReader()
     private let netReader = NetworkReader()
+    private let selfReader = SelfUsageReader()
     private var hid: HIDTemperatureReader?
     private var smc: SMCReader?
     private var history = StatsHistory()
@@ -42,7 +43,7 @@ public final class StatsSampler: @unchecked Sendable {
     private func stopLocked() {
         timer?.cancel(); timer = nil
         hid = nil; smc = nil
-        procReader.reset(); diskReader.reset(); netReader.reset()
+        procReader.reset(); diskReader.reset(); netReader.reset(); selfReader.reset()
         lastTopCPU = []; lastTopMem = []
     }
 
@@ -103,9 +104,14 @@ public final class StatsSampler: @unchecked Sendable {
             battery = BatteryReader.read()
             if let b = battery, b.temperatureC == nil, let t = batteryHIDTemp { battery = b.with(temperatureC: t) }
         }
+        var selfUsage: StatsSelfUsage?
+        if modules.contains(.vela) {
+            selfUsage = selfReader.read(now: now)
+            if let u = selfUsage { history.velaCPU.append(u.totalCPUPercent) }
+        } else { selfReader.reset() }
         if detail, modules.contains(.bluetooth) { bt = BluetoothBatteryReader.read() }
 
         return StatsSnapshot(date: now, cpu: cpu, gpu: gpu, memory: mem, disk: disk, network: net, sensors: sensors, battery: battery,
-                             bluetooth: bt, thermal: ProcessInfo.processInfo.thermalState.rawValue, history: history)
+                             bluetooth: bt, thermal: ProcessInfo.processInfo.thermalState.rawValue, history: history, selfUsage: selfUsage)
     }
 }

@@ -129,6 +129,25 @@ public struct StatsBluetoothDevice: Sendable, Identifiable {
     public init(name: String, percent: Int) { self.name = name; self.percent = percent }
 }
 
+/// What Vela itself costs. `helper` is the Now Playing perl helper, nil when it is not running.
+public struct StatsSelfUsage: Sendable, Equatable {
+    public struct Proc: Sendable, Equatable {
+        public let cpuPercent: Double      // 100 = one core
+        public let footprintBytes: UInt64
+        public init(cpuPercent: Double, footprintBytes: UInt64) { self.cpuPercent = cpuPercent; self.footprintBytes = footprintBytes }
+    }
+    public let app: Proc
+    public let helper: Proc?
+    /// nil until a second sample exists or when the GPU counters are not exposed.
+    public let gpuPercent: Double?
+    public let threads: Int
+    public var totalCPUPercent: Double { app.cpuPercent + (helper?.cpuPercent ?? 0) }
+
+    public init(app: Proc, helper: Proc?, gpuPercent: Double?, threads: Int) {
+        self.app = app; self.helper = helper; self.gpuPercent = gpuPercent; self.threads = threads
+    }
+}
+
 public struct StatsHistory: Sendable {
     public static let capacity = 60
     public var cpu = RingBuffer<Double>(capacity: capacity)
@@ -139,6 +158,7 @@ public struct StatsHistory: Sendable {
     public var diskRead = RingBuffer<Double>(capacity: capacity)
     public var diskWrite = RingBuffer<Double>(capacity: capacity)
     public var cpuTemp = RingBuffer<Double>(capacity: capacity)
+    public var velaCPU = RingBuffer<Double>(capacity: capacity)
     public init() {}
 }
 
@@ -153,14 +173,15 @@ public struct StatsSnapshot: Sendable {
     public let sensors: StatsSensors?
     public let battery: StatsBattery?
     public let bluetooth: [StatsBluetoothDevice]
+    public let selfUsage: StatsSelfUsage?
     /// ProcessInfo.ThermalState raw value: 0 nominal, 1 fair, 2 serious, 3 critical.
     public let thermal: Int
     public let history: StatsHistory
 
     public init(date: Date = Date(), cpu: StatsCPU? = nil, gpu: StatsGPU? = nil, memory: StatsMemory? = nil, disk: StatsDisk? = nil,
                 network: StatsNetwork? = nil, sensors: StatsSensors? = nil, battery: StatsBattery? = nil,
-                bluetooth: [StatsBluetoothDevice] = [], thermal: Int = 0, history: StatsHistory = StatsHistory()) {
+                bluetooth: [StatsBluetoothDevice] = [], thermal: Int = 0, history: StatsHistory = StatsHistory(), selfUsage: StatsSelfUsage? = nil) {
         self.date = date; self.cpu = cpu; self.gpu = gpu; self.memory = memory; self.disk = disk; self.network = network
-        self.sensors = sensors; self.battery = battery; self.bluetooth = bluetooth; self.thermal = thermal; self.history = history
+        self.sensors = sensors; self.battery = battery; self.bluetooth = bluetooth; self.thermal = thermal; self.history = history; self.selfUsage = selfUsage
     }
 }

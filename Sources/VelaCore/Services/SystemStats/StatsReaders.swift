@@ -370,3 +370,85 @@ public enum StatsPublicIP {
         return s
     }
 }
+
+// MARK: - Vela's own usage
+
+/// Vela + its Now Playing helper: CPU from `proc_pid_rusage` deltas, GPU from the IOAccelerator user-client
+/// "AppUsage" counters (no privileges needed). Only sampled while the Stats tab shows the Vela card.
+final class SelfUsageReader {
+    private struct Counters { var cpu: UInt64, gpu: UInt64?, at: Date }
+    private var prevApp: Counters?
+    private var prevHelper: (pid: Int32, cpu: UInt64, at: Date)?
+    private var timebase = mach_timebase_info_data_t()
+
+    init() { mach_timebase_info(&timebase) }
+
+    func reset() { prevApp = nil; prevHelper = nil }
+
+    private func rusage(_ pid: Int32) -> rusage_info_current? {
+        var ri = rusage_info_current()
+        let ok = withUnsafeMutablePointer(to: &ri) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_CURRENT, $0) }
+        }
+        return ok == 0 ? ri : nil
+    }
+
+    private func nanos(_ t: UInt64) -> UInt64 { timebase.denom == 0 ? t : t &* UInt64(timebase.numer) / UInt64(timebase.denom) }
+
+    /// Sum of `accumulatedGPUTime` (ns) over this process's Metal/GL user clients, nil when none are exposed.
+    static func gpuNanos(pid: Int32) -> UInt64? {
+        let tag = "pid \(pid),"
+        var total: UInt64?
+        StatsSys.forEachService("IOAccelerator") { svc in
+            var it: io_iterator_t = 0
+            guard IORegistryEntryGetChildIterator(svc, kIOServicePlane, &it) == KERN_SUCCESS else { return }
+            defer { IOObjectRelease(it) }
+            while case let c = IOIteratorNext(it), c != 0 {
+                defer { IOObjectRelease(c) }
+                guard let who = IORegistryEntryCreateCFProperty(c, "IOUserClientCreator" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
+                      who.hasPrefix(tag),
+                      let usage = IORegistryEntryCreateCFProperty(c, "AppUsage" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [[String: Any]]
+                else { continue }
+                for u in usage { if let n = StatsSys.number(u["accumulatedGPUTime"]) { total = (total ?? 0) &+ UInt64(max(0, n)) } }
+            }
+        }
+        return total
+    }
+
+    func read(now: Date) -> StatsSelfUsage? {
+        let pid = getpid()
+        guard let ri = rusage(pid) else { return nil }
+        let cpu = nanos(ri.ri_user_time &+ ri.ri_system_time)
+        let gpu = Self.gpuNanos(pid: pid)
+        var info = proc_taskinfo()
+        let threads = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size)) > 0 ? Int(info.pti_threadnum) : 0
+        var cpuPct = 0.0, gpuPct: Double?
+        if let p = prevApp, case let wall = now.timeIntervalSince(p.at), wall > 0 {
+            cpuPct = StatsMath.nanosPercent(previous: p.cpu, current: cpu, wallSeconds: wall)
+            if let g = gpu { gpuPct = StatsMath.nanosPercent(previous: p.gpu ?? g, current: g, wallSeconds: wall) }
+        }
+        prevApp = Counters(cpu: cpu, gpu: gpu, at: now)
+
+        var helper: StatsSelfUsage.Proc?
+        let hp = NowPlayingHelperPID.value
+        if hp > 0, let h = rusage(hp) {
+            let hc = nanos(h.ri_user_time &+ h.ri_system_time)
+            var pct = 0.0
+            if let p = prevHelper, p.pid == hp, case let wall = now.timeIntervalSince(p.at), wall > 0 {
+                pct = StatsMath.nanosPercent(previous: p.cpu, current: hc, wallSeconds: wall)
+            }
+            prevHelper = (hp, hc, now)
+            helper = .init(cpuPercent: pct, footprintBytes: h.ri_phys_footprint)
+        } else { prevHelper = nil }
+        return StatsSelfUsage(app: .init(cpuPercent: cpuPct, footprintBytes: ri.ri_phys_footprint), helper: helper,
+                              gpuPercent: gpuPct, threads: threads)
+    }
+}
+
+/// Pid of the Now Playing perl helper (0 = not running). Written on the main actor, read on the stats queue.
+public enum NowPlayingHelperPID {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var pid: Int32 = 0
+    public static var value: Int32 { get { lock.lock(); defer { lock.unlock() }; return pid } }
+    public static func set(_ v: Int32) { lock.lock(); pid = v; lock.unlock() }
+}

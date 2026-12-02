@@ -3,7 +3,7 @@ import Foundation
 /// Pure layout helpers for the Stats hub tab: card order, 2-column balancing, drag-reorder.
 public enum StatsLayout {
     /// Glanceable compact cards first, then the heavy ones.
-    public static let defaultOrder: [StatsModule] = [.bluetooth, .battery, .cpu, .memory, .gpu, .disk, .network, .sensors]
+    public static let defaultOrder: [StatsModule] = [.bluetooth, .battery, .vela, .cpu, .memory, .gpu, .disk, .network, .sensors]
 
     /// Drops unknown / duplicate entries and appends any missing module in default order.
     public static func sanitize(_ raw: [String]) -> [StatsModule] {
@@ -47,6 +47,7 @@ public enum StatsLayout {
             let lines = [x.cpuTemp, x.gpuTemp, x.socTemp, x.systemPowerWatts].compactMap { $0 }.count + max(x.fans.count, x.fanCount == 0 ? 1 : 0)
             return chrome + spark + Double(lines) * row
         case .battery: return s.battery == nil ? chrome + row : chrome + 2 * row + 8
+        case .vela: return s.selfUsage.map { chrome + spark + Double(4 + ($0.helper == nil ? 0 : 1)) * row } ?? chrome + row
         case .bluetooth: return chrome - 8 + Double(max(1, s.bluetooth.count)) * 18
         }
     }

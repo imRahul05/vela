@@ -59,6 +59,12 @@ public enum StatsMath {
         return Double(deltaCPUNanos) / (wallSeconds * 1_000_000_000) * 100
     }
 
+    /// Rate of a monotonic counter in `unitsPerSecond * 100`-style percent: ns of CPU/GPU time per wall ns.
+    /// A decrease (client closed / process restarted) counts as a reset: 0 for that interval.
+    public static func nanosPercent(previous: UInt64, current: UInt64, wallSeconds: Double) -> Double {
+        processCPUPercent(deltaCPUNanos: counterDelta(previous: previous, current: current), wallSeconds: wallSeconds)
+    }
+
     public static func clampFraction(_ v: Double) -> Double { min(1, max(0, v.isFinite ? v : 0)) }
 }
 
@@ -151,7 +157,7 @@ public enum StatsAlertEvaluator {
 }
 
 public enum StatsModule: String, CaseIterable, Sendable, Identifiable {
-    case cpu, gpu, memory, disk, network, sensors, battery, bluetooth
+    case cpu, gpu, memory, disk, network, sensors, battery, bluetooth, vela
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -163,6 +169,7 @@ public enum StatsModule: String, CaseIterable, Sendable, Identifiable {
         case .sensors: return "Sensors"
         case .battery: return "Battery"
         case .bluetooth: return "Bluetooth"
+        case .vela: return "Vela"
         }
     }
     public var symbol: String {
@@ -175,6 +182,7 @@ public enum StatsModule: String, CaseIterable, Sendable, Identifiable {
         case .sensors: return "thermometer.medium"
         case .battery: return "battery.75percent"
         case .bluetooth: return "dot.radiowaves.left.and.right"
+        case .vela: return "gauge.with.dots.needle.33percent"
         }
     }
 }

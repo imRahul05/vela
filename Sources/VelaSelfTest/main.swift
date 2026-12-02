@@ -1421,13 +1421,13 @@ struct VelaSelfTest {
 
         // ===== v1.10.1 Stats layout, device batteries =====
         do {
-            let h: [StatsModule: Double] = [.bluetooth: 40, .battery: 70, .cpu: 190, .memory: 200, .gpu: 100, .disk: 150, .network: 190, .sensors: 120]
+            let h: [StatsModule: Double] = [.bluetooth: 40, .battery: 70, .cpu: 190, .memory: 200, .gpu: 100, .disk: 150, .network: 190, .sensors: 120, .vela: 110]
             let (l, r) = StatsLayout.columns(order: StatsLayout.defaultOrder, heights: h)
             let lh = l.reduce(0) { $0 + h[$1]! }, rh = r.reduce(0) { $0 + h[$1]! }
-            check("Balancer keeps columns within one card height and loses no card", abs(lh - rh) <= 200 && Set(l + r) == Set(StatsModule.allCases) && l.count + r.count == 8)
+            check("Balancer keeps columns within one card height and loses no card", abs(lh - rh) <= 200 && Set(l + r) == Set(StatsModule.allCases) && l.count + r.count == 9)
             check("Balancer: shorter column gets next card; ties go left", StatsLayout.columns(order: [.cpu, .gpu, .disk], heights: [.cpu: 100, .gpu: 30, .disk: 30]) == ([.cpu], [.gpu, .disk])
                   && StatsLayout.columns(order: [.cpu], heights: [:]).0 == [.cpu])
-            check("Default order puts Bluetooth and Battery first", Array(StatsLayout.defaultOrder.prefix(2)) == [.bluetooth, .battery] && Set(StatsLayout.defaultOrder).count == 8)
+            check("Default order puts Bluetooth and Battery first", Array(StatsLayout.defaultOrder.prefix(2)) == [.bluetooth, .battery] && Set(StatsLayout.defaultOrder).count == 9)
             check("Sanitize drops unknown/duplicates and appends missing",
                   StatsLayout.sanitize(["gpu", "bogus", "gpu", "cpu"]) == [.gpu, .cpu] + StatsLayout.defaultOrder.filter { $0 != .gpu && $0 != .cpu }
                   && StatsLayout.sanitize([]) == StatsLayout.defaultOrder)
@@ -1435,7 +1435,7 @@ struct VelaSelfTest {
             check("Move lands before target upwards, after downwards, no-op on self",
                   StatsLayout.move(.sensors, onto: .bluetooth, in: o).first == .sensors
                   && StatsLayout.move(.bluetooth, onto: .sensors, in: o).last == .bluetooth
-                  && StatsLayout.move(.cpu, onto: .cpu, in: o) == o && StatsLayout.move(.cpu, onto: .gpu, in: o).count == 8)
+                  && StatsLayout.move(.cpu, onto: .cpu, in: o) == o && StatsLayout.move(.cpu, onto: .gpu, in: o).count == 9)
             let suite2 = "vela.stats.layout.\(UUID().uuidString)"
             let d2 = UserDefaults(suiteName: suite2)!
             defer { d2.removePersistentDomain(forName: suite2) }
@@ -1444,7 +1444,7 @@ struct VelaSelfTest {
             cs.save(to: d2)
             check("Card order persists and resets", StatsSettings.load(from: d2).order == cs.order && cs.order != StatsLayout.defaultOrder)
             d2.set(["order": ["network", "nope"]], forKey: StatsSettings.defaultsKey)
-            check("Persisted order with unknown/missing modules is repaired", StatsSettings.load(from: d2).order.count == 8 && StatsSettings.load(from: d2).order.first == .network)
+            check("Persisted order with unknown/missing modules is repaired", StatsSettings.load(from: d2).order.count == 9 && StatsSettings.load(from: d2).order.first == .network)
 
             check("Battery color thresholds", BatteryLevel(percent: 51) == .good && BatteryLevel(percent: 50) == .medium
                   && BatteryLevel(percent: 20) == .medium && BatteryLevel(percent: 19) == .low && BatteryLevel(percent: 0) == .low && BatteryLevel(percent: 100) == .good)
@@ -1458,6 +1458,30 @@ struct VelaSelfTest {
             check("Height estimate grows with content", StatsLayout.estimatedHeight(.bluetooth, StatsSnapshot(bluetooth: [dev("A"), dev("B")])) > StatsLayout.estimatedHeight(.bluetooth, StatsSnapshot(bluetooth: [dev("A")])))
         }
         // ===== end v1.10.1 tests =====
+
+        // ===== Vela self-usage card =====
+        do {
+            check("Self CPU %: 0.5 core-seconds over 1s = 50%, 2 cores = 200%",
+                  abs(StatsMath.nanosPercent(previous: 1_000, current: 500_001_000, wallSeconds: 1) - 50) < 0.001
+                  && abs(StatsMath.nanosPercent(previous: 0, current: 2_000_000_000, wallSeconds: 1) - 200) < 0.001
+                  && StatsMath.nanosPercent(previous: 0, current: 10, wallSeconds: 0) == 0)
+            check("GPU %: counter reset (decrease) counts as 0, not a huge spike",
+                  StatsMath.nanosPercent(previous: 9_000_000_000, current: 5_000, wallSeconds: 1) == 0
+                  && abs(StatsMath.nanosPercent(previous: 74_000_000, current: 84_000_000, wallSeconds: 1) - 1) < 0.001)
+            check("Footprint formatting", StatsFormat.bytes(45_300_000) == "45.3 MB" && StatsFormat.bytes(900) == "900 B"
+                 )
+            let u = StatsSelfUsage(app: .init(cpuPercent: 1.5, footprintBytes: 1), helper: .init(cpuPercent: 0.5, footprintBytes: 1), gpuPercent: nil, threads: 3)
+            check("Total CPU includes the helper", u.totalCPUPercent == 2.0
+                  && StatsSelfUsage(app: u.app, helper: nil, gpuPercent: nil, threads: 1).totalCPUPercent == 1.5)
+            check("Layout: .vela sits right after Bluetooth and Battery", Array(StatsLayout.defaultOrder.prefix(3)) == [.bluetooth, .battery, .vela])
+            check("Migration: a saved order without .vela gets it appended",
+                  StatsLayout.sanitize(["network", "cpu", "gpu", "memory", "disk", "sensors", "battery", "bluetooth"]).last == .vela
+                  && StatsLayout.sanitize(["network", "cpu", "gpu", "memory", "disk", "sensors", "battery", "bluetooth"]).count == 9)
+            check("Vela card height estimate is positive and grows with the helper row",
+                  StatsLayout.estimatedHeight(.vela, StatsSnapshot(selfUsage: u)) > StatsLayout.estimatedHeight(.vela, StatsSnapshot(selfUsage: StatsSelfUsage(app: u.app, helper: nil, gpuPercent: nil, threads: 1)))
+                  && StatsLayout.estimatedHeight(.vela, nil) > 0)
+        }
+        // ===== end Vela self-usage card =====
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
