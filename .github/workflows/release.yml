@@ -23,6 +23,7 @@ concurrency:
 
 permissions:
   contents: write
+  discussions: write
 
 jobs:
   release-dmg:
@@ -129,5 +130,6 @@ jobs:
             gh release create "$TAG" build/Vela.dmg build/Vela.dmg.sha256 build/vela-meta.json \
               --target "${{ github.sha }}" \
               --title "Vela $TAG" \
+              --discussion-category "Announcements" \
               --generate-notes
           fi
