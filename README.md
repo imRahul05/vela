@@ -8,19 +8,21 @@ Vela is a **`1.7 MB` DMG (`4.3 MB` installed)** native Swift 6 + SwiftUI macOS n
 
 ## Download & 1-Click Self-Updates
 
-Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imRahul05/vela/releases/latest), drag **Vela.app** into **Applications**, and press **`⌥Space`** from anywhere. Future releases update in 1 click directly from the Notch with fail-closed `CryptoKit` SHA-256 verification.
+Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imRahul05/vela/releases/latest), drag **Vela.app** into **Applications**, and press **`⌃⌥Space`** from anywhere. Requires macOS 26 or later on Apple Silicon. Future releases update in 1 click directly from the Notch with fail-closed `CryptoKit` SHA-256 verification.
+
+**Shortcuts:** `⌃⌥Space` opens the hub · `⌃⌥,` opens Setup · `⌥D` dictates into any app (with the Universal Dictation plugin).
 
 ---
 
 ## Core Features
 
-* **Hardware-Matched Notch & Custom Shapes:** Anchors flush around the MacBook Pro camera notch with concave ears, switches between **Notch**, **Square**, and **Floating Pill**, supports live corner drag-to-resize + `Bot Motion: On / Still`, and moves to any connected external display in one click.
+* **Hardware-Matched Notch & Custom Shapes:** Anchors flush around the MacBook Pro camera notch with concave ears, switches between **Notch**, **Square**, and **Floating Pill**, supports live corner drag-to-resize, and moves to any connected external display in one click.
 * **Parallel Multi-Agent Alerts & Approvals:** Tracks multiple concurrent chats independently across Claude Code (orange), Antigravity App/CLI/IDE (blue), Codex (green), OpenCode (amber), Cursor (purple), and any custom tool POSTing to `http://127.0.0.1:7878/event` — with interactive `Allow (⌘↩)` / `Deny (⌘⌫)` prompts right in the notch.
 * **Full-Notch Liquid Battery Fill & Low-Battery Alert:** Event-driven `IOKit` power monitoring (0% polling) smoothly fills the entire collapsed notch left-to-right for 4.5s on charger plug-in (with `Fully Charged` / `Charging · Xm left`) and alerts once at `≤ 20%` / `≤ 10%` unplugged.
 * **Zero-Config Agent Hooks:** Detects installed agents on first launch and wires their hooks automatically — no AI or manual setup. Upgrades add new hook events by themselves, keep your own hooks, back up the file first, and respect integrations you turn off. Claude Code subagents, parallel sessions and expired approvals are all handled.
 * **Feels Native:** Trackpad haptics on expand, tab switch and Allow/Deny, a hover peek on the collapsed notch, Reduce Motion support, VoiceOver labels, per-agent turn timers, alert snooze and grouping, and the notch snaps back to your chosen display when it reconnects (Haptics and Hover Peek can be toggled).
 * **Sleep & Low-Power Mode Aware:** Automatically pauses background PR/Meeting polling while the screen sleeps and doubles intervals in macOS Low Power Mode.
-* **Multi-Browser Quick Hub & On-Device Apple Intelligence:** Dynamically discovers every installed browser, handles natural-language commands, and supports Direct Prompt Dispatch & Auto-Mode in the Ask tab.
+* **Multi-Browser Quick Hub & On-Device Apple Intelligence:** Dynamically discovers every installed browser (with an optional Active Tab Peek), handles natural-language commands, and supports Direct Prompt Dispatch & Auto-Mode in the Ask tab.
 
 ---
 
@@ -30,14 +32,14 @@ Install or remove any plugin anytime from the Notch **`+`** button or **Menubar 
 
 1. **Agent Handoff** — 1-click `Verify` / `Explain` / `Continue` context handoff between Antigravity, Claude Code, Codex, and OpenCode with secret redaction, live streaming output, and `Resume in Claude / Codex ↗`.
 2. **Focus / Pomodoro Timer** — Ambient countdown in the collapsed Notch wing + compact `25m` / `5m` strip in Activity.
-3. **Meeting Transcriber** — Passive, zero-ducking on-device transcription for Google Meet / Zoom / Teams with speaker diarization, 1-click **Apple Notes**, **Apple Reminders**, and **Send to Agent ↗**.
-4. **GitHub PR & CI Watcher** — Live open/draft PR strip with automatic Notch `.error` alerts when CI checks fail.
-5. **Local Dev Ports** — Inspect, open, or kill `localhost` dev servers in one click.
-6. **Quick Scratchpad** — Persistent Markdown notes pinned right inside your notch.
-7. **Smart Clipboard** — Privacy-first clipboard history with password-manager filtering and on-device Apple `Vision` OCR search inside copied screenshots.
-8. **Mac & Dev Cleaner** — Finviz-style interactive Storage Heatmap covering safe caches and personal folders, safe Move-to-Trash, and on-device Q&A.
-9. **Phone Companion** — Instant local Wi-Fi QR dashboard + \$0 5G push alerts via `ntfy.sh`, Telegram Bot, Tailscale, or an end-to-end **AES-256-GCM** encrypted Vercel relay.
-10. **Active Browser Tab Peek** — Instant preview & switching for your active browser tab.
+3. **Meeting Transcriber** — Passive, zero-ducking on-device transcription for Google Meet / Zoom / Teams, with 1-click **Apple Notes**, **Apple Reminders**, and **Send to Agent ↗**.
+4. **Speaker Diarization** — Splits remote meeting voices into Speaker 1, 2, 3 on-device, so transcripts say who spoke.
+5. **GitHub PR & CI Watcher** — Live open/draft PR strip with automatic Notch `.error` alerts when CI checks fail.
+6. **Local Dev Ports** — Inspect, open, or kill `localhost` dev servers in one click.
+7. **Voice Scratchpad** — Jot or dictate prompts right in the notch, pin them, and copy them to any agent in one click.
+8. **Smart Clipboard** — Privacy-first clipboard history with password-manager filtering and on-device Apple `Vision` OCR search inside copied screenshots.
+9. **Mac & Dev Cleaner** — Finviz-style interactive Storage Heatmap covering safe caches and personal folders, safe Move-to-Trash, and on-device Q&A.
+10. **Phone Companion** — Instant local Wi-Fi QR dashboard + \$0 5G push alerts via `ntfy.sh`, Telegram Bot, Tailscale, or an end-to-end **AES-256-GCM** encrypted Vercel relay.
 11. **Universal Dictation** — Press `⌥D` to dictate into any app with on-device speech recognition and optional AI polish.
 12. **Now Playing** — Shows what's playing in any app or browser tab (YouTube, Spotify, Music…) as notch wings or a separate bubble, with a Liquid Glass card for play/pause, skip, seek and a switcher when several apps play at once.
 
@@ -52,3 +54,19 @@ swift run VelaSelfTest
 ./scripts/build-dmg.sh
 open build/Vela.app
 ```
+
+---
+
+## Questions, bugs & ideas
+
+- **Questions and ideas:** [GitHub Discussions](https://github.com/imRahul05/vela/discussions)
+- **Bugs and feature requests:** [open an issue](https://github.com/imRahul05/vela/issues/new/choose)
+- **Security problems:** please report privately, see [SECURITY.md](SECURITY.md)
+
+## Contributing
+
+Pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first. It covers the setup, how the project is laid out, and the few rules that keep Vela small.
+
+## License
+
+Vela is source-available, not open source. You can use the official releases, read the code, and send contributions, but you can't redistribute or rebrand it. See [LICENSE](LICENSE) for the details.

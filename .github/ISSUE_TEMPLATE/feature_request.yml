@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest something Vela should do
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Vela keeps a tiny download and stays idle when you aren't using it, so ideas that fit that are the easiest to say yes to. That's not a blocker, it just helps to explain how your idea could work within it.
+
+        Still shaping the idea? [Discussions](https://github.com/imRahul05/vela/discussions) is a good place to start.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is this about?
+      options:
+        - Support for another AI agent or tool
+        - Notch look, layout or behavior
+        - An existing plugin
+        - A new plugin
+        - Install, update or settings
+        - Accessibility
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe what you're doing today and where it gets in your way.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Vela to do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you've tried
+      description: Workarounds, other apps, or other ways this could work.
+
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Want to help build it?
+      options:
+        - label: I'd be willing to open a pull request for this.
