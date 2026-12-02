@@ -10,6 +10,8 @@ Vela is a **`1.7 MB` DMG (`4.6 MB` installed)** native Swift 6 + SwiftUI macOS n
 
 Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imRahul05/vela/releases/latest), drag **Vela.app** into **Applications**, and press **`⌃⌥Space`** from anywhere. Requires macOS 26 or later on Apple Silicon. Future releases update in 1 click directly from the Notch with fail-closed `CryptoKit` SHA-256 verification.
 
+**What's new:** see the [Changelog](CHANGELOG.md).
+
 **Shortcuts:** `⌃⌥Space` opens the hub · `⌃⌥,` opens Setup · `⌥D` dictates into any app (with the Universal Dictation plugin).
 
 ---
