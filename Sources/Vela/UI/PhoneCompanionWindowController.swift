@@ -244,9 +244,7 @@ private struct PhoneCompanionView: View {
                                 Text("Configured")
                                     .font(.system(size: 9, weight: .medium, design: .monospaced))
                                     .foregroundStyle(Color(hex: "#34D399"))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(hex: "#34D399").opacity(0.14), in: Capsule())
+                                    .capsuleFill(Color(hex: "#34D399").opacity(0.14), h: 6, v: 2)
                             }
                         }
                         TextField("Bot Token from @BotFather", text: $store.telegramBotToken)
@@ -363,9 +361,7 @@ private struct PhoneCompanionView: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Color.white.opacity(0.1), in: Capsule())
+                .capsuleFill(Color.white.opacity(0.1), h: 14, v: 7)
 
                 Button {
                     Task { await store.sendTestPhoneAlert() }
@@ -378,9 +374,7 @@ private struct PhoneCompanionView: View {
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                     }
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 7)
-                    .background(Color.white, in: Capsule())
+                    .capsuleFill(Color.white, h: 15, v: 7)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isSendingPhoneTest)

@@ -48,9 +48,7 @@ struct CleanTabView: View {
                     .frame(height: 5)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .roundedFill(Color.white.opacity(0.05), radius: 10, h: 10, v: 8)
 
             // 2. Refined On-Device Summary
             if let summary = store.cleanerSummary {
@@ -85,9 +83,7 @@ struct CleanTabView: View {
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.8))
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .roundedFill(Color.white.opacity(0.04), radius: 8, h: 9, v: 5)
                     }
                 }
             }
@@ -108,9 +104,7 @@ struct CleanTabView: View {
                             .font(.system(size: 11, weight: .semibold))
                     }
                     .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.1), in: Capsule())
+                    .capsuleFill(Color.white.opacity(0.1), h: 11, v: 6)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isScanningCleaner)
@@ -125,9 +119,7 @@ struct CleanTabView: View {
                             .font(.system(size: 11, weight: .semibold))
                     }
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.white, in: Capsule())
+                    .capsuleFill(Color.white, h: 12, v: 6)
                 }
                 .buttonStyle(.plain)
             }

@@ -169,9 +169,7 @@ public struct MultiAgentNotchBotsView: View {
                 Text("+\(String(overflowCount))")
                     .font(.system(size: 8.5, weight: .bold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.75))
-                    .padding(.horizontal, 4.5)
-                    .padding(.vertical, 1.5)
-                    .background(Color.white.opacity(0.14), in: Capsule())
+                    .capsuleFill(Color.white.opacity(0.14), h: 4.5, v: 1.5)
             }
         }
     }
@@ -202,9 +200,7 @@ public struct MeetingRecWaveView: View {
             }
             .animation(.easeOut(duration: 0.1), value: audioLevel)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+        .capsuleFill(Color(hex: "#EF4444").opacity(0.18), h: 6, v: 3)
         .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.45), lineWidth: 0.75))
     }
 }

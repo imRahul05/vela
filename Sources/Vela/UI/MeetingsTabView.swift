@@ -129,9 +129,7 @@ struct MeetingsTabView: View {
                         .font(.system(size: 9, weight: .medium))
                 }
                 .foregroundStyle(Color(hex: "#A78BFA"))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color(hex: "#A78BFA").opacity(0.14), in: Capsule())
+                .capsuleFill(Color(hex: "#A78BFA").opacity(0.14), h: 6, v: 2)
             }
         }
     }
@@ -169,9 +167,7 @@ struct MeetingsTabView: View {
                         Text("Enable System Audio →")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(Color(hex: "#FBBF24"))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Color(hex: "#FBBF24").opacity(0.14), in: Capsule())
+                            .capsuleFill(Color(hex: "#FBBF24").opacity(0.14), h: 7, v: 2.5)
                     }
                     .buttonStyle(.plain)
                 }
@@ -218,9 +214,7 @@ struct MeetingsTabView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(Color(hex: "#FBBF24"), in: Capsule())
+                    .capsuleFill(Color(hex: "#FBBF24"), h: 8, v: 3.5)
 
                     Button("Copy MD") {
                         store.copyLastMeetingMarkdown()
@@ -228,9 +222,7 @@ struct MeetingsTabView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.8))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(Color.white.opacity(0.1), in: Capsule())
+                    .capsuleFill(Color.white.opacity(0.1), h: 8, v: 3.5)
                 }
 
                 Text(saved.summary)

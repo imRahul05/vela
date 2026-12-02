@@ -151,9 +151,7 @@ struct AskTabView: View {
                             Text(chip)
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.72))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Color.white.opacity(0.06), in: Capsule())
+                                .capsuleFill(Color.white.opacity(0.06), h: 9, v: 5)
                                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
                         }
                         .buttonStyle(.plain)
@@ -203,9 +201,7 @@ struct AskTabView: View {
                     .font(.system(size: 9.5, weight: active ? .semibold : .medium))
             }
             .foregroundStyle(active ? .white : .white.opacity(0.62))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(active ? tint.opacity(0.22) : Color.white.opacity(0.06), in: Capsule())
+            .capsuleFill(active ? tint.opacity(0.22) : Color.white.opacity(0.06), h: 8, v: 3.5)
             .overlay(Capsule().strokeBorder(active ? tint.opacity(0.5) : Color.clear, lineWidth: 0.75))
             .contentShape(Capsule())
         }

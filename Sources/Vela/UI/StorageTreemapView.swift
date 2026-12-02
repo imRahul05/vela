@@ -69,9 +69,7 @@ struct StorageTreemapView: View {
                                         Text(tile.node.kind.rawValue)
                                             .font(.system(size: 8.5, weight: .regular, design: .monospaced))
                                             .foregroundStyle(.white.opacity(0.85))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1.5)
-                                            .background(Color.black.opacity(0.28), in: Capsule())
+                                            .capsuleFill(Color.black.opacity(0.28), h: 5, v: 1.5)
                                     }
                                 }
 

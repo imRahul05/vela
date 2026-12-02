@@ -135,9 +135,7 @@ struct ActivityTabView: View {
             .buttonStyle(.plain)
             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
             .foregroundStyle(.white.opacity(0.72))
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(0.08), in: Capsule())
+            .capsuleFill(Color.white.opacity(0.08), h: 6.5, v: 3)
 
             Button("5m") {
                 store.startFocusTimer(minutes: 5, isBreak: true)
@@ -145,9 +143,7 @@ struct ActivityTabView: View {
             .buttonStyle(.plain)
             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
             .foregroundStyle(.white.opacity(0.72))
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(0.08), in: Capsule())
+            .capsuleFill(Color.white.opacity(0.08), h: 6.5, v: 3)
 
             Button {
                 store.resetFocusTimer()
@@ -161,9 +157,7 @@ struct ActivityTabView: View {
             .velaA11y(label: "Reset focus timer")
             .help("Reset Focus Timer")
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .roundedFill(Color.white.opacity(0.055), radius: 9, h: 9, v: 5)
     }
 
     @ViewBuilder
@@ -227,9 +221,7 @@ struct ActivityTabView: View {
             .velaA11y(label: "Refresh pull requests")
             .help("Refresh GitHub PRs")
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .roundedFill(Color.white.opacity(0.045), radius: 9, h: 9, v: 5)
     }
 
     private func prColor(for state: GitPRState) -> Color {
@@ -271,9 +263,7 @@ struct ActivityTabView: View {
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.06), in: Capsule())
+                    .capsuleFill(Color.white.opacity(0.06), h: 7, v: 3)
                 }
             }
 
@@ -435,9 +425,7 @@ private struct EventRowCard: View {
                         Text(tokenBadge)
                             .font(.system(size: 9, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.62))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(Color.white.opacity(0.07), in: Capsule())
+                            .capsuleFill(Color.white.opacity(0.07), h: 5, v: 1.5)
                     }
 
                     Spacer()
@@ -446,9 +434,7 @@ private struct EventRowCard: View {
                         Text("×\(repeatCount)")
                             .font(.system(size: 9, weight: .bold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.7))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(Color.white.opacity(0.1), in: Capsule())
+                            .capsuleFill(Color.white.opacity(0.1), h: 5, v: 1.5)
                     }
 
                     if event.status == .working, let start = event.startedAt {
@@ -491,9 +477,7 @@ private struct EventRowCard: View {
                     Text("Deny")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Color(hex: "#FCA5A5"))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+                        .capsuleFill(Color(hex: "#EF4444").opacity(0.18), h: 8, v: 4)
                 }
                 .buttonStyle(.plain)
 
@@ -504,9 +488,7 @@ private struct EventRowCard: View {
                     Text("Allow")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color(hex: "#34D399"), in: Capsule())
+                        .capsuleFill(Color(hex: "#34D399"), h: 9, v: 4)
                 }
                 .buttonStyle(.plain)
             }
@@ -724,9 +706,7 @@ private struct EventRowCard: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.9))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .roundedFill(Color.white.opacity(0.06), radius: 6, h: 7, v: 3.5)
         }
     }
 

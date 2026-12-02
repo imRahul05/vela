@@ -28,9 +28,7 @@ struct ClipboardTabView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .roundedFill(Color.white.opacity(0.07), radius: 9, h: 9, v: 6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
@@ -65,9 +63,7 @@ struct ClipboardTabView: View {
                         .foregroundStyle(.white.opacity(0.9))
                     Spacer()
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Color(hex: "#34D399").opacity(0.12), in: Capsule())
+                .capsuleFill(Color(hex: "#34D399").opacity(0.12), h: 9, v: 4)
             }
 
             // History list or empty state
@@ -164,9 +160,7 @@ private struct ClipboardRowCard: View {
                     Text("OCR")
                         .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(Color(hex: "#38BDF8"))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color(hex: "#38BDF8").opacity(0.14), in: Capsule())
+                        .capsuleFill(Color(hex: "#38BDF8").opacity(0.14), h: 4, v: 1)
                 }
                 Spacer()
                 if !isHovered {

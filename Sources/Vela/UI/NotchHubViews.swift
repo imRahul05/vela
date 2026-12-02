@@ -91,9 +91,7 @@ struct HubHeaderRightWing: View {
                         .lineLimit(1)
                 }
                 .foregroundStyle(.white.opacity(0.75))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Color.white.opacity(0.09), in: Capsule())
+                .capsuleFill(Color.white.opacity(0.09), h: 7, v: 3)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -150,9 +148,7 @@ struct HubHeaderRightWing: View {
                 .foregroundStyle(.white.opacity(0.38))
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2.5)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .roundedFill(Color.white.opacity(0.05), radius: 5, h: 6, v: 2.5)
                 .help("Shortcuts: ⌃⌥Space Toggle • ←/→ or Two-Finger Swipe Tabs • ⌘1–⌘7 Jump • ⌘↩/⌘⌫ Approve/Deny • Esc Close")
         }
     }
@@ -236,9 +232,7 @@ struct HubUpdateBanner: View {
                 .buttonStyle(.plain)
                 .velaA11y(label: "Dismiss update banner")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color(hex: "#34D399").opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .roundedFill(Color(hex: "#34D399").opacity(0.12), radius: 9, h: 10, v: 5)
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(Color(hex: "#34D399").opacity(0.32), lineWidth: 0.75)
@@ -445,9 +439,7 @@ struct HubPluginsDrawer: View {
             .buttonStyle(.plain)
             .velaA11y(label: installed ? "Remove \(template.name)" : "Install \(template.name)")
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .roundedFill(Color.white.opacity(0.045), radius: 8, h: 9, v: 6)
     }
 
     private var pluginsTitle: String {
@@ -693,9 +685,7 @@ struct HubAppearanceDrawer: View {
                     .font(.system(size: 10, weight: isOn ? .semibold : .medium))
             }
             .foregroundStyle(isOn ? .white : .white.opacity(0.65))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(isOn ? Color(hex: tint).opacity(0.24) : Color.white.opacity(0.06), in: Capsule())
+            .capsuleFill(isOn ? Color(hex: tint).opacity(0.24) : Color.white.opacity(0.06), h: 9, v: 4.5)
             .overlay(Capsule().strokeBorder(isOn ? Color(hex: tint).opacity(0.55) : Color.clear, lineWidth: 0.75))
             .contentShape(Capsule())
         }

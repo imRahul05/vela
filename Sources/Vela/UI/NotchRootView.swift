@@ -1141,9 +1141,7 @@ struct NotchRootView: View {
                                 .opacity(0.6)
                         }
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color(hex: "#34D399"), in: Capsule())
+                        .capsuleFill(Color(hex: "#34D399"), h: 8, v: 3)
                     }
                     .buttonStyle(.plain)
                     .velaA11y(label: "Allow", hint: "Command Return")
@@ -1154,9 +1152,7 @@ struct NotchRootView: View {
                         Text("Deny")
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.78))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.12), in: Capsule())
+                            .capsuleFill(Color.white.opacity(0.12), h: 8, v: 3)
                     }
                     .buttonStyle(.plain)
                     .velaA11y(label: "Deny", hint: "Command Delete")
@@ -1227,9 +1223,7 @@ struct NotchRootView: View {
                                             .opacity(0.75)
                                     }
                                     .foregroundStyle(Color(hex: "#FCA5A5"))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(Color(hex: "#EF4444").opacity(0.18), in: Capsule())
+                                    .capsuleFill(Color(hex: "#EF4444").opacity(0.18), h: 9, v: 5)
                                     .overlay(Capsule().strokeBorder(Color(hex: "#EF4444").opacity(0.4), lineWidth: 0.75))
                                 }
                                 .buttonStyle(.plain)
@@ -1248,9 +1242,7 @@ struct NotchRootView: View {
                                             .opacity(0.65)
                                     }
                                     .foregroundStyle(.black)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color(hex: "#34D399"), in: Capsule())
+                                    .capsuleFill(Color(hex: "#34D399"), h: 10, v: 5)
                                 }
                                 .buttonStyle(.plain)
                                 .velaA11y(label: "Allow", hint: "Command Return")
@@ -1284,9 +1276,7 @@ struct NotchRootView: View {
                                 Text(ApprovalAlertGuard.isExpiredNotice(alert) || alert.approvalId != nil ? "Open terminal" : (alert.actionURL != nil ? "Open" : "Focus"))
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(.black)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Color.white, in: Capsule())
+                                    .capsuleFill(Color.white, h: 10, v: 4)
                             }
                             .buttonStyle(.plain)
 
@@ -1332,9 +1322,7 @@ struct NotchRootView: View {
                         .foregroundStyle(Color(hex: "#E2E8F0"))
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .roundedFill(Color.white.opacity(0.07), radius: 8, h: 10, v: 6)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 10)
                         .transition(VelaMotion.slide(reduceMotion))
@@ -1488,9 +1476,7 @@ struct NotchRootView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(Color(hex: "#6EA8FF").opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .roundedFill(Color(hex: "#6EA8FF").opacity(0.12), radius: 11, h: 11, v: 8)
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(Color(hex: "#6EA8FF").opacity(0.32), lineWidth: 0.75)
