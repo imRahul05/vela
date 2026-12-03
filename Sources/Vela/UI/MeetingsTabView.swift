@@ -148,7 +148,7 @@ struct MeetingsTabView: View {
                         .frame(width: 54)
                 }
 
-                // Live System Audio (Meeting) meter OR 1-click permission button
+                // Live System Audio (Meeting) meter; the missing-audio case gets its own banner below
                 if store.isSystemAudioActive {
                     HStack(spacing: 5) {
                         Text("Meeting")
@@ -158,21 +158,138 @@ struct MeetingsTabView: View {
                             .tint(Color(hex: "#34D399"))
                             .frame(width: 54)
                     }
-                } else {
-                    Button {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    } label: {
-                        Text("Enable System Audio →")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#FBBF24"))
-                            .capsuleFill(Color(hex: "#FBBF24").opacity(0.14), h: 7, v: 2.5)
-                    }
-                    .buttonStyle(.plain)
                 }
 
                 Spacer()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var meetingsMetadataLine: some View {
+        if store.isRecordingMeeting || !store.meetingParticipants.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                if let title = store.meetingTitle, store.isRecordingMeeting {
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                }
+                if store.isRecordingMeeting, let line = MeetingMetadataFormatter.participantsLine(store.meetingParticipants) {
+                    Text(line)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    /// Visible (not just a status string) when remote voices are not being captured.
+    @ViewBuilder
+    private var meetingsCaptureBanner: some View {
+        if case .remoteVoicesMissing(let needsScreenCapture) = store.meetingCaptureBanner {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(hex: "#FBBF24"))
+                Text(MeetingCaptureStatus.bannerText + " —")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                Button {
+                    store.fixSystemAudio()
+                } label: {
+                    Text(needsScreenCapture ? "Grant" : "Fix")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .capsuleFill(Color(hex: "#FBBF24"), h: 8, v: 3)
+                }
+                .buttonStyle(.plain)
+                Button {
+                    Task { await store.retrySystemAudio() }
+                } label: {
+                    Text("Retry")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .capsuleFill(Color.white.opacity(0.1), h: 8, v: 3)
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color(hex: "#FBBF24").opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    /// Compact permission checklist shown before the first recording (and whenever something is missing).
+    @ViewBuilder
+    private var meetingsPermissionChecklist: some View {
+        let perms = store.meetingPermissions
+        if !store.isRecordingMeeting, perms.needsAttention || perms.state(.calendar) == .notDetermined {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(MeetingPermissionKind.allCases) { kind in
+                    permissionRow(kind, state: perms.state(kind))
+                }
+            }
+            .padding(8)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func permissionRow(_ kind: MeetingPermissionKind, state: MeetingPermissionState) -> some View {
+        let granted = state.isGranted
+        let color = granted ? Color(hex: "#34D399") : (kind.isRequired ? Color(hex: "#F87171") : Color(hex: "#FBBF24"))
+        return HStack(spacing: 7) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
+                .font(.system(size: 10))
+                .foregroundStyle(color)
+            Text(kind.title + (kind.isRequired ? "" : " (optional)"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.9))
+            Text(kind == .systemAudio && !granted && state == .notDetermined ? "Not verified yet" : kind.detail)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.45))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if !granted {
+                Button {
+                    Task { await store.requestMeetingPermission(kind) }
+                } label: {
+                    Text(state == .denied || state == .restricted ? "Open Settings" : "Grant")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(color)
+                        .capsuleFill(color.opacity(0.16), h: 7, v: 2.5)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var meetingsUpNextRow: some View {
+        if !store.isRecordingMeeting, let event = store.upNextEvent {
+            HStack(spacing: 8) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(hex: "#38BDF8"))
+                TimelineView(.periodic(from: .now, by: DisplayActivity.shared.isLive ? 30 : 3600)) { ctx in
+                    Text(MeetingEventMatcher.upNextLabel(event, now: ctx.date))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    Task { await store.startMeetingRecording(for: event) }
+                } label: {
+                    Text("Record")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .capsuleFill(Color(hex: "#34D399"), h: 8, v: 3)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isSummarizingMeeting)
             }
         }
     }
@@ -280,7 +397,15 @@ struct MeetingsTabView: View {
             // Smart Note Template Selector (General · Standup · 1:1 · Interview) + Diarization badge
             meetingsTemplateRow
 
+            meetingsMetadataLine
+
             meetingsRecordingBanner
+
+            meetingsCaptureBanner
+
+            meetingsPermissionChecklist
+
+            meetingsUpNextRow
 
             if let status = store.meetingStatusMessage {
                 Text(status)
@@ -294,6 +419,10 @@ struct MeetingsTabView: View {
         }
         .onAppear {
             store.scanForActiveMeeting()
+            store.meetingsTabDidAppear()
+        }
+        .onDisappear {
+            store.meetingsTabDidDisappear()
         }
     }
 

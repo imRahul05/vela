@@ -89,9 +89,45 @@ jobs:
         run: |
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ steps.meta.outputs.version }}" Resources/Info.plist
 
+      # Optional stable signing identity. Without these secrets the build stays ad-hoc signed (as before).
+      # A stable identity keeps macOS permission grants (Microphone, System Audio, Calendar) across updates.
+      - name: Import signing certificate (optional)
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          VELA_SIGN_P12_BASE64: ${{ secrets.VELA_SIGN_P12_BASE64 }}
+          VELA_SIGN_P12_PASSWORD: ${{ secrets.VELA_SIGN_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VELA_SIGN_P12_BASE64:-}" ] || [ -z "${VELA_SIGN_P12_PASSWORD:-}" ]; then
+            echo "No signing secrets configured; building with an ad-hoc signature."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/vela-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          echo "$VELA_SIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/vela-sign.p12"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/vela-sign.p12" -k "$KEYCHAIN" -P "$VELA_SIGN_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/vela-sign.p12"
+          IDENTITY="$(security find-identity -p codesigning "$KEYCHAIN" | grep -o '"[^"]*"' | head -n 1 | tr -d '"')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::No code-signing identity found in the imported certificate"
+            exit 1
+          fi
+          echo "Signing with imported identity: $IDENTITY"
+          echo "VELA_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "VELA_SIGN_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
       - name: Build Vela.dmg
         if: steps.meta.outputs.should_release == 'true'
         run: ./scripts/build-dmg.sh
+
+      - name: Remove temporary signing keychain
+        if: always() && env.VELA_SIGN_KEYCHAIN != ''
+        run: security delete-keychain "$VELA_SIGN_KEYCHAIN" || true
 
       # Same configuration and flags as build-app.sh, so VelaCore is compiled once and reused
       - name: Run VelaCore self-tests (release build, reuses compiled modules)

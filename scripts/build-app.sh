@@ -44,8 +44,32 @@ strip -x "$APP_BUNDLE/Contents/Resources/VelaNowPlaying.dylib"
 
 chmod +x "$APP_BUNDLE/Contents/MacOS/Vela" "$APP_BUNDLE/Contents/MacOS/vela-notify"
 
-echo "Signing Vela.app (ad-hoc)..."
-codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+# Signing identity: VELA_SIGN_IDENTITY wins, then a local "Vela Local Signing" certificate
+# (scripts/create-local-signing-cert.sh), else ad-hoc. A stable identity keeps the app's code
+# requirement identical across builds, so macOS keeps Microphone / System Audio / Calendar grants
+# after an update. Ad-hoc signatures change every build and make macOS forget them.
+SIGN_IDENTITY="${VELA_SIGN_IDENTITY:-}"
+EXPLICIT_IDENTITY=0
+if [ -n "$SIGN_IDENTITY" ]; then
+  EXPLICIT_IDENTITY=1
+elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"Vela Local Signing"'; then
+  SIGN_IDENTITY="Vela Local Signing"
+fi
+
+if [ -n "$SIGN_IDENTITY" ]; then
+  echo "Signing Vela.app with identity: $SIGN_IDENTITY"
+  if ! codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"; then
+    if [ "$EXPLICIT_IDENTITY" = "1" ]; then
+      echo "error: signing with VELA_SIGN_IDENTITY failed" >&2
+      exit 1
+    fi
+    echo "warning: signing with '$SIGN_IDENTITY' failed; falling back to ad-hoc" >&2
+    codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+  fi
+else
+  echo "Signing Vela.app (ad-hoc)..."
+  codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+fi
 
 echo "Built: $APP_BUNDLE"
 echo "CLI:   $APP_BUNDLE/Contents/MacOS/vela-notify"

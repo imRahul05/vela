@@ -243,6 +243,19 @@ public final class VelaStore {
     public private(set) var isSummarizingMeeting: Bool = false
     public private(set) var meetingStatusMessage: String?
     public private(set) var lastSavedMeetingNote: SavedMeetingNote?
+    public let meetingPermissions = MeetingPermissions()
+    @ObservationIgnored private let meetingCalendar = MeetingCalendarService()
+    public private(set) var systemAudioHealth: SystemAudioHealth = .notStarted
+    /// Calendar-derived title of the meeting being (or last) recorded, if any.
+    public private(set) var meetingTitle: String?
+    /// Attendee display names from the matched calendar event; also feeds the upcoming speaker-naming feature.
+    public private(set) var meetingParticipants: [String] = []
+    public private(set) var upNextEvent: MeetingCalendarEvent?
+    @ObservationIgnored private var upNextTask: Task<Void, Never>?
+
+    public var meetingCaptureBanner: MeetingCaptureBanner {
+        MeetingCaptureStatus.banner(isRecording: isRecordingMeeting, health: systemAudioHealth)
+    }
 
     // MARK: - Opt-In Agent Handoff Plugin State (0% CPU until installed)
     public private(set) var availableHandoffTargets: [HandoffTarget] = []
@@ -749,6 +762,8 @@ public final class VelaStore {
             if meetingSegments.isEmpty, let recovered = MeetingTranscriberService.loadActiveCheckpoint() {
                 meetingSegments = recovered.segments
                 meetingStartedAt = recovered.startedAt
+                meetingTitle = recovered.meetingTitle
+                meetingParticipants = recovered.participants ?? []
                 meetingStatusMessage = "Recovered unsaved \(recovered.meetingApp) transcript — click Save to Apple Notes."
             }
             scanForActiveMeeting()
@@ -981,12 +996,83 @@ public final class VelaStore {
         }
     }
 
-    public func startMeetingRecording() async {
+    // MARK: Meeting permissions & calendar
+
+    /// Called when the Meetings tab appears: refresh permission state and the calendar "up next" line.
+    public func meetingsTabDidAppear() {
+        guard isMeetingsPluginInstalled else { return }
+        meetingPermissions.refresh()
+        refreshUpNext()
+        meetingCalendar.startObserving { [weak self] in self?.refreshUpNext() }
+    }
+
+    /// Stops the calendar observer and the scheduled refresh so a hidden tab costs nothing.
+    public func meetingsTabDidDisappear() {
+        meetingCalendar.stopObserving()
+        upNextTask?.cancel()
+        upNextTask = nil
+    }
+
+    public func requestMeetingPermission(_ kind: MeetingPermissionKind) async {
+        await meetingPermissions.request(kind)
+        if kind == .calendar {
+            meetingCalendar.startObserving { [weak self] in self?.refreshUpNext() }
+            refreshUpNext()
+        }
+    }
+
+    /// "Fix" on the remote-voices banner: opens the right Settings pane, or asks for the Screen Recording fallback.
+    public func fixSystemAudio() {
+        if case .unavailable(needsScreenCapture: true) = systemAudioHealth {
+            meetingPermissions.requestScreenCaptureFallback()
+        } else {
+            meetingPermissions.openSettings(.systemAudio)
+        }
+    }
+
+    /// "Retry" after the user changed a permission: reopens system capture without interrupting the mic.
+    public func retrySystemAudio() async {
+        isSystemAudioActive = await meetingService.restartSystemAudio()
+        meetingPermissions.refresh()
+    }
+
+    private func refreshUpNext() {
+        upNextTask?.cancel()
+        upNextTask = nil
+        guard meetingCalendar.isAuthorized, !isRecordingMeeting else {
+            upNextEvent = nil
+            return
+        }
+        let now = Date()
+        let events = meetingCalendar.relevantEvents(around: now)
+        upNextEvent = MeetingEventMatcher.upNext(events, at: now)
+        guard let boundary = MeetingEventMatcher.nextBoundary(events, after: now) else { return }
+        upNextTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(1, boundary.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            self?.refreshUpNext()
+        }
+    }
+
+    public func startMeetingRecording(for event: MeetingCalendarEvent? = nil) async {
         guard !isRecordingMeeting else { return }
+        meetingStatusMessage = "Checking permissions…"
+        guard await meetingPermissions.requestForRecording() else {
+            let missing = MeetingPermissionMapping.firstMissingRequired(meetingPermissions.states)
+            meetingStatusMessage = "Allow \(missing?.title ?? "required permissions") for Vela, then press Transcribe again."
+            return
+        }
+
         meetingSegments.removeAll()
         liveYouTranscript = ""
         liveMeetingTranscript = ""
         lastSavedMeetingNote = nil
+        systemAudioHealth = .notStarted
+        let matched = event ?? meetingCalendar.currentMeeting()
+        let matchedTitle = matched?.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        meetingTitle = (matchedTitle?.isEmpty == false) ? matchedTitle : nil
+        meetingParticipants = MeetingMetadataFormatter.participantNames(matched?.attendees ?? [])
+        upNextEvent = nil
         meetingStatusMessage = "Starting on-device transcription…"
 
         let result = await meetingService.startRecording(
@@ -1019,12 +1105,23 @@ public final class VelaStore {
                         self.meetingRemoteAudioLevel = level
                     }
                 }
+            },
+            onSystemAudioHealth: { [weak self] health in
+                Task { @MainActor [weak self] in
+                    self?.systemAudioHealth = health
+                    self?.meetingPermissions.refresh()
+                }
             }
         )
 
         isRecordingMeeting = result.started
         isSystemAudioActive = result.systemAudioActive
         meetingStartedAt = result.started ? Date() : nil
+        if !result.started {
+            meetingTitle = nil
+            meetingParticipants = []
+            refreshUpNext()
+        }
     }
 
     public func stopMeetingAndSaveToNotes() async {
@@ -1033,6 +1130,7 @@ public final class VelaStore {
         await meetingService.finishRecordingGracefully()
         isRecordingMeeting = false
         isSystemAudioActive = false
+        systemAudioHealth = .notStarted
         meetingAudioLevel = 0
         meetingRemoteAudioLevel = 0
 
@@ -1053,16 +1151,23 @@ public final class VelaStore {
         isSummarizingMeeting = true
         meetingStatusMessage = "Summarizing (\(selectedMeetingTemplate.rawValue)) with Apple Intelligence & saving to Apple Notes…"
 
-        let summary = await aiService.summarizeMeeting(
+        let generated = await aiService.summarizeMeeting(
             segments: meetingSegments,
             meetingApp: meetingApp,
             template: selectedMeetingTemplate
+        )
+        let summary = MeetingSummaryResult(
+            title: MeetingMetadataFormatter.noteTitle(calendarTitle: meetingTitle, generatedTitle: generated.title),
+            summary: generated.summary,
+            decisions: generated.decisions,
+            actionItems: generated.actionItems
         )
         let saved = await meetingService.saveMeetingNote(
             summaryResult: summary,
             meetingApp: meetingApp,
             date: started,
-            segments: meetingSegments
+            segments: meetingSegments,
+            participants: meetingParticipants
         )
 
         lastSavedMeetingNote = saved
@@ -1078,6 +1183,7 @@ public final class VelaStore {
     public func stopMeetingRecordingImmediately() {
         meetingService.stopRecording()
         isRecordingMeeting = false
+        systemAudioHealth = .notStarted
         meetingStartedAt = nil
     }
 
@@ -1150,7 +1256,9 @@ public final class VelaStore {
             MeetingDraftCheckpoint(
                 meetingApp: detectedMeeting?.appName ?? "Meeting",
                 startedAt: meetingStartedAt ?? Date(),
-                segments: meetingSegments
+                segments: meetingSegments,
+                meetingTitle: meetingTitle,
+                participants: meetingParticipants
             )
         )
     }

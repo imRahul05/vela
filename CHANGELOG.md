@@ -7,6 +7,18 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.3] - Unreleased
+
+### Fixed
+- **Meeting Transcriber now hears the other people on your calls.** Vela never asked for System Audio Recording, so every transcript line was labeled "You". It now captures system audio with a Core Audio process tap (excluding Vela's own sound), which makes macOS show its "System Audio Recording" prompt the first time. ScreenCaptureKit is kept only as a fallback if the tap cannot start, and then asks for Screen Recording when you click Grant.
+- **No more silent mic-only recordings.** If remote voices are not being captured (permission denied, or the tap is silent while audio plays), the Meetings tab shows a "Remote voices aren't being captured" banner with Fix and Retry buttons.
+- **Less echo when you use speakers.** While the remote side is speaking, mic text that resembles the remote transcript is dropped, on top of the existing text filter.
+
+### Added
+- **Permissions checklist** in the Meetings tab (Microphone, Speech Recognition, System Audio Recording, Calendar) with Grant buttons and green/red states. Pressing Transcribe asks for anything missing, in that order. Setup & Permissions gains System Audio Recording and Calendar rows.
+- **Calendar integration (optional, read-only, local).** When a recording starts, the matching event (within 10 minutes, all-day events ignored) names the note and lists its attendees in the note header. The Meetings tab shows "Up next: ... in 4 min" with a Record button; it refreshes only while the tab is visible, with no polling.
+- **Stable signing for local builds and releases.** `scripts/create-local-signing-cert.sh` creates a "Vela Local Signing" certificate that `build-app.sh` uses automatically, and releases sign with `VELA_SIGN_P12_BASE64` and `VELA_SIGN_P12_PASSWORD` when set. A stable identity lets macOS keep your permission grants across updates; ad-hoc builds lose them every time.
+
 ## [1.10.2] - Unreleased
 
 ### Added
@@ -183,6 +195,7 @@ Includes the 1.1 power suite, which was not tagged separately.
 ### Added
 - Initial release: a notch hub (⌃⌥Space) with a multi-display switcher, auto-connected alerts for Claude Code, Antigravity, Codex, Cursor and custom JSON adapters, a multi-browser launcher, on-device Apple Intelligence, and opt-in Smart Clipboard, Mac & Dev Cleaner and Phone Companion plugins.
 
+[1.10.3]: https://github.com/imRahul05/vela/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/imRahul05/vela/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/imRahul05/vela/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/imRahul05/vela/compare/v1.9.0...v1.10.0
