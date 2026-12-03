@@ -154,15 +154,13 @@ public final class MeetingPermissions {
         switch kind {
         case .microphone:
             if state(.microphone) == .notDetermined {
-                _ = await AVCaptureDevice.requestAccess(for: .audio)
+                _ = await PermissionPrompts.requestMicrophone()
             } else if !state(.microphone).isGranted {
                 openSettings(.microphone)
             }
         case .speech:
             if state(.speech) == .notDetermined {
-                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                    SFSpeechRecognizer.requestAuthorization { _ in cont.resume() }
-                }
+                _ = await PermissionPrompts.requestSpeech()
             } else if !state(.speech).isGranted {
                 openSettings(.speech)
             }
