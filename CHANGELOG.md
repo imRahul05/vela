@@ -7,6 +7,20 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.4] - Unreleased
+
+### Fixed
+- **A stale System Audio permission is now detected and fixable.** After an update, macOS can keep the grant that belonged to an older Vela build and silently deliver zero-filled audio, so remote voices vanished with no warning. Vela now treats about 5 seconds of exact-zero system audio as "blocked" even when it cannot tell whether anything is playing, shows the "Remote voices aren't being captured" banner, and marks the checklist row red ("Blocked: permission belongs to an older Vela build").
+- **"Reset & ask again"** (Meetings banner, permissions checklist and Setup & Permissions) clears the stale grant with `tccutil reset` for Vela only and re-opens the capture so macOS shows a fresh prompt (Screen Recording is reset the same way on the ScreenCaptureKit fallback path). **Grant** for System Audio now re-probes instead of only opening Settings, and the row turns green once real audio is heard.
+
+### Added
+- **Much better remote speaker separation, fully on device and with no download.** The old five-number voice fingerprint is replaced by a real speaker embedding built with Accelerate: log-mel filterbank, 20 MFCCs plus deltas, mean and standard deviation over speech frames only. Remote voices are clustered online (cosine similarity, adaptive threshold, running centroids, up to 8 speakers), very short "yeah"s inherit the previous speaker, and when the meeting ends everything is re-clustered so earlier lines get the same labels as later ones.
+- **Name your speakers.** Click a remote speaker's label in the Meetings tab to name them, or pick from the calendar attendees. The name applies to every line of that speaker and is saved in the note. If the calendar event has exactly one other person, Vela suggests that name automatically. Exported notes use your full name for "You"; the live view keeps "You".
+- **Optional neural speaker embeddings (opt-in, not bundled).** Menu bar, "Better speaker separation (downloads ~15 MB, on-device)" fetches the Apache-2.0 CAM++ speaker model (CoreML conversion by aufklarer, from the 3D-Speaker project), checks each file's SHA-256 against pinned values, stores it in `~/Library/Application Support/Vela/models/`, and uses it for the next meeting. Without it, or if anything fails, the built-in embedding is used. A compatible `.mlmodelc`/`.mlpackage` dropped in that folder is also picked up when the option is on.
+
+### Changed
+- Mic-side speakers are still labelled "You": several people in the same room around one microphone are not separated (see the README).
+
 ## [1.10.3] - Unreleased
 
 ### Fixed
@@ -195,6 +209,7 @@ Includes the 1.1 power suite, which was not tagged separately.
 ### Added
 - Initial release: a notch hub (⌃⌥Space) with a multi-display switcher, auto-connected alerts for Claude Code, Antigravity, Codex, Cursor and custom JSON adapters, a multi-browser launcher, on-device Apple Intelligence, and opt-in Smart Clipboard, Mac & Dev Cleaner and Phone Companion plugins.
 
+[1.10.4]: https://github.com/imRahul05/vela/compare/v1.10.3...v1.10.4
 [1.10.3]: https://github.com/imRahul05/vela/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/imRahul05/vela/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/imRahul05/vela/compare/v1.10.0...v1.10.1

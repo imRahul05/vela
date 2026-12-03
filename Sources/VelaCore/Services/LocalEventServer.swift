@@ -257,6 +257,9 @@ public final class LocalEventServer: @unchecked Sendable {
             let snapshot = await statusProvider()
             return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: snapshot)
 
+        case ("GET", "/diagnostics/meeting-audio"):
+            return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: SystemAudioDiagnostics.snapshot())
+
         case ("GET", "/adapters"):
             let descriptors = await registry.allDescriptors()
             return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: descriptors)

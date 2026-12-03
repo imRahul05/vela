@@ -296,6 +296,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
             menu.addItem(dictationRoot)
         }
 
+        if store.isDiarizationPluginInstalled {
+            let speakerItem = NSMenuItem(title: store.betterSpeakerSeparationTitle, action: #selector(toggleBetterSpeakerSeparation), keyEquivalent: "")
+            speakerItem.target = self
+            speakerItem.state = store.isBetterSpeakerSeparationOn ? .on : .off
+            speakerItem.isEnabled = store.speakerModelProgress == nil
+            menu.addItem(speakerItem)
+        }
+
         if store.isPhonePluginInstalled {
             let phoneItem = NSMenuItem(title: "Phone Companion & QR Code…", action: #selector(openPhoneCompanion), keyEquivalent: "")
             phoneItem.target = self
@@ -498,6 +506,10 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleDictationAIPolish() {
         store.dictationAIPolishEnabled.toggle()
+    }
+
+    @objc private func toggleBetterSpeakerSeparation() {
+        Task { await store.toggleBetterSpeakerSeparation() }
     }
 
     @objc private func requestDictationAccessibility() {
