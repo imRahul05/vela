@@ -1534,6 +1534,130 @@ struct VelaSelfTest {
         }
         // ===== end v1.10.1 tests =====
 
+        // ===== v1.10.3 Meeting system audio, permissions, calendar =====
+        do {
+            // Permission-state mapping
+            check("Mic/speech/calendar status map to permission states",
+                  MeetingPermissionMapping.state(microphone: .authorized) == .granted
+                  && MeetingPermissionMapping.state(microphone: .notDetermined) == .notDetermined
+                  && MeetingPermissionMapping.state(microphone: .denied) == .denied
+                  && MeetingPermissionMapping.state(speech: .authorized) == .granted
+                  && MeetingPermissionMapping.state(speech: .restricted) == .restricted
+                  && MeetingPermissionMapping.state(calendar: .fullAccess) == .granted
+                  && MeetingPermissionMapping.state(calendar: .writeOnly) == .denied
+                  && MeetingPermissionMapping.state(calendar: .notDetermined) == .notDetermined)
+            check("System audio state follows last known probe result",
+                  MeetingPermissionMapping.state(systemAudioLastKnown: nil) == .notDetermined
+                  && MeetingPermissionMapping.state(systemAudioLastKnown: "granted") == .granted
+                  && MeetingPermissionMapping.state(systemAudioLastKnown: "denied") == .denied)
+            let urls = MeetingPermissionKind.allCases.map { MeetingPermissionMapping.settingsURL(for: $0).absoluteString }
+            check("Deep links target the right Privacy panes",
+                  urls == ["x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+                           "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
+                           "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
+                           "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"])
+            var states: [MeetingPermissionKind: MeetingPermissionState] = [
+                .microphone: .granted, .speech: .granted, .systemAudio: .notDetermined, .calendar: .denied
+            ]
+            check("Request order: first missing required is system audio; calendar never blocks; mic+speech gate recording",
+                  MeetingPermissionMapping.firstMissingRequired(states) == .systemAudio
+                  && MeetingPermissionMapping.canStartRecording(states))
+            states[.microphone] = .denied
+            check("Denied microphone blocks recording and is reported first",
+                  !MeetingPermissionMapping.canStartRecording(states)
+                  && MeetingPermissionMapping.firstMissingRequired(states) == .microphone)
+
+            // Calendar event matching
+            let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+            func ev(_ id: String, _ startMin: Double, _ lenMin: Double, allDay: Bool = false) -> MeetingCalendarEvent {
+                MeetingCalendarEvent(id: id, title: id, start: now.addingTimeInterval(startMin * 60),
+                                     end: now.addingTimeInterval((startMin + lenMin) * 60), isAllDay: allDay)
+            }
+            check("Event match: in-progress event matches",
+                  MeetingEventMatcher.match([ev("standup", -5, 30)], at: now)?.id == "standup")
+            check("Event match: starts within 10 min matches, 11 min does not",
+                  MeetingEventMatcher.match([ev("soon", 9, 30)], at: now)?.id == "soon"
+                  && MeetingEventMatcher.match([ev("later", 11, 30)], at: now) == nil)
+            check("Event match: ended within 10 min matches, 11 min ago does not",
+                  MeetingEventMatcher.match([ev("justEnded", -39, 30)], at: now)?.id == "justEnded"
+                  && MeetingEventMatcher.match([ev("longGone", -41, 30)], at: now) == nil)
+            check("Event match: all-day events are excluded",
+                  MeetingEventMatcher.match([ev("holiday", -60, 1440, allDay: true)], at: now) == nil)
+            check("Event match: closest start wins over a long-running event",
+                  MeetingEventMatcher.match([ev("allMorning", -50, 120), ev("review", 2, 30)], at: now)?.id == "review")
+            check("Up next: soonest future event within an hour; labels round up",
+                  MeetingEventMatcher.upNext([ev("later", 50, 30), ev("sooner", 4, 30), ev("past", -10, 5), ev("far", 90, 30)], at: now)?.id == "sooner"
+                  && MeetingEventMatcher.upNextLabel(ev("Design sync", 3.2, 30), now: now) == "Up next: Design sync in 4 min")
+            check("Up next: next boundary covers horizon entry, start and end",
+                  MeetingEventMatcher.nextBoundary([ev("e", 90, 30)], after: now) == now.addingTimeInterval(30 * 60)
+                  && MeetingEventMatcher.nextBoundary([], after: now) == nil)
+
+            // Title and participant formatting
+            let names = MeetingMetadataFormatter.participantNames([
+                MeetingAttendee(name: "Ada Lovelace", email: "ada@x.com"),
+                MeetingAttendee(name: "  ", email: "grace@x.com"),
+                MeetingAttendee(name: "ada lovelace", email: "dup@x.com"),
+                MeetingAttendee(name: "Room 4", isResource: true)
+            ])
+            check("Participants: people only, deduplicated, blank name falls back to email", names == ["Ada Lovelace", "grace"])
+            check("Note title prefers the calendar title",
+                  MeetingMetadataFormatter.noteTitle(calendarTitle: " Sprint planning ", generatedTitle: "Untitled") == "Sprint planning"
+                  && MeetingMetadataFormatter.noteTitle(calendarTitle: nil, generatedTitle: "AI title") == "AI title"
+                  && MeetingMetadataFormatter.noteTitle(calendarTitle: "  ", generatedTitle: "AI title") == "AI title")
+            let md = MeetingTranscriberService.formatMarkdownNote(
+                title: "T", meetingApp: "Zoom", date: now, summary: "S", decisions: [], actionItems: [],
+                segments: [], participants: ["Ada", "Grace"])
+            let html = MeetingTranscriberService.formatAppleNotesHTML(
+                title: "T", meetingApp: "Zoom", date: now, summary: "S", decisions: [], actionItems: [],
+                segments: [], participants: ["Ada & Co"])
+            let mdNone = MeetingTranscriberService.formatMarkdownNote(
+                title: "T", meetingApp: "Zoom", date: now, summary: "S", decisions: [], actionItems: [], segments: [])
+            check("Note header lists participants (escaped in HTML, omitted when empty)",
+                  md.contains("- **Participants:** Ada, Grace") && html.contains("Ada &amp; Co") && !mdNone.contains("Participants"))
+            let oldCheckpoint = Data(#"{"meetingApp":"Zoom","startedAt":0,"segments":[]}"#.utf8)
+            check("Pre-1.10.3 checkpoints still decode without title/participants",
+                  (try? JSONDecoder().decode(MeetingDraftCheckpoint.self, from: oldCheckpoint))?.participants == nil)
+
+            // Echo gating
+            let remote = "we should ship the new release on thursday morning"
+            check("Echo gate: similar mic text is dropped only below the stricter bar while the system stream is active",
+                  MeetingEchoGate.shouldSuppressMicText("ship the new release and tell dana", concurrentSystemTexts: [remote], systemVoiceActive: true)
+                  && !MeetingEchoGate.shouldSuppressMicText("ship the new release and tell dana", concurrentSystemTexts: [remote], systemVoiceActive: false)
+                  && MeetingEchoGate.shouldSuppressMicText(remote, concurrentSystemTexts: [remote], systemVoiceActive: false))
+            check("Echo gate: unrelated or very short mic text is kept",
+                  !MeetingEchoGate.shouldSuppressMicText("sounds good to me", concurrentSystemTexts: [remote], systemVoiceActive: true)
+                  && !MeetingEchoGate.shouldSuppressMicText("ship it", concurrentSystemTexts: [remote], systemVoiceActive: true))
+            var voice = SystemVoiceActivity()
+            let t0: TimeInterval = 100
+            for i in 0..<20 { voice.ingest(rms: 0.001, at: t0 + Double(i) * 0.01) }
+            check("Voice activity: silence is inactive", !voice.isActive(at: t0 + 0.3))
+            voice.ingest(rms: 0.05, at: t0 + 1)
+            check("Voice activity: speech is active for ~300 ms then expires",
+                  voice.isActive(at: t0 + 1.2) && !voice.isActive(at: t0 + 1.4))
+
+            // Health, banner and status decisions
+            func health(_ el: TimeInterval, _ n: Int, _ ever: Bool, _ playing: Bool) -> SystemAudioHealth {
+                SystemAudioHealthEvaluator.evaluate(elapsed: el, buffersReceived: n, everNonSilent: ever, outputPlaying: playing)
+            }
+            check("Health: starting during grace, flowing once audio arrives",
+                  health(2, 0, false, true) == .starting && health(1, 5, true, true) == .flowing && health(60, 900, true, false) == .flowing)
+            check("Health: zero buffers while output plays means denied; no buffers means no data; idle output is quiet",
+                  health(6, 300, false, true) == .silentWhilePlaying
+                  && health(6, 0, false, true) == .noData
+                  && health(6, 300, false, false) == .quiet)
+            check("Banner shows for denied, no data and unavailable only while recording",
+                  MeetingCaptureStatus.banner(isRecording: true, health: .silentWhilePlaying) == .remoteVoicesMissing(needsScreenCapture: false)
+                  && MeetingCaptureStatus.banner(isRecording: true, health: .noData) == .remoteVoicesMissing(needsScreenCapture: false)
+                  && MeetingCaptureStatus.banner(isRecording: true, health: .unavailable(needsScreenCapture: true)) == .remoteVoicesMissing(needsScreenCapture: true)
+                  && MeetingCaptureStatus.banner(isRecording: true, health: .flowing) == .none
+                  && MeetingCaptureStatus.banner(isRecording: true, health: .quiet) == .none
+                  && MeetingCaptureStatus.banner(isRecording: false, health: .silentWhilePlaying) == .none)
+            check("Status text names the problem instead of claiming success",
+                  MeetingCaptureStatus.statusMessage(health: .silentWhilePlaying, diarization: false).contains("remote voices aren't being captured")
+                  && MeetingCaptureStatus.statusMessage(health: .flowing, diarization: true).contains("Multi-Speaker"))
+        }
+        // ===== end v1.10.3 tests =====
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)
