@@ -250,6 +250,9 @@ public final class VelaStore {
     public private(set) var meetingTitle: String?
     /// Attendee display names from the matched calendar event; also feeds the upcoming speaker-naming feature.
     public private(set) var meetingParticipants: [String] = []
+    /// User-chosen names keyed by diarization label ("Speaker 2" -> "Dana"); reset per meeting.
+    public private(set) var meetingSpeakerNames: [String: String] = [:]
+    @ObservationIgnored private var didAutoSuggestSpeaker = false
     public private(set) var upNextEvent: MeetingCalendarEvent?
     @ObservationIgnored private var upNextTask: Task<Void, Never>?
 
@@ -764,6 +767,7 @@ public final class VelaStore {
                 meetingStartedAt = recovered.startedAt
                 meetingTitle = recovered.meetingTitle
                 meetingParticipants = recovered.participants ?? []
+                meetingSpeakerNames = MeetingSpeakerNaming.namesByLabel(recovered.segments)
                 meetingStatusMessage = "Recovered unsaved \(recovered.meetingApp) transcript — click Save to Apple Notes."
             }
             scanForActiveMeeting()
@@ -1030,6 +1034,17 @@ public final class VelaStore {
         }
     }
 
+    /// "Reset & ask again": clears the stale macOS grant, re-probes so macOS prompts, and (mid-meeting) reopens capture.
+    public func resetSystemAudioPermission() async {
+        if case .unavailable(needsScreenCapture: true) = systemAudioHealth {
+            await meetingPermissions.resetScreenCaptureAndAskAgain()
+        } else {
+            await meetingPermissions.resetSystemAudioAndAskAgain()
+        }
+        if isRecordingMeeting { await retrySystemAudio() }
+        meetingPermissions.refresh()
+    }
+
     /// "Retry" after the user changed a permission: reopens system capture without interrupting the mic.
     public func retrySystemAudio() async {
         isSystemAudioActive = await meetingService.restartSystemAudio()
@@ -1064,6 +1079,8 @@ public final class VelaStore {
         }
 
         meetingSegments.removeAll()
+        meetingSpeakerNames = [:]
+        didAutoSuggestSpeaker = false
         liveYouTranscript = ""
         liveMeetingTranscript = ""
         lastSavedMeetingNote = nil
@@ -1077,7 +1094,7 @@ public final class VelaStore {
 
         let result = await meetingService.startRecording(
             enableDiarization: isDiarizationPluginInstalled,
-            onTranscript: { [weak self] speaker, text, speakerLabel, isFinal in
+            onTranscript: { [weak self] speaker, text, speakerTag, isFinal in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     switch speaker {
@@ -1087,7 +1104,7 @@ public final class VelaStore {
                         self.liveMeetingTranscript = text
                     }
                     if isFinal {
-                        self.commitTranscriptSegment(speaker: speaker, speakerLabel: speakerLabel, text: text)
+                        self.commitTranscriptSegment(speaker: speaker, speakerTag: speakerTag, text: text)
                     }
                 }
             },
@@ -1136,13 +1153,15 @@ public final class VelaStore {
 
         // Flush any in-progress live lines into final segments
         if !liveYouTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            commitTranscriptSegment(speaker: .you, speakerLabel: nil, text: liveYouTranscript)
+            commitTranscriptSegment(speaker: .you, speakerTag: nil, text: liveYouTranscript)
         }
         if !liveMeetingTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            commitTranscriptSegment(speaker: .meeting, speakerLabel: nil, text: liveMeetingTranscript)
+            commitTranscriptSegment(speaker: .meeting, speakerTag: nil, text: liveMeetingTranscript)
         }
         liveYouTranscript = ""
         liveMeetingTranscript = ""
+
+        finalizeSpeakerLabels()
 
         let meetingApp = detectedMeeting?.appName ?? "Meeting"
         let started = meetingStartedAt ?? Date()
@@ -1151,8 +1170,9 @@ public final class VelaStore {
         isSummarizingMeeting = true
         meetingStatusMessage = "Summarizing (\(selectedMeetingTemplate.rawValue)) with Apple Intelligence & saving to Apple Notes…"
 
+        let exportSegments = MeetingSpeakerNaming.exportSegments(meetingSegments, userFullName: NSFullUserName())
         let generated = await aiService.summarizeMeeting(
-            segments: meetingSegments,
+            segments: exportSegments,
             meetingApp: meetingApp,
             template: selectedMeetingTemplate
         )
@@ -1166,7 +1186,7 @@ public final class VelaStore {
             summaryResult: summary,
             meetingApp: meetingApp,
             date: started,
-            segments: meetingSegments,
+            segments: exportSegments,
             participants: meetingParticipants
         )
 
@@ -1178,6 +1198,86 @@ public final class VelaStore {
         } else {
             meetingStatusMessage = "Saved local backup (grant Notes automation in Settings to auto-save to Apple Notes)."
         }
+    }
+
+    // MARK: - Better speaker separation (opt-in neural model)
+
+    /// Download progress 0...1 while the optional speaker model is being fetched.
+    public private(set) var speakerModelProgress: Double?
+    public private(set) var speakerModelError: String?
+
+    public var isBetterSpeakerSeparationOn: Bool {
+        UserDefaults.standard.bool(forKey: SpeakerNeuralModelCatalog.userDefaultsKey) && SpeakerNeuralModelCatalog.resolvedModelURL() != nil
+    }
+
+    /// Menu title that states the cost up front (size comes from the pinned catalog).
+    public var betterSpeakerSeparationTitle: String {
+        if let p = speakerModelProgress { return "Downloading speaker model… \(Int(p * 100))%" }
+        return "Better speaker separation (downloads ~\(SpeakerNeuralModelCatalog.approximateMegabytes) MB, on-device)"
+    }
+
+    /// Opt in (download, verify SHA-256, then use it) or opt out. Falls back to the built-in MFCC embedding on any failure.
+    public func toggleBetterSpeakerSeparation() async {
+        let key = SpeakerNeuralModelCatalog.userDefaultsKey
+        guard speakerModelProgress == nil else { return }
+        if isBetterSpeakerSeparationOn {
+            UserDefaults.standard.set(false, forKey: key)
+            SpeakerNeuralModelDownloader.remove()
+            speakerModelError = nil
+            return
+        }
+        speakerModelError = nil
+        if !SpeakerNeuralModelCatalog.isInstalled() {
+            speakerModelProgress = 0
+            do {
+                try await SpeakerNeuralModelDownloader.download { [weak self] fraction in
+                    Task { @MainActor [weak self] in self?.speakerModelProgress = fraction }
+                }
+            } catch {
+                speakerModelProgress = nil
+                speakerModelError = error.localizedDescription
+                meetingStatusMessage = "Speaker model download failed: \(error.localizedDescription). Using built-in separation."
+                return
+            }
+            speakerModelProgress = nil
+        }
+        UserDefaults.standard.set(true, forKey: key)
+        meetingStatusMessage = "Better speaker separation is on for your next meeting."
+    }
+
+    // MARK: - Speaker naming
+
+    /// Re-clusters the whole meeting once recording ends so early lines get the same labels as later ones.
+    private func finalizeSpeakerLabels() {
+        guard isDiarizationPluginInstalled, meetingSegments.contains(where: { $0.utteranceID != nil }) else { return }
+        let labels = meetingService.reclusterSpeakers()
+        meetingSegments = MeetingSpeakerNaming.applyRecluster(meetingSegments, labels: labels, names: meetingSpeakerNames)
+    }
+
+    /// Distinct remote speaker labels seen so far, in order of first appearance.
+    public var meetingSpeakerLabels: [String] { MeetingSpeakerNaming.remoteLabels(meetingSegments) }
+
+    /// Calendar attendees who are not the user (candidates for naming a remote speaker).
+    public var remoteParticipantNames: [String] {
+        MeetingSpeakerNaming.remoteParticipants(meetingParticipants, userName: NSFullUserName())
+    }
+
+    /// Names every line of one remote speaker (an empty name restores "Speaker N"); persists via the checkpoint and the saved note.
+    public func renameSpeaker(label: String, to name: String) {
+        let cleaned = MeetingSpeakerNaming.clean(name)
+        meetingSpeakerNames[label] = cleaned.isEmpty ? nil : cleaned
+        meetingSegments = MeetingSpeakerNaming.rename(meetingSegments, label: label, to: cleaned)
+        saveMeetingCheckpoint()
+    }
+
+    /// With exactly one remote attendee and one detected remote voice, name that voice automatically.
+    private func autoSuggestSpeakerName() {
+        guard !didAutoSuggestSpeaker, meetingSpeakerNames.isEmpty,
+              meetingSpeakerLabels.count == 1,
+              let name = MeetingSpeakerNaming.suggestedRemoteName(participants: meetingParticipants, userName: NSFullUserName())
+        else { return }
+        didAutoSuggestSpeaker = true
+        renameSpeaker(label: meetingSpeakerLabels[0], to: name)
     }
 
     public func stopMeetingRecordingImmediately() {
@@ -1203,12 +1303,12 @@ public final class VelaStore {
 
     public func highlightCurrentMeetingMoment() {
         if !liveMeetingTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            commitTranscriptSegment(speaker: .meeting, speakerLabel: nil, text: liveMeetingTranscript, isHighlighted: true)
+            commitTranscriptSegment(speaker: .meeting, speakerTag: nil, text: liveMeetingTranscript, isHighlighted: true)
             meetingStatusMessage = "★ Bookmarked moment for Apple Notes summary"
             return
         }
         if !liveYouTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            commitTranscriptSegment(speaker: .you, speakerLabel: nil, text: liveYouTranscript, isHighlighted: true)
+            commitTranscriptSegment(speaker: .you, speakerTag: nil, text: liveYouTranscript, isHighlighted: true)
             meetingStatusMessage = "★ Bookmarked moment for Apple Notes summary"
             return
         }
@@ -1222,7 +1322,7 @@ public final class VelaStore {
 
     private func commitTranscriptSegment(
         speaker: MeetingSpeaker,
-        speakerLabel: String? = nil,
+        speakerTag: SpeakerTag? = nil,
         text: String,
         isHighlighted: Bool = false
     ) {
@@ -1242,7 +1342,9 @@ public final class VelaStore {
         meetingSegments.append(
             MeetingTranscriptSegment(
                 speaker: speaker,
-                speakerLabel: speakerLabel,
+                speakerLabel: speakerTag?.label,
+                speakerName: speakerTag.flatMap { meetingSpeakerNames[$0.label] },
+                utteranceID: speakerTag?.utteranceID,
                 text: trimmed,
                 isHighlighted: isHighlighted
             )
@@ -1252,6 +1354,11 @@ public final class VelaStore {
         } else {
             liveMeetingTranscript = ""
         }
+        if speakerTag != nil { autoSuggestSpeakerName() }
+        saveMeetingCheckpoint()
+    }
+
+    private func saveMeetingCheckpoint() {
         MeetingTranscriberService.saveActiveCheckpoint(
             MeetingDraftCheckpoint(
                 meetingApp: detectedMeeting?.appName ?? "Meeting",

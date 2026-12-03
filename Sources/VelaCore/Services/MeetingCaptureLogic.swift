@@ -12,8 +12,9 @@ public enum SystemAudioHealth: Sendable, Equatable {
     case starting
     /// Real (non-silent) audio has been received at least once.
     case flowing
-    /// Buffers arrive but are silent and nothing is playing: cannot tell, nothing to report.
-    case quiet
+    /// Buffers arrive but are exact zeros and the output device is not (yet) reported as playing. After the grace
+    /// period this is treated as a denied or stale grant, because macOS delivers zeros instead of an error.
+    case blockedOrStale
     /// Buffers arrive but are all zeros while the output device is playing: the signature of denied permission.
     case silentWhilePlaying
     /// The tap is running but no buffers have arrived.
@@ -35,7 +36,43 @@ public enum SystemAudioHealthEvaluator {
         if everNonSilent { return .flowing }
         if elapsed < gracePeriod { return .starting }
         if buffersReceived == 0 { return .noData }
-        return outputPlaying ? .silentWhilePlaying : .quiet
+        // Zero-only buffers for the whole grace period are the signature of a denied or stale grant even when the
+        // "output is playing" probe disagrees (it can miss the device actually in use).
+        return outputPlaying ? .silentWhilePlaying : .blockedOrStale
+    }
+
+    /// True for health values that mean the permission is blocked (denied, or granted to an older Vela build).
+    public static func isBlocked(_ health: SystemAudioHealth) -> Bool {
+        switch health {
+        case .silentWhilePlaying, .blockedOrStale: return true
+        default: return false
+        }
+    }
+}
+
+public enum SystemAudioProbeOutcome: Sendable, Equatable {
+    case granted, denied, inconclusive
+}
+
+/// Classifies a standalone tap probe (the "Grant" / "Reset & ask again" actions).
+public enum SystemAudioProbeClassifier {
+    public static let zeroBufferDenyAfter: TimeInterval = 5
+
+    public static func classify(buffers: Int, nonSilent: Bool, elapsed: TimeInterval, outputPlaying: Bool) -> SystemAudioProbeOutcome {
+        if nonSilent { return .granted }
+        guard buffers > 0 else { return .inconclusive }
+        if elapsed >= zeroBufferDenyAfter { return .denied }
+        return outputPlaying && elapsed >= 1.5 ? .denied : .inconclusive
+    }
+}
+
+/// `tccutil reset` invocation for a stale permission (run as a Process, never through a shell).
+public enum TCCReset {
+    public static let executable = "/usr/bin/tccutil"
+    public static let explanation = "macOS keeps the old permission after updates, so Vela asks again."
+
+    public static func arguments(service: String, bundleID: String) -> [String] {
+        ["reset", service, bundleID]
     }
 }
 
@@ -51,9 +88,9 @@ public enum MeetingCaptureStatus {
     public static func banner(isRecording: Bool, health: SystemAudioHealth) -> MeetingCaptureBanner {
         guard isRecording else { return .none }
         switch health {
-        case .silentWhilePlaying, .noData: return .remoteVoicesMissing(needsScreenCapture: false)
+        case .silentWhilePlaying, .blockedOrStale, .noData: return .remoteVoicesMissing(needsScreenCapture: false)
         case .unavailable(let needsScreen): return .remoteVoicesMissing(needsScreenCapture: needsScreen)
-        case .notStarted, .starting, .flowing, .quiet: return .none
+        case .notStarted, .starting, .flowing: return .none
         }
     }
 
