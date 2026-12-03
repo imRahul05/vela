@@ -366,22 +366,14 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         self.didFallbackFromOnDevice = false
 
         // 1. Request Speech Recognition permission
-        let speechStatus = await withCheckedContinuation { cont in
-            SFSpeechRecognizer.requestAuthorization { status in
-                cont.resume(returning: status)
-            }
-        }
+        let speechStatus = await PermissionPrompts.requestSpeech()
         guard speechStatus == .authorized else {
             onStatus("Enable Speech Recognition for Vela in System Settings → Privacy & Security.")
             return (false, false)
         }
 
         // 2. Request Microphone permission
-        let micGranted = await withCheckedContinuation { cont in
-            AVCaptureDevice.requestAccess(for: .audio) { granted in
-                cont.resume(returning: granted)
-            }
-        }
+        let micGranted = await PermissionPrompts.requestMicrophone()
         guard micGranted else {
             onStatus("Enable Microphone access for Vela in System Settings → Privacy & Security.")
             return (false, false)
