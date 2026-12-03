@@ -156,7 +156,7 @@ public enum BuiltInPluginTemplates {
         id: diarizationPluginId,
         name: "Speaker Diarization",
         version: "1.0.0",
-        description: "Splits remote meeting voices into Speaker 1, Speaker 2, Speaker 3 on-device using Apple Accelerate acoustic clustering (0 KB) or an optional local CoreML model.",
+        description: "Splits remote meeting voices into Speaker 1, Speaker 2, Speaker 3 on-device using Apple Accelerate MFCC speaker embeddings (0 KB) or an optional neural CoreML model. Click a speaker to name them.",
         sfSymbol: "person.2.wave.2",
         sourceURL: nil,
         cleanerRules: nil

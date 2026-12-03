@@ -622,17 +622,6 @@ struct VelaSelfTest {
         }
         check("VelaStore cancels premature Antigravity .done on rapid Stop -> PreInvocation bounce", stayedWorking)
 
-        // 34. SpeakerDiarizationService clusters distinct remote voiceprints into Speaker 1 / Speaker 2 cleanly
-        let diarizer = SpeakerDiarizationService()
-        let deepVoiceA = SpeakerDiarizationService.VoiceFingerprint(spectralCentroid: 0.22, zeroCrossingRate: 0.18, lowBandRatio: 0.72, midBandRatio: 0.20, highBandRatio: 0.08)
-        let deepVoiceA2 = SpeakerDiarizationService.VoiceFingerprint(spectralCentroid: 0.25, zeroCrossingRate: 0.20, lowBandRatio: 0.69, midBandRatio: 0.22, highBandRatio: 0.09)
-        let brightVoiceB = SpeakerDiarizationService.VoiceFingerprint(spectralCentroid: 0.78, zeroCrossingRate: 0.74, lowBandRatio: 0.15, midBandRatio: 0.40, highBandRatio: 0.45)
-        let sA1 = diarizer.assignSpeaker(for: deepVoiceA)
-        let sB1 = diarizer.assignSpeaker(for: brightVoiceB)
-        let sA2 = diarizer.assignSpeaker(for: deepVoiceA2)
-        check("SpeakerDiarizationService clusters distinct voices into Speaker 1 & Speaker 2 consistently",
-              sA1 == "Speaker 1" && sB1 == "Speaker 2" && sA2 == "Speaker 1")
-
         // 35. MeetingTranscriberService echo bleed filter & starred highlight formatting
         let recentRemote = [
             MeetingTranscriptSegment(speaker: .meeting, speakerLabel: "Speaker 1", text: "Let's deploy the release tomorrow morning", isHighlighted: true)
@@ -1644,19 +1633,201 @@ struct VelaSelfTest {
             check("Health: zero buffers while output plays means denied; no buffers means no data; idle output is quiet",
                   health(6, 300, false, true) == .silentWhilePlaying
                   && health(6, 0, false, true) == .noData
-                  && health(6, 300, false, false) == .quiet)
+                  && health(6, 300, false, false) == .blockedOrStale)
             check("Banner shows for denied, no data and unavailable only while recording",
                   MeetingCaptureStatus.banner(isRecording: true, health: .silentWhilePlaying) == .remoteVoicesMissing(needsScreenCapture: false)
                   && MeetingCaptureStatus.banner(isRecording: true, health: .noData) == .remoteVoicesMissing(needsScreenCapture: false)
                   && MeetingCaptureStatus.banner(isRecording: true, health: .unavailable(needsScreenCapture: true)) == .remoteVoicesMissing(needsScreenCapture: true)
                   && MeetingCaptureStatus.banner(isRecording: true, health: .flowing) == .none
-                  && MeetingCaptureStatus.banner(isRecording: true, health: .quiet) == .none
+                  && MeetingCaptureStatus.banner(isRecording: true, health: .blockedOrStale) == .remoteVoicesMissing(needsScreenCapture: false)
                   && MeetingCaptureStatus.banner(isRecording: false, health: .silentWhilePlaying) == .none)
+            check("Zero-buffer classification: only exact-zero audio for ~5 s is blocked, regardless of output-playing",
+                  SystemAudioProbeClassifier.classify(buffers: 40, nonSilent: false, elapsed: 5.2, outputPlaying: false) == .denied
+                  && SystemAudioProbeClassifier.classify(buffers: 40, nonSilent: false, elapsed: 2, outputPlaying: false) == .inconclusive
+                  && SystemAudioProbeClassifier.classify(buffers: 40, nonSilent: false, elapsed: 2, outputPlaying: true) == .denied
+                  && SystemAudioProbeClassifier.classify(buffers: 40, nonSilent: true, elapsed: 0.5, outputPlaying: false) == .granted
+                  && SystemAudioProbeClassifier.classify(buffers: 0, nonSilent: false, elapsed: 9, outputPlaying: true) == .inconclusive
+                  && SystemAudioHealthEvaluator.isBlocked(.blockedOrStale) && SystemAudioHealthEvaluator.isBlocked(.silentWhilePlaying)
+                  && !SystemAudioHealthEvaluator.isBlocked(.flowing) && !SystemAudioHealthEvaluator.isBlocked(.starting))
+            check("tccutil reset arguments are explicit (no shell)",
+                  TCCReset.arguments(service: "AudioCapture", bundleID: "com.local.vela") == ["reset", "AudioCapture", "com.local.vela"]
+                  && TCCReset.executable == "/usr/bin/tccutil")
             check("Status text names the problem instead of claiming success",
                   MeetingCaptureStatus.statusMessage(health: .silentWhilePlaying, diarization: false).contains("remote voices aren't being captured")
                   && MeetingCaptureStatus.statusMessage(health: .flowing, diarization: true).contains("Multi-Speaker"))
         }
         // ===== end v1.10.3 tests =====
+
+        // ===== v1.10.4 Speaker diarization, naming, optional neural model =====
+        do {
+            func tone(_ hz: Double, seconds: Double = 1, amp: Float = 0.3) -> [Float] {
+                (0..<Int(16_000 * seconds)).map { amp * Float(sin(2 * Double.pi * hz * Double($0) / 16_000)) }
+            }
+            let feats = SpeakerAudioFeatures()
+
+            // Mel / MFCC on synthetic tones
+            let mel440 = feats.logMel(tone(440))
+            let mel440b = feats.logMel(tone(440))
+            let mel2k = feats.logMel(tone(2000))
+            func peakBand(_ rows: [[Float]]) -> Int {
+                let mid = rows[rows.count / 2]
+                return mid.firstIndex(of: mid.max()!)!
+            }
+            check("Log-mel: 1 s @16 kHz gives 98 frames x 40 bands, deterministic, peak band rises with frequency",
+                  mel440.count == 98 && mel440[0].count == 40 && mel440 == mel440b
+                  && peakBand(mel2k) > peakBand(mel440) + 8
+                  && mel440.flatMap { $0 }.allSatisfy { $0.isFinite })
+            let mfcc440 = feats.mfcc(fromLogMel: mel440)
+            let delta = SpeakerAudioFeatures.deltas(mfcc440)
+            check("MFCC: 20 coefficients per frame, stationary tone has ~zero deltas, tones differ",
+                  mfcc440.count == 98 && mfcc440[0].count == 20
+                  && delta[40].allSatisfy { abs($0) < 0.5 }
+                  && zip(mfcc440[40], feats.mfcc(fromLogMel: mel2k)[40]).contains { abs($0 - $1) > 1 })
+
+            // Embedding: 80-d, silence is dropped, L2 normalisation
+            let embedding = feats.mfccEmbedding(samples: tone(300, seconds: 2))
+            var normalised = embedding?.embedding ?? []
+            SpeakerAudioFeatures.l2Normalize(&normalised)
+            let norm = sqrt(normalised.reduce(0) { $0 + $1 * $1 })
+            check("Embedding is 80-d with ~2 s voiced; L2-normalised vector has unit norm; silence yields none",
+                  embedding?.embedding.count == SpeakerAudioFeatures.mfccEmbeddingDimension
+                  && abs((embedding?.voicedSeconds ?? 0) - 2) < 0.1
+                  && abs(norm - 1) < 1e-4
+                  && feats.mfccEmbedding(samples: [Float](repeating: 0, count: 32_000)) == nil)
+            var zeros = [Float](repeating: 0, count: 8)
+            check("L2 normalise rejects a zero vector", !SpeakerAudioFeatures.l2Normalize(&zeros))
+
+            // Clustering on synthetic embeddings
+            var seed: UInt64 = 42
+            func rnd() -> Float {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                return Float(Int(seed >> 40) % 2001 - 1000) / 1000
+            }
+            let centers = (0..<3).map { _ in (0..<80).map { _ in rnd() * 4 } }
+            func sample(_ c: Int) -> [Float] { centers[c].map { $0 + rnd() * 0.3 } }
+            var two = SpeakerClusterer()
+            let t1 = two.assign(raw: sample(0), duration: 3).label
+            let t2 = two.assign(raw: sample(1), duration: 3).label
+            let t3 = two.assign(raw: sample(0), duration: 3).label
+            let t4 = two.assign(raw: sample(1), duration: 3).label
+            check("Clustering: two well-separated voices get two stable labels", t1 == t3 && t2 == t4 && t1 != t2 && two.speakerCount == 2)
+            var three = SpeakerClusterer()
+            let order = [0, 1, 2, 1, 0, 2, 2, 0, 1]
+            let labels3 = order.map { three.assign(raw: sample($0), duration: 2.5).label }
+            check("Clustering: three voices map one-to-one to three labels",
+                  Set(labels3).count == 3 && zip(order, labels3).allSatisfy { o, l in
+                      zip(order, labels3).filter { $0.0 == o }.allSatisfy { $0.1 == l }
+                  })
+            var shorty = SpeakerClusterer()
+            _ = shorty.assign(raw: sample(0), duration: 3)
+            let second = shorty.assign(raw: sample(1), duration: 3).label
+            let yeah = shorty.assign(raw: sample(0), duration: 0.5)
+            check("Short segments (< 1.2 s) inherit the previous speaker and do not open clusters",
+                  yeah.label == second && shorty.speakerCount == 2)
+            var capped = SpeakerClusterer(params: { var p = SpeakerClusterer.Params(); p.maxSpeakers = 2; return p }())
+            let capLabels = (0..<3).map { capped.assign(raw: sample($0), duration: 3).label }
+            check("Max-speakers cap is respected", capped.speakerCount == 2 && Set(capLabels).count == 2)
+
+            // Re-clustering keeps labels consistent with the online ones and merges a split speaker
+            var re = SpeakerClusterer(params: { var p = SpeakerClusterer.Params(); p.threshold = 0.8; return p }())
+            var ids: [Int] = []
+            for c in [0, 1, 0, 1, 0, 1] { ids.append(re.assign(raw: sample(c), duration: 3).id) }
+            let finalLabels = re.recluster()
+            check("Re-cluster is consistent: same voice same label, stable across a second pass",
+                  finalLabels[ids[0]] == finalLabels[ids[2]] && finalLabels[ids[2]] == finalLabels[ids[4]]
+                  && finalLabels[ids[1]] == finalLabels[ids[3]] && finalLabels[ids[0]] != finalLabels[ids[1]]
+                  && re.recluster() == finalLabels)
+            // A noisy first utterance opens a spurious cluster online; the final pass folds it back
+            var split = SpeakerClusterer(params: { var p = SpeakerClusterer.Params(); p.threshold = 0.9; return p }())
+            var splitIDs: [Int] = []
+            for c in [0, 0, 0, 1, 1, 1] { splitIDs.append(split.assign(raw: sample(c).map { $0 + rnd() * 1.2 }, duration: 3).id) }
+            var relaxed = split
+            relaxed.params.threshold = 0.5
+            let merged = relaxed.recluster()
+            check("Re-cluster at the relaxed threshold folds an over-split meeting back to two speakers",
+                  Set(merged.values).count == 2 && merged[splitIDs[0]] == merged[splitIDs[2]] && merged[splitIDs[3]] == merged[splitIDs[5]])
+
+            // Service pipeline: identical audio keeps its label, silence keeps the previous speaker without an utterance
+            let low = (0..<48_000).map { i -> Float in
+                let t = Double(i) / 16_000
+                return 0.2 * Float([1.0, 0.8, 0.6, 0.5].enumerated().reduce(0.0) { $0 + $1.element * sin(2 * Double.pi * 110 * Double($1.offset + 1) * t) })
+            }
+            let service = SpeakerDiarizationService()
+            service.reset(optedInToNeural: false)
+            let s1 = service.identify(samples: low)
+            let s3 = service.identify(samples: low)
+            let s4 = service.identify(samples: [Float](repeating: 0, count: 16_000))
+            let e0 = service.assign(embedding: centers[0].map { $0 * 3 }, duration: 3)
+            let e1 = service.assign(embedding: centers[1].map { $0 * 3 }, duration: 3)
+            check("Service labels repeated audio consistently, keeps the previous speaker on silence, separates distinct embeddings",
+                  s1.label == s3.label && s1.utteranceID != nil && s4.label == s1.label && s4.utteranceID == nil
+                  && e0.label != e1.label && service.recluster().count == 4)
+
+            // Rename propagation, export names, suggestions
+            let lines = [
+                MeetingTranscriptSegment(speaker: .you, text: "Hi"),
+                MeetingTranscriptSegment(speaker: .meeting, speakerLabel: "Speaker 1", utteranceID: 0, text: "Hello"),
+                MeetingTranscriptSegment(speaker: .meeting, speakerLabel: "Speaker 2", utteranceID: 1, text: "Hey"),
+                MeetingTranscriptSegment(speaker: .meeting, speakerLabel: "Speaker 1", utteranceID: 2, text: "Again")
+            ]
+            let renamed = MeetingSpeakerNaming.rename(lines, label: "Speaker 1", to: "  Dana  ")
+            check("Rename applies to every line of that speaker only and trims; empty restores Speaker N",
+                  renamed[1].displaySpeaker == "Dana" && renamed[3].displaySpeaker == "Dana"
+                  && renamed[2].displaySpeaker == "Speaker 2" && renamed[0].displaySpeaker == "You"
+                  && MeetingSpeakerNaming.rename(renamed, label: "Speaker 1", to: "")[1].displaySpeaker == "Speaker 1")
+            let reclustered = MeetingSpeakerNaming.applyRecluster(renamed, labels: [0: "Speaker 2", 1: "Speaker 1", 2: "Speaker 2"], names: ["Speaker 2": "Dana"])
+            check("Re-cluster relabels earlier lines and re-attaches names by label",
+                  reclustered[1].speakerLabel == "Speaker 2" && reclustered[1].displaySpeaker == "Dana"
+                  && reclustered[2].displaySpeaker == "Speaker 1" && reclustered[0].displaySpeaker == "You")
+            check("Names survive Codable and old checkpoints without the new fields still decode",
+                  (try? JSONDecoder().decode(MeetingTranscriptSegment.self, from: JSONEncoder().encode(renamed[1])))?.displaySpeaker == "Dana"
+                  && (try? JSONDecoder().decode(MeetingTranscriptSegment.self, from: Data("{\"id\":\"\(UUID().uuidString)\",\"speaker\":\"Meeting\",\"text\":\"x\",\"timestamp\":0,\"isHighlighted\":false}".utf8)))?.displaySpeaker == "Meeting"
+                  && MeetingSpeakerNaming.namesByLabel(renamed) == ["Speaker 1": "Dana"]
+                  && MeetingSpeakerNaming.remoteLabels(lines) == ["Speaker 1", "Speaker 2"])
+            let exported = MeetingSpeakerNaming.exportSegments(renamed, userFullName: "Alex Kim")
+            let md = MeetingTranscriberService.formatMarkdownNote(
+                title: "T", meetingApp: "Meet", date: Date(), summary: "s", decisions: [], actionItems: [], segments: exported)
+            check("Exports use the full name for You and speaker names; the live segments keep You",
+                  md.contains("**Alex Kim:** Hi") && md.contains("**Dana:** Hello") && renamed[0].displaySpeaker == "You"
+                  && MeetingSpeakerNaming.exportSegments(renamed, userFullName: "")[0].displaySpeaker == "You")
+            check("Exactly one remote participant is suggested (the user is excluded); several or none are not",
+                  MeetingSpeakerNaming.suggestedRemoteName(participants: ["Alex Kim", "Priya Shah"], userName: "Alex Kim") == "Priya Shah"
+                  && MeetingSpeakerNaming.suggestedRemoteName(participants: ["Alex", "Priya Shah"], userName: "Alex Kim") == "Priya Shah"
+                  && MeetingSpeakerNaming.suggestedRemoteName(participants: ["Priya", "Sam"], userName: "Alex Kim") == nil
+                  && MeetingSpeakerNaming.suggestedRemoteName(participants: ["Alex Kim"], userName: "Alex Kim") == nil)
+
+            // Checksums and model selection
+            let abc = SpeakerModelChecksum.sha256Hex(of: Data("abc".utf8))
+            check("SHA-256 of 'abc' matches the reference vector; comparison ignores case; mismatches fail",
+                  abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                  && SpeakerModelChecksum.matches(abc.uppercased(), expected: abc)
+                  && !SpeakerModelChecksum.matches(abc, expected: String(repeating: "0", count: 64)))
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("vela-selftest-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            let fileHash = (try? { () throws -> String in
+                let f = tmp.appendingPathComponent("abc.bin")
+                try Data("abc".utf8).write(to: f)
+                return try SpeakerModelChecksum.sha256Hex(ofFileAt: f)
+            }()) ?? ""
+            check("File hashing streams to the same digest",
+                  fileHash == abc)
+            check("Pinned catalog: 64-hex digests, revision-pinned Hugging Face URLs, ~14 MB total",
+                  SpeakerNeuralModelCatalog.files.allSatisfy { $0.sha256.count == 64 && $0.sha256.allSatisfy(\.isHexDigit) }
+                  && SpeakerNeuralModelCatalog.url(for: SpeakerNeuralModelCatalog.files[4]).absoluteString
+                      == "https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML/resolve/\(SpeakerNeuralModelCatalog.revision)/CamPlusPlus.mlmodelc/weights/weight.bin"
+                  && SpeakerNeuralModelCatalog.approximateMegabytes == 15)
+            let model = tmp.appendingPathComponent("custom.mlpackage")
+            let noModel = SpeakerNeuralModelCatalog.resolvedModelURL(in: tmp)
+            try? FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+            check("Model presence/absence selects the backend: no model -> MFCC even when opted in; opt-out ignores a present model",
+                  noModel == nil && !SpeakerNeuralModelCatalog.isInstalled(in: tmp)
+                  && SpeakerNeuralModelCatalog.resolvedModelURL(in: tmp)?.lastPathComponent == "custom.mlpackage"
+                  && SpeakerBackend.select(optedIn: true, modelURL: noModel) == .mfcc
+                  && SpeakerBackend.select(optedIn: false, modelURL: model) == .mfcc
+                  && SpeakerBackend.select(optedIn: true, modelURL: model) == .neural(model))
+        }
+        // ===== end v1.10.4 tests =====
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {

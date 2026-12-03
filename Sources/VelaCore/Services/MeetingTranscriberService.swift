@@ -4,6 +4,7 @@ import CoreAudio
 import CoreGraphics
 import CoreMedia
 import Foundation
+import OSLog
 @preconcurrency import ScreenCaptureKit
 @preconcurrency import Speech
 
@@ -37,7 +38,12 @@ public enum MeetingSpeaker: String, Codable, Sendable {
 public struct MeetingTranscriptSegment: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public let speaker: MeetingSpeaker
+    /// Diarization cluster label ("Speaker 2"); stays stable so user names can be re-applied after re-clustering.
     public var speakerLabel: String?
+    /// User-chosen name for the cluster (renaming "Speaker 2" to "Dana").
+    public var speakerName: String?
+    /// Handle into the diarizer's per-utterance store, used by the end-of-meeting re-clustering pass.
+    public var utteranceID: Int?
     public let text: String
     public let timestamp: Date
     public var isHighlighted: Bool
@@ -46,6 +52,8 @@ public struct MeetingTranscriptSegment: Identifiable, Codable, Sendable, Equatab
         id: UUID = UUID(),
         speaker: MeetingSpeaker,
         speakerLabel: String? = nil,
+        speakerName: String? = nil,
+        utteranceID: Int? = nil,
         text: String,
         timestamp: Date = Date(),
         isHighlighted: Bool = false
@@ -53,12 +61,15 @@ public struct MeetingTranscriptSegment: Identifiable, Codable, Sendable, Equatab
         self.id = id
         self.speaker = speaker
         self.speakerLabel = speakerLabel
+        self.speakerName = speakerName
+        self.utteranceID = utteranceID
         self.text = text
         self.timestamp = timestamp
         self.isHighlighted = isHighlighted
     }
 
     public var displaySpeaker: String {
+        if let name = speakerName, !name.isEmpty { return name }
         if let label = speakerLabel, !label.isEmpty {
             return label
         }
@@ -155,7 +166,7 @@ public struct MeetingDraftCheckpoint: Codable, Sendable, Equatable {
 /// - Auto-rotates Apple Speech Recognition tasks every ~50s so 1-hour+ meetings run uninterrupted.
 /// - Runs on-device Apple Speech Recognition (`SFSpeechRecognizer`) and saves structured notes directly into Apple Notes.
 public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
-    public typealias TranscriptCallback = @Sendable (MeetingSpeaker, String, String?, Bool) -> Void
+    public typealias TranscriptCallback = @Sendable (MeetingSpeaker, String, SpeakerTag?, Bool) -> Void
     public typealias StatusCallback = @Sendable (String) -> Void
     public typealias AudioLevelCallback = @Sendable (MeetingSpeaker, Double) -> Void
     public typealias SystemAudioHealthCallback = @Sendable (SystemAudioHealth) -> Void
@@ -203,6 +214,11 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
     public override init() {
         super.init()
+    }
+
+    /// End-of-meeting pass: `utteranceID -> "Speaker N"` for consistent relabelling of earlier lines.
+    public func reclusterSpeakers() -> [Int: String] {
+        diarizer.recluster()
     }
 
     // MARK: - Crash-Safe Mid-Meeting Checkpointing
@@ -444,7 +460,9 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         lastReportedHealth = health
         switch health {
         case .flowing: Self.recordSystemAudio(granted: true)
-        case .silentWhilePlaying: Self.recordSystemAudio(granted: false)
+        case .silentWhilePlaying, .blockedOrStale:
+            Self.recordSystemAudio(granted: false)
+            Self.log.notice("System audio blocked: zero-only buffers after grace period (denied or stale grant for this build); health=\(String(describing: health), privacy: .public)")
         default: break
         }
         onSystemAudioHealth?(health)
@@ -452,6 +470,8 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             onStatus?(MeetingCaptureStatus.statusMessage(health: health, diarization: diarizationEnabled))
         }
     }
+
+    private static let log = Logger(subsystem: "com.local.vela", category: "meeting-audio")
 
     private static func recordSystemAudio(granted: Bool) {
         MeetingPermissions.recordSystemAudio(granted: granted)
@@ -513,7 +533,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
         if !finalMic.isEmpty { onTranscript?(.you, finalMic, nil, true) }
         if !finalSys.isEmpty {
-            let label = diarizationEnabled ? diarizer.identifyCurrentSpeaker() : nil
+            let label: SpeakerTag? = diarizationEnabled ? diarizer.identifyCurrentSpeaker() : nil
             onTranscript?(.meeting, finalSys, label, true)
         }
 
@@ -607,7 +627,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         systemTask = makeRecognitionTask(recognizer: recognizer, request: freshSys, speaker: .meeting)
         requestLock.unlock()
 
-        let speakerLabel = diarizationEnabled ? diarizer.identifyCurrentSpeaker() : nil
+        let speakerLabel: SpeakerTag? = diarizationEnabled ? diarizer.identifyCurrentSpeaker() : nil
         onTranscript?(.meeting, flushed, speakerLabel, true)
     }
 
@@ -651,7 +671,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             onTranscript?(.you, flushedMic, nil, true)
         }
         if let flushedSys {
-            let label = diarizationEnabled ? diarizer.identifyCurrentSpeaker() : nil
+            let label: SpeakerTag? = diarizationEnabled ? diarizer.identifyCurrentSpeaker() : nil
             onTranscript?(.meeting, flushedSys, label, true)
         }
     }
