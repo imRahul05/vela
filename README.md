@@ -77,6 +77,17 @@ swift run VelaSelfTest
 open build/Vela.app
 ```
 
+
+### Maintainers: stable code signing
+
+Vela is not notarized, and an ad-hoc signature changes on every build. macOS ties Microphone, System Audio Recording, Calendar and Screen Recording grants to the app's code requirement, so after each update it forgets them and asks again. Signing every build with the same certificate keeps the requirement stable, so grants survive updates.
+
+- Locally: run `./scripts/create-local-signing-cert.sh` once. It creates a self-signed "Vela Local Signing" certificate in your login keychain, and `./scripts/build-app.sh` uses it automatically. You can also set `VELA_SIGN_IDENTITY` to any identity name.
+- Releases: add the repository secrets `VELA_SIGN_P12_BASE64` (base64 of the exported `.p12`) and `VELA_SIGN_P12_PASSWORD`. When both exist, `release.yml` imports the certificate into a temporary keychain and signs with it; otherwise the build stays ad-hoc.
+
+Switching from ad-hoc to a stable identity resets grants once; they persist from then on.
+
+
 ---
 
 ## Questions, bugs & ideas
