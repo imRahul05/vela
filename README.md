@@ -54,7 +54,7 @@ Install or remove any plugin anytime from the Notch **`+`** button or **Menubar 
 1. **Agent Handoff** — 1-click `Verify` / `Explain` / `Continue` context handoff between Antigravity, Claude Code, Codex, and OpenCode with secret redaction, live streaming output, and `Resume in Claude / Codex ↗`.
 2. **Focus / Pomodoro Timer** — Ambient countdown in the collapsed Notch wing + compact `25m` / `5m` strip in Activity.
 3. **Meeting Transcriber** — Passive, zero-ducking on-device transcription for Google Meet / Zoom / Teams, with 1-click **Apple Notes**, **Apple Reminders**, and **Send to Agent ↗**.
-4. **Speaker Diarization** — Splits remote meeting voices into Speaker 1, 2, 3 on-device, so transcripts say who spoke.
+4. **Speaker Diarization** — Splits remote meeting voices into Speaker 1, 2, 3 on-device (MFCC speaker embeddings, 0 KB download; optional ~15 MB neural model), lets you click a label to name the speaker, and re-clusters at the end so labels stay consistent. See [Speaker separation](#speaker-separation).
 5. **GitHub PR & CI Watcher** — Live open/draft PR strip with automatic Notch `.error` alerts when CI checks fail.
 6. **Local Dev Ports** — Inspect, open, or kill `localhost` dev servers in one click.
 7. **Voice Scratchpad** — Jot or dictate prompts right in the notch, pin them, and copy them to any agent in one click.
@@ -64,6 +64,15 @@ Install or remove any plugin anytime from the Notch **`+`** button or **Menubar 
 11. **Universal Dictation** — Press `⌥D` to dictate into any app with on-device speech recognition and optional AI polish.
 12. **Now Playing** — Shows what's playing in any app or browser tab (YouTube, Spotify, Music…) as notch wings or a separate bubble, with a Liquid Glass card for play/pause, skip, seek and a switcher when several apps play at once.
 13. **System Stats** — Live CPU (per-core, top processes), GPU, memory pressure, disk, network, temperatures, fans, battery health and Bluetooth device batteries as compact sparkline cards in a **Stats** tab, with an optional collapsed-notch indicator and rate-limited alerts. Samples only while visible; public IP lookup is opt-in.
+
+### Speaker separation
+
+With the Speaker Diarization plugin installed, the remote side of a call (system audio) is split into **Speaker 1, 2, 3...**:
+
+- **Built in (no download):** each spoken turn is turned into an 80-number voice embedding (log-mel to MFCC plus deltas, mean and standard deviation over speech frames) with Accelerate, then clustered online with cosine similarity. Turns under about 1.2 s ("yeah") inherit the previous speaker, at most 8 speakers are kept, and when you stop recording the whole meeting is re-clustered so earlier lines are relabelled consistently. Everything runs on a background queue with bounded memory.
+- **Better accuracy, opt-in:** menu bar, **Better speaker separation (downloads ~15 MB, on-device)**. This downloads the Apache-2.0 [CAM++ speaker model](https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML) (CoreML conversion of Alibaba DAMO's 3D-Speaker CAM++), pinned to one revision and verified by SHA-256, into `~/Library/Application Support/Vela/models/`. You can also drop your own CoreML `.mlmodelc`/`.mlpackage` with a `[1, 500, 80]` log-mel input and a vector output in that folder; it is used when the option is on. If a model is missing or fails to load, Vela falls back to the built-in embedding.
+- **Naming:** click a remote label in the Meetings tab to type a name or choose a calendar attendee. It applies to all lines of that speaker and is saved in the note. With exactly one other attendee on the event, Vela suggests that name. Exported notes use your full name for "You"; the live view keeps "You".
+- **Limitation:** the microphone stream is always "You". Several people sharing one microphone in the same room are not separated, and heavily overlapping speech is attributed to whoever dominates the turn.
 
 ---
 
