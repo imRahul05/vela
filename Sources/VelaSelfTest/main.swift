@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import CryptoKit
 import Foundation
 import VelaCore
@@ -1829,9 +1830,139 @@ struct VelaSelfTest {
         }
         // ===== end v1.10.4 tests =====
 
+        runMeetingAudioV1105Tests(check: check)
+
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
             exit(1)
         }
+    }
+
+    private static func runMeetingAudioV1105Tests(check: (String, Bool) -> Void) {
+        // 1. Interleaved stereo Float32 buffer -> non-interleaved mono downmix + non-zero RMS
+        let interleavedFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true)!
+        let stereoBuf = AVAudioPCMBuffer(pcmFormat: interleavedFmt, frameCapacity: 480)!
+        stereoBuf.frameLength = 480
+        let rawPtr = UnsafeMutableAudioBufferListPointer(stereoBuf.mutableAudioBufferList)[0].mData!.assumingMemoryBound(to: Float.self)
+        for i in 0..<480 {
+            rawPtr[i * 2] = 0.4
+            rawPtr[i * 2 + 1] = 0.2
+        }
+        let avgMono = MeetingAudioBufferMath.toNonInterleavedMono(stereoBuf, firstChannelOnly: false)
+        let micMono = MeetingAudioBufferMath.toNonInterleavedMono(stereoBuf, firstChannelOnly: true)
+        let interleavedRMS = MeetingAudioBufferMath.computeRMS(from: stereoBuf)
+        let avgSample: Float = avgMono?.floatChannelData?[0][0] ?? -1
+        let micSample: Float = micMono?.floatChannelData?[0][0] ?? -1
+        let isMonoValid: Bool = (avgMono?.format.isInterleaved == false)
+            && (avgMono?.format.channelCount == 1)
+            && (avgMono?.floatChannelData != nil)
+        let samplesMatch: Bool = abs(avgSample - 0.3) < 1e-5
+            && abs(micSample - 0.4) < 1e-5
+            && abs(interleavedRMS - 0.3) < 1e-4
+        check("Interleaved stereo PCM downmixes to owned non-interleaved mono (L+R average for system, ch0 for mic) with non-zero RMS",
+              isMonoValid && samplesMatch)
+
+        // 2. SpeechClock monotonic placement prevents overlapping CMTime on jitter and advances on pauses
+        var clock = SpeechClock(rate: 16_000)
+        let f0 = clock.place(atMs: 0, frames: 171)
+        let f1 = clock.place(atMs: 10, frames: 171)
+        let f2 = clock.place(atMs: 21, frames: 171)
+        let fJump = clock.place(atMs: 500, frames: 160)
+        check("SpeechClock prevents overlapping frame timestamps on rounding jitter and jumps across real pauses",
+              f0 == 0 && f1 == 171 && f2 == 342 && fJump == 8_000)
+
+        // 3. AcousticEchoTracker distinguishes laptop speaker bleed from headphones and loud user barge-in
+        var speakerTracker = AcousticEchoTracker()
+        var headphoneTracker = AcousticEchoTracker()
+        for step in 0..<220 {
+            let ms = Double(step) * 20.0
+            let wave = Float(sin(Double(step) * 0.4))
+            let env: Float = (step % 25 < 16) ? (0.04 + 0.02 * wave) : 0.001
+            speakerTracker.ingest(isMic: false, rms: env, startMs: ms, durationMs: 20)
+            let laggedStep = step - 3
+            let laggedWave = Float(sin(Double(laggedStep) * 0.4))
+            let laggedEnv: Float = (laggedStep >= 0 && laggedStep % 25 < 16)
+                ? (0.01 + 0.005 * laggedWave)
+                : 0.0003
+            speakerTracker.ingest(isMic: true, rms: laggedEnv, startMs: ms, durationMs: 20)
+
+            headphoneTracker.ingest(isMic: false, rms: env, startMs: ms, durationMs: 20)
+            headphoneTracker.ingest(isMic: true, rms: 0.0001, startMs: ms, durationMs: 20)
+        }
+        for step in 220..<240 {
+            let ms = Double(step) * 20.0
+            speakerTracker.ingest(isMic: false, rms: 0.03, startMs: ms, durationMs: 20)
+            speakerTracker.ingest(isMic: true, rms: 0.14, startMs: ms, durationMs: 20)
+        }
+        let bargeSpan = speakerTracker.spanAssessment(startMs: 4_400, endMs: 4_780)
+        check("AcousticEchoTracker detects speaker correlation, stays false on headphones, and spots loud user barge-in",
+              speakerTracker.hasSpeakerEcho && !headphoneTracker.hasSpeakerEcho
+              && bargeSpan.themActive && bargeSpan.userLouderThanBleed)
+
+        // 4. Word-timestamp echo stripping suppresses pure speaker bleed, trims leaked prefix words, and keeps acks
+        let remoteSeg = TimedTranscriptSegment(
+            text: "Can you share the Q4 roadmap deck today",
+            startMs: 1_000,
+            endMs: 2_800,
+            words: [
+                TimedTranscriptWord(text: "Can", startMs: 1_000, endMs: 1_200),
+                TimedTranscriptWord(text: "you", startMs: 1_200, endMs: 1_350),
+                TimedTranscriptWord(text: "share", startMs: 1_350, endMs: 1_600),
+                TimedTranscriptWord(text: "the", startMs: 1_600, endMs: 1_750),
+                TimedTranscriptWord(text: "Q4", startMs: 1_750, endMs: 2_050),
+                TimedTranscriptWord(text: "roadmap", startMs: 2_050, endMs: 2_400),
+                TimedTranscriptWord(text: "deck", startMs: 2_400, endMs: 2_650),
+                TimedTranscriptWord(text: "today", startMs: 2_650, endMs: 2_800)
+            ]
+        )
+        let pureBleed = MeetingEchoGate.filterMicTranscript(
+            micText: "Can you share the Q4 roadmap deck today",
+            micStartMs: 1_120,
+            micEndMs: 2_920,
+            remoteSegments: [remoteSeg],
+            speakerEchoDetected: true,
+            themActiveInSpan: true
+        )
+        let edgeBleedReply = MeetingEchoGate.filterMicTranscript(
+            micText: "roadmap deck today yeah I will send it right now",
+            micStartMs: 2_180,
+            micEndMs: 4_300,
+            micWords: [
+                TimedTranscriptWord(text: "roadmap", startMs: 2_180, endMs: 2_480),
+                TimedTranscriptWord(text: "deck", startMs: 2_480, endMs: 2_720),
+                TimedTranscriptWord(text: "today", startMs: 2_720, endMs: 2_900),
+                TimedTranscriptWord(text: "yeah", startMs: 3_050, endMs: 3_250),
+                TimedTranscriptWord(text: "I", startMs: 3_250, endMs: 3_350),
+                TimedTranscriptWord(text: "will", startMs: 3_350, endMs: 3_550),
+                TimedTranscriptWord(text: "send", startMs: 3_550, endMs: 3_800),
+                TimedTranscriptWord(text: "it", startMs: 3_800, endMs: 3_920),
+                TimedTranscriptWord(text: "right", startMs: 3_920, endMs: 4_100),
+                TimedTranscriptWord(text: "now", startMs: 4_100, endMs: 4_300)
+            ],
+            remoteSegments: [remoteSeg],
+            speakerEchoDetected: true,
+            themActiveInSpan: true
+        )
+        let shortAck = MeetingEchoGate.filterMicTranscript(
+            micText: "yeah sure",
+            micStartMs: 2_200,
+            micEndMs: 2_600,
+            remoteSegments: [remoteSeg],
+            speakerEchoDetected: true,
+            themActiveInSpan: true
+        )
+        let headphoneRepeat = MeetingEchoGate.filterMicTranscript(
+            micText: "roadmap deck sounds great",
+            micStartMs: 2_200,
+            micEndMs: 3_100,
+            remoteSegments: [remoteSeg],
+            speakerEchoDetected: false,
+            themActiveInSpan: false
+        )
+        check("Word-timestamp echo gate drops pure speaker bleed, strips leaked prefix words, and keeps acks/headphones",
+              pureBleed == nil
+              && edgeBleedReply == "yeah I will send it right now"
+              && shortAck == "yeah sure"
+              && headphoneRepeat == "roadmap deck sounds great")
     }
 }
