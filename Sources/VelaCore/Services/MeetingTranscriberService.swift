@@ -1,8 +1,10 @@
 import AppKit
+import AudioToolbox
 @preconcurrency import AVFoundation
 import CoreAudio
 import CoreGraphics
 import CoreMedia
+import Darwin
 import Foundation
 import OSLog
 @preconcurrency import ScreenCaptureKit
@@ -162,9 +164,11 @@ public struct MeetingDraftCheckpoint: Codable, Sendable, Equatable {
 
 /// 100% native, zero-bloat macOS Meeting Transcriber.
 /// - Detects Zoom, Google Meet, Microsoft Teams, FaceTime, and Slack Huddles.
-/// - Captures your Mic (`AVAudioEngine`) + remote System Audio (`ScreenCaptureKit`) with zero virtual drivers.
-/// - Auto-rotates Apple Speech Recognition tasks every ~50s so 1-hour+ meetings run uninterrupted.
-/// - Runs on-device Apple Speech Recognition (`SFSpeechRecognizer`) and saves structured notes directly into Apple Notes.
+/// - Captures your Mic (`AVAudioEngine`, passive HAL tap with hardware sample-rate sync) + remote System Audio
+///   (`SystemAudioTap` CoreAudio process tap downmixed to non-interleaved mono, with `ScreenCaptureKit` fallback).
+/// - Runs two independent macOS 26 Neural `SpeechAnalyzer` + `SpeechTranscriber` streams (`You` + `Meeting`)
+///   on a shared monotonic `mach_absolute_time` clock so both tracks transcribe simultaneously without colliding
+///   in legacy `SFSpeechRecognizer`, with acoustic + word-timestamp speaker-echo stripping on laptop speakers.
 public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     public typealias TranscriptCallback = @Sendable (MeetingSpeaker, String, SpeakerTag?, Bool) -> Void
     public typealias StatusCallback = @Sendable (String) -> Void
@@ -185,16 +189,32 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     private var preferOnDeviceRecognition: Bool = true
     private var didFallbackFromOnDevice: Bool = false
     private var isActivelyRecording: Bool = false
+    private var usingNeuralSpeechAnalyzer: Bool = false
     private var rotationTask: Task<Void, Never>?
-    private var silenceMonitorTask: Task<Void, Never>?
+    private var healthMonitorTask: Task<Void, Never>?
+    private var localeDownloadTask: Task<Void, Never>?
     private var lastSystemSpeechAt: TimeInterval = 0
 
+    private var hostClock = MeetingHostClock()
+    private let echoCoordinator = MeetingEchoCoordinator()
+
+    // Dual macOS 26 Neural SpeechAnalyzer sessions (independent per track — never collide)
+    private var youSpeechSession: MeetingTrackSpeechSession?
+    private var meetingSpeechSession: MeetingTrackSpeechSession?
+
+    // Microphone capture & hot-swap observers
     private var audioEngine: AVAudioEngine?
+    private var micGeneration: Int = 0
+    private var micConfigObserver: NSObjectProtocol?
+    private var defaultInputListenerBlock: AudioObjectPropertyListenerBlock?
+    private var micRebuildWorkItem: DispatchWorkItem?
     private var micRequest: SFSpeechAudioBufferRecognitionRequest?
     private var micTask: SFSpeechRecognitionTask?
 
+    // System audio capture & hot-swap rebuild
     private var scStream: SCStream?
     private var systemTap: SystemAudioTap?
+    private var systemRebuildWorkItem: DispatchWorkItem?
     private var systemRequest: SFSpeechAudioBufferRecognitionRequest?
     private var systemTask: SFSpeechRecognitionTask?
     private var streamOutput: SystemAudioStreamOutput?
@@ -206,11 +226,11 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     private var onStatus: StatusCallback?
     private var onAudioLevel: AudioLevelCallback?
     private var onSystemAudioHealth: SystemAudioHealthCallback?
-    /// Recently finished remote lines, used to recognise speaker bleed in the mic stream.
+    /// Recently finished remote lines, used by the legacy SFSpeechRecognizer fallback echo filter.
     private var recentSystemTexts: [(text: String, at: TimeInterval)] = []
     private var lastMicText: String = ""
     private var lastSystemText: String = ""
-    private var lastLevelEmitTime: TimeInterval = 0
+    private var lastMicLevelEmitTime: TimeInterval = 0
 
     public override init() {
         super.init()
@@ -264,7 +284,6 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         browserURLs: [String],
         isMicActive: Bool
     ) -> DetectedMeeting? {
-        // 1. Check browser meeting URLs (Google Meet, Zoom web, Teams web, Discord, Around, Gather)
         for rawURL in browserURLs {
             let lower = rawURL.lowercased()
             if lower.contains("meet.google.com/") && !lower.hasSuffix("meet.google.com/") {
@@ -278,7 +297,6 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             }
         }
 
-        // 2. Native desktop meeting apps (only trigger when microphone is actively engaged so idle apps don't spam)
         guard isMicActive else { return nil }
         let nativeApps: [(bundleId: String, name: String)] = [
             ("us.zoom.xos", "Zoom"),
@@ -313,10 +331,9 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         }
 
         for device in devices {
-            // Confirm device has input streams
             var streamAddr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyStreams,
-                mScope: kAudioDevicePropertyScopeInput,
+                mScope: kAudioObjectPropertyScopeInput,
                 mElement: kAudioObjectPropertyElementMain
             )
             var streamSize: UInt32 = 0
@@ -359,11 +376,14 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         self.lastReportedHealth = .notStarted
         self.recentSystemTexts = []
         self.signalState.reset()
+        self.echoCoordinator.reset()
+        self.hostClock = MeetingHostClock()
         self.lastMicText = ""
         self.lastSystemText = ""
         self.lastSystemSpeechAt = 0
         self.preferOnDeviceRecognition = true
         self.didFallbackFromOnDevice = false
+        self.usingNeuralSpeechAnalyzer = false
 
         // 1. Request Speech Recognition permission
         let speechStatus = await PermissionPrompts.requestSpeech()
@@ -379,37 +399,53 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             return (false, false)
         }
 
-        // Prefer current locale if available, otherwise fall back to en-US
-        let chosenRecognizer: SFSpeechRecognizer?
-        if let local = SFSpeechRecognizer(locale: Locale.current), local.isAvailable {
-            chosenRecognizer = local
-        } else if let enUS = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), enUS.isAvailable {
-            chosenRecognizer = enUS
-        } else {
-            chosenRecognizer = nil
+        // 3. Prefer dual macOS 26 Neural SpeechAnalyzer + SpeechTranscriber (zero daemon collision, word timestamps)
+        let localeResolution = await Self.resolveNeuralLocale()
+        if let downloadable = localeResolution.downloadable {
+            scheduleBackgroundLocaleInstall(downloadable, upgradeWhenReady: localeResolution.installed == nil)
         }
 
-        guard let recognizer = chosenRecognizer else {
-            onStatus("Apple Speech Recognizer is temporarily unavailable.")
-            return (false, false)
+        var startedNeural = false
+        if let neuralLocale = localeResolution.installed {
+            startedNeural = await startDualNeuralSessions(locale: neuralLocale)
         }
-        self.recognizer = recognizer
+
+        if !startedNeural {
+            let chosenRecognizer: SFSpeechRecognizer?
+            if let local = SFSpeechRecognizer(locale: Locale.current), local.isAvailable {
+                chosenRecognizer = local
+            } else if let enUS = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), enUS.isAvailable {
+                chosenRecognizer = enUS
+            } else {
+                chosenRecognizer = nil
+            }
+            guard let fallbackRecognizer = chosenRecognizer else {
+                onStatus("Apple Speech Recognizer is temporarily unavailable.")
+                return (false, false)
+            }
+            self.recognizer = fallbackRecognizer
+        }
+
+        self.usingNeuralSpeechAnalyzer = startedNeural
         self.isActivelyRecording = true
 
-        // 3. Start Microphone stream (You)
-        let micStarted = startMicrophoneRecognition(recognizer: recognizer)
+        // 4. Start Microphone capture (`You`)
+        let micStarted = startMicrophoneCapture()
         guard micStarted else {
-            self.isActivelyRecording = false
+            stopRecording()
             onStatus("Could not start microphone audio capture.")
             return (false, false)
         }
+        installDefaultInputDeviceObserver()
 
-        // 4. Start System Audio stream (Meeting) via a Core Audio process tap. Mic-only is never silent:
-        // the health callback drives a visible banner when remote voices are not being captured.
-        let systemStarted = await startSystemAudioRecognition(recognizer: recognizer)
-        startRecognitionRotationLoop()
+        // 5. Start System Audio capture (`Meeting`) via CoreAudio process tap (with ScreenCaptureKit fallback)
+        let systemStarted = await startSystemAudioCapture(resetSignalState: true)
+
+        if !startedNeural {
+            startRecognitionRotationLoop()
+        }
         if systemStarted {
-            startSilenceTurnSplitterLoop()
+            startSystemHealthAndTurnMonitorLoop()
         }
 
         onStatus(MeetingCaptureStatus.statusMessage(
@@ -421,16 +457,183 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
     /// Re-opens system audio capture mid-meeting (after the user fixed a permission) without touching the mic.
     public func restartSystemAudio() async -> Bool {
-        guard isActivelyRecording, let recognizer else { return false }
-        await stopSystemCapture()
-        let started = await startSystemAudioRecognition(recognizer: recognizer)
-        if started { startSilenceTurnSplitterLoop() }
+        guard isActivelyRecording else { return false }
+        await stopSystemCaptureOnly()
+        let started = await startSystemAudioCapture(resetSignalState: true)
+        if started { startSystemHealthAndTurnMonitorLoop() }
         return started
     }
 
     private var systemSourceActive: Bool { systemTap != nil || scStream != nil }
 
-    private func stopSystemCapture() async {
+    // MARK: - Dual macOS 26 Neural SpeechAnalyzer Lifecycle
+
+    private func startDualNeuralSessions(locale: Locale) async -> Bool {
+        let youSession = MeetingTrackSpeechSession(speaker: .you, locale: locale) { [weak self] segment, isFinal in
+            self?.handleNeuralTranscript(speaker: .you, segment: segment, isFinal: isFinal)
+        }
+        let meetingSession = MeetingTrackSpeechSession(speaker: .meeting, locale: locale) { [weak self] segment, isFinal in
+            self?.handleNeuralTranscript(speaker: .meeting, segment: segment, isFinal: isFinal)
+        }
+
+        let youOK = await youSession.start()
+        let meetingOK = await meetingSession.start()
+        guard youOK && meetingOK else {
+            youSession.cancel()
+            meetingSession.cancel()
+            return false
+        }
+
+        requestLock.withLock {
+            self.youSpeechSession = youSession
+            self.meetingSpeechSession = meetingSession
+        }
+        Self.log.info("Started dual macOS 26 SpeechAnalyzer streams for locale \(locale.identifier(.bcp47), privacy: .public)")
+        return true
+    }
+
+    private func scheduleBackgroundLocaleInstall(_ locale: Locale, upgradeWhenReady: Bool) {
+        guard localeDownloadTask == nil else { return }
+        localeDownloadTask = Task.detached(priority: .utility) { [weak self] in
+            let transcriber = SpeechTranscriber(
+                locale: locale,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
+                attributeOptions: [.audioTimeRange]
+            )
+            if let req = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                try? await req.downloadAndInstall()
+            }
+            _ = try? await AssetInventory.reserve(locale: locale)
+            guard upgradeWhenReady, let self else { return }
+            let installedNow = await SpeechTranscriber.installedLocales.contains {
+                $0.identifier(.bcp47).lowercased() == locale.identifier(.bcp47).lowercased()
+            }
+            if installedNow {
+                await self.upgradeActiveRecordingToNeural(locale: locale)
+            }
+        }
+    }
+
+    private func upgradeActiveRecordingToNeural(locale: Locale) async {
+        guard isActivelyRecording, !usingNeuralSpeechAnalyzer else { return }
+        guard await startDualNeuralSessions(locale: locale) else { return }
+        rotationTask?.cancel()
+        rotationTask = nil
+        requestLock.withLock {
+            self.usingNeuralSpeechAnalyzer = true
+            self.micRequest?.endAudio()
+            self.micTask?.cancel()
+            self.micRequest = nil
+            self.micTask = nil
+            self.systemRequest?.endAudio()
+            self.systemTask?.cancel()
+            self.systemRequest = nil
+            self.systemTask = nil
+            self.streamOutput?.updateSpeechTargets(legacyRequest: nil, neuralSession: self.meetingSpeechSession)
+        }
+    }
+
+    private func handleNeuralTranscript(
+        speaker: MeetingSpeaker,
+        segment: TimedTranscriptSegment,
+        isFinal: Bool
+    ) {
+        guard isActivelyRecording else { return }
+        let rawText = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawText.isEmpty else { return }
+
+        if speaker == .meeting {
+            echoCoordinator.recordRemoteSegment(segment, isFinal: isFinal)
+            let now = Date().timeIntervalSinceReferenceDate
+            requestLock.withLock {
+                if isFinal {
+                    recentSystemTexts.append((rawText, now))
+                    if recentSystemTexts.count > 16 {
+                        recentSystemTexts.removeFirst(recentSystemTexts.count - 16)
+                    }
+                    lastSystemText = ""
+                    lastSystemSpeechAt = 0
+                } else {
+                    lastSystemText = rawText
+                    lastSystemSpeechAt = now
+                }
+            }
+            let speakerTag: SpeakerTag? = (isFinal && diarizationEnabled)
+                ? diarizer.identifyCurrentSpeaker()
+                : nil
+            onTranscript?(.meeting, rawText, speakerTag, isFinal)
+        } else {
+            let now = Date().timeIntervalSinceReferenceDate
+            let voiceActive = signalState.voiceActive(at: now)
+            guard let cleanText = echoCoordinator.filterMicSegment(segment, systemVoiceActive: voiceActive) else {
+                // If an earlier 1-2 word partial flashed before speaker bleed was clear, clear the live row
+                let hadLivePartial: Bool = requestLock.withLock {
+                    guard !isFinal, !lastMicText.isEmpty else { return false }
+                    lastMicText = ""
+                    return true
+                }
+                if hadLivePartial {
+                    onTranscript?(.you, "", nil, false)
+                }
+                return
+            }
+
+            requestLock.withLock {
+                lastMicText = isFinal ? "" : cleanText
+            }
+            onTranscript?(.you, cleanText, nil, isFinal)
+        }
+    }
+
+    /// Matches Yogurt's `speechLocale`: exact BCP-47 tag first, then language+region, then language (so an `en-IN`
+    /// Mac immediately uses an already-installed `en-US` Neural Engine asset without waiting on any download).
+    private nonisolated static func resolveNeuralLocale() async -> (installed: Locale?, downloadable: Locale?) {
+        guard SpeechTranscriber.isAvailable else { return (nil, nil) }
+        let installed = await SpeechTranscriber.installedLocales
+        let supported = await SpeechTranscriber.supportedLocales
+        let preferredIDs = [Locale.current.identifier(.bcp47), "en-US"]
+
+        var matchedInstalled: Locale?
+        for id in preferredIDs {
+            if let hit = matchSpeechLocale(id, in: installed) {
+                matchedInstalled = hit
+                break
+            }
+        }
+
+        var downloadable: Locale?
+        for id in preferredIDs {
+            if let sup = matchSpeechLocale(id, in: supported),
+               !installed.contains(where: { $0.identifier(.bcp47).lowercased() == sup.identifier(.bcp47).lowercased() }) {
+                downloadable = sup
+                break
+            }
+        }
+        return (matchedInstalled, downloadable)
+    }
+
+    private nonisolated static func matchSpeechLocale(_ wanted: String, in locales: [Locale]) -> Locale? {
+        let target = Locale(identifier: wanted)
+        let ordered = locales.sorted { $0.identifier(.bcp47) < $1.identifier(.bcp47) }
+        if let exact = ordered.first(where: { $0.identifier(.bcp47).lowercased() == target.identifier(.bcp47).lowercased() }) {
+            return exact
+        }
+        guard let language = target.language.languageCode?.identifier else { return nil }
+        if let region = target.language.region?.identifier,
+           let regional = ordered.first(where: {
+               $0.language.languageCode?.identifier == language && $0.language.region?.identifier == region
+           }) {
+            return regional
+        }
+        return ordered.first { $0.language.languageCode?.identifier == language }
+    }
+
+    // MARK: - Teardown & Graceful Finish
+
+    private func stopSystemCaptureOnly() async {
+        systemRebuildWorkItem?.cancel()
+        systemRebuildWorkItem = nil
         systemTap?.stop()
         systemTap = nil
         if let stream = scStream {
@@ -442,7 +645,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             systemTask?.cancel()
             systemRequest = nil
             systemTask = nil
-            streamOutput?.updateRequest(nil)
+            streamOutput?.updateSpeechTargets(legacyRequest: nil, neuralSession: nil)
         }
         streamOutput = nil
     }
@@ -451,15 +654,19 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         guard health != lastReportedHealth else { return }
         lastReportedHealth = health
         switch health {
-        case .flowing: Self.recordSystemAudio(granted: true)
+        case .flowing:
+            Self.recordSystemAudio(granted: true)
         case .silentWhilePlaying, .blockedOrStale:
             Self.recordSystemAudio(granted: false)
-            Self.log.notice("System audio blocked: zero-only buffers after grace period (denied or stale grant for this build); health=\(String(describing: health), privacy: .public)")
-        default: break
+            Self.log.notice("System audio blocked: zero-only buffers after grace period; health=\(String(describing: health), privacy: .public)")
+        default:
+            break
         }
         onSystemAudioHealth?(health)
         if case .remoteVoicesMissing = MeetingCaptureStatus.banner(isRecording: true, health: health) {
             onStatus?(MeetingCaptureStatus.statusMessage(health: health, diarization: diarizationEnabled))
+        } else if health == .flowing {
+            onStatus?(MeetingCaptureStatus.statusMessage(health: .flowing, diarization: diarizationEnabled))
         }
     }
 
@@ -481,17 +688,22 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         reportHealth(health)
     }
 
-    /// Gracefully ends audio capture and waits briefly so Apple Speech flushes the final spoken words before teardown.
+    /// Gracefully ends audio capture and flushes both SpeechAnalyzer / SFSpeechRecognizer streams before teardown.
     public func finishRecordingGracefully() async {
         isActivelyRecording = false
         rotationTask?.cancel()
         rotationTask = nil
-        silenceMonitorTask?.cancel()
-        silenceMonitorTask = nil
+        healthMonitorTask?.cancel()
+        healthMonitorTask = nil
+        localeDownloadTask?.cancel()
+        localeDownloadTask = nil
+        micRebuildWorkItem?.cancel()
+        micRebuildWorkItem = nil
+        systemRebuildWorkItem?.cancel()
+        systemRebuildWorkItem = nil
 
-        audioEngine?.inputNode.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
+        removeMicObservers()
+        teardownMicEngine()
 
         systemTap?.stop()
         systemTap = nil
@@ -500,14 +712,24 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         }
         scStream = nil
 
-        requestLock.withLock {
+        let (youNeural, meetingNeural): (MeetingTrackSpeechSession?, MeetingTrackSpeechSession?) = requestLock.withLock {
             micRequest?.endAudio()
             systemRequest?.endAudio()
-            streamOutput?.updateRequest(nil)
+            streamOutput?.updateSpeechTargets(legacyRequest: nil, neuralSession: nil)
+            let yn = youSpeechSession
+            let mn = meetingSpeechSession
+            youSpeechSession = nil
+            meetingSpeechSession = nil
+            return (yn, mn)
         }
 
-        // Give Apple Speech 400ms to deliver final words before cancelling tasks
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        if youNeural != nil || meetingNeural != nil {
+            async let finishYou: Void = { await youNeural?.finish() }()
+            async let finishMeet: Void = { await meetingNeural?.finish() }()
+            _ = await (finishYou, finishMeet)
+        } else {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+        }
 
         let (finalMic, finalSys): (String, String) = requestLock.withLock {
             let m = lastMicText
@@ -523,7 +745,9 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             return (m, s)
         }
 
-        if !finalMic.isEmpty { onTranscript?(.you, finalMic, nil, true) }
+        if !finalMic.isEmpty {
+            onTranscript?(.you, finalMic, nil, true)
+        }
         if !finalSys.isEmpty {
             let label: SpeakerTag? = diarizationEnabled ? diarizer.identifyCurrentSpeaker() : nil
             onTranscript?(.meeting, finalSys, label, true)
@@ -531,6 +755,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
         streamOutput = nil
         recognizer = nil
+        usingNeuralSpeechAnalyzer = false
         onAudioLevel?(.you, 0)
         onAudioLevel?(.meeting, 0)
     }
@@ -539,14 +764,24 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         isActivelyRecording = false
         rotationTask?.cancel()
         rotationTask = nil
-        silenceMonitorTask?.cancel()
-        silenceMonitorTask = nil
+        healthMonitorTask?.cancel()
+        healthMonitorTask = nil
+        localeDownloadTask?.cancel()
+        localeDownloadTask = nil
+        micRebuildWorkItem?.cancel()
+        micRebuildWorkItem = nil
+        systemRebuildWorkItem?.cancel()
+        systemRebuildWorkItem = nil
 
-        audioEngine?.inputNode.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
+        removeMicObservers()
+        teardownMicEngine()
 
         requestLock.lock()
+        let yn = youSpeechSession
+        let mn = meetingSpeechSession
+        youSpeechSession = nil
+        meetingSpeechSession = nil
+
         micRequest?.endAudio()
         micRequest = nil
         micTask?.cancel()
@@ -556,8 +791,11 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         systemRequest = nil
         systemTask?.cancel()
         systemTask = nil
-        streamOutput?.updateRequest(nil)
+        streamOutput?.updateSpeechTargets(legacyRequest: nil, neuralSession: nil)
         requestLock.unlock()
+
+        yn?.cancel()
+        mn?.cancel()
 
         // Synchronous so quitting the app never leaves a tap or aggregate device behind.
         systemTap?.stop()
@@ -569,37 +807,40 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         streamOutput = nil
         systemStartedAt = 0
         recognizer = nil
+        usingNeuralSpeechAnalyzer = false
         onAudioLevel?(.you, 0)
         onAudioLevel?(.meeting, 0)
     }
 
-    /// Seamlessly rotates SFSpeechRecognitionTask every 50 seconds so 1-hour+ meetings never hit Apple's ~60s task limit.
+    // MARK: - Legacy Fallback Rotation & Health Monitor
+
     private func startRecognitionRotationLoop() {
         rotationTask?.cancel()
         rotationTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 50_000_000_000)
-                guard !Task.isCancelled, let self, self.isActivelyRecording else { break }
-                self.rotateRecognitionRequests()
+                guard !Task.isCancelled, let self, self.isActivelyRecording, !self.usingNeuralSpeechAnalyzer else { break }
+                self.rotateLegacyRecognitionRequests()
             }
         }
     }
 
-    /// Splits remote `Meeting` speech into clean timestamped turns whenever there is a ~2s silence pause.
-    private func startSilenceTurnSplitterLoop() {
-        silenceMonitorTask?.cancel()
-        silenceMonitorTask = Task { [weak self] in
+    private func startSystemHealthAndTurnMonitorLoop() {
+        healthMonitorTask?.cancel()
+        healthMonitorTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 700_000_000)
                 guard !Task.isCancelled, let self, self.isActivelyRecording else { break }
-                self.flushSystemTurnIfSilent()
+                if !self.usingNeuralSpeechAnalyzer {
+                    self.flushLegacySystemTurnIfSilent()
+                }
                 self.evaluateSystemHealth()
             }
         }
     }
 
-    private func flushSystemTurnIfSilent() {
-        guard isActivelyRecording, let recognizer else { return }
+    private func flushLegacySystemTurnIfSilent() {
+        guard isActivelyRecording, !usingNeuralSpeechAnalyzer, let recognizer else { return }
         let now = Date().timeIntervalSinceReferenceDate
         requestLock.lock()
         let shouldFlush = !lastSystemText.isEmpty && lastSystemSpeechAt > 0 && (now - lastSystemSpeechAt) >= 2.0
@@ -615,7 +856,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         systemTask?.cancel()
         let freshSys = makeSpeechRequest(recognizer: recognizer)
         systemRequest = freshSys
-        output.updateRequest(freshSys)
+        output.updateSpeechTargets(legacyRequest: freshSys, neuralSession: nil)
         systemTask = makeRecognitionTask(recognizer: recognizer, request: freshSys, speaker: .meeting)
         requestLock.unlock()
 
@@ -623,13 +864,12 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         onTranscript?(.meeting, flushed, speakerLabel, true)
     }
 
-    private func rotateRecognitionRequests() {
-        guard isActivelyRecording, let recognizer else { return }
+    private func rotateLegacyRecognitionRequests() {
+        guard isActivelyRecording, !usingNeuralSpeechAnalyzer, let recognizer else { return }
         requestLock.lock()
         var flushedMic: String?
         var flushedSys: String?
 
-        // Flush & rotate Mic recognizer without stopping AVAudioEngine
         if audioEngine != nil {
             if !lastMicText.isEmpty {
                 flushedMic = lastMicText
@@ -642,7 +882,6 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             micTask = makeRecognitionTask(recognizer: recognizer, request: freshMic, speaker: .you)
         }
 
-        // Flush & rotate System Audio recognizer without stopping the capture source
         if systemSourceActive, let output = streamOutput {
             if !lastSystemText.isEmpty {
                 flushedSys = lastSystemText
@@ -654,7 +893,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             systemTask?.cancel()
             let freshSys = makeSpeechRequest(recognizer: recognizer)
             systemRequest = freshSys
-            output.updateRequest(freshSys)
+            output.updateSpeechTargets(legacyRequest: freshSys, neuralSession: nil)
             systemTask = makeRecognitionTask(recognizer: recognizer, request: freshSys, speaker: .meeting)
         }
         requestLock.unlock()
@@ -677,8 +916,6 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         return request
     }
 
-    /// Energy-gated echo check: while the system stream has voice activity, mic text that resembles the
-    /// concurrent remote transcript is treated as speaker bleed (lower overlap bar than the text-only filter).
     private func isMicEchoOfSystem(_ micText: String) -> Bool {
         let now = Date().timeIntervalSinceReferenceDate
         let candidates: [String] = requestLock.withLock {
@@ -718,96 +955,231 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
                     self.onTranscript?(speaker, text, label, result.isFinal)
                 }
             }
-            // If offline on-device model failed (e.g. locale asset not downloaded yet), retry cleanly with Apple Speech fallback!
-            if let error, self.isActivelyRecording {
+            if let error, self.isActivelyRecording, !self.usingNeuralSpeechAnalyzer {
                 let nsErr = error as NSError
-                // Ignore benign cancellation errors when rotating/stopping
                 guard nsErr.code != 216 && nsErr.code != 209 else { return }
                 if self.preferOnDeviceRecognition && !self.didFallbackFromOnDevice {
                     self.didFallbackFromOnDevice = true
                     self.preferOnDeviceRecognition = false
                     self.onStatus?("Switched to Apple Speech Recognition (offline locale model not downloaded)…")
-                    self.rotateRecognitionRequests()
+                    self.rotateLegacyRecognitionRequests()
                 }
             }
         }
     }
 
-    private func startMicrophoneRecognition(recognizer: SFSpeechRecognizer) -> Bool {
+    // MARK: - Microphone Capture (Passive HAL Tap + Hardware Rate Sync + Hot-Swap Rebuild)
+
+    private func startMicrophoneCapture() -> Bool {
+        teardownMicEngine()
+
         let engine = AVAudioEngine()
-        let request = makeSpeechRequest(recognizer: recognizer)
-
         let inputNode = engine.inputNode
-        // IMPORTANT: Do NOT call `inputNode.setVoiceProcessingEnabled(true)` here!
-        // On macOS, enabling Apple's VoiceProcessingIO (VPIO) AudioUnit on a passive transcriber:
-        //   1. Automatically ducks all other app/speaker audio (Google Meet, Zoom, Teams) via VPIO ducking.
-        //   2. Competes with the meeting app's own WebRTC AEC/AGC on the shared mic, degrading outgoing voice quality
-        //      and forcing Bluetooth/AirPods into degraded HFP/SCO mode.
-        // Keeping AVAudioEngine in pure passive read-only HAL tap mode preserves 100% untouched call audio,
-        // while Vela's software echo-bleed filter (`isLikelyEchoBleed`) handles laptop speaker bleed cleanly.
-        let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 && format.channelCount > 0 else { return false }
+        // Do NOT enable VoiceProcessingIO (`setVoiceProcessingEnabled(true)`): on macOS it ducks Zoom / Meet audio
+        // and forces Bluetooth headsets into degraded SCO mode. Speaker echo is stripped via `MeetingEchoCoordinator`.
+        if let au = inputNode.audioUnit {
+            Self.matchInputUnitSampleRate(au)
+        }
 
+        let hwFormat = inputNode.inputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 else { return false }
+
+        var legacyReq: SFSpeechAudioBufferRecognitionRequest?
         requestLock.lock()
-        self.micRequest = request
+        micGeneration += 1
+        let generation = micGeneration
+        let isNeural = usingNeuralSpeechAnalyzer
+        let activeRecognizer = recognizer
+        if !isNeural, let activeRecognizer {
+            let req = makeSpeechRequest(recognizer: activeRecognizer)
+            self.micRequest = req
+            legacyReq = req
+        }
         requestLock.unlock()
 
-        // Append synchronously inside tap before CoreAudio recycles the PCM buffer!
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let clock = self.hostClock
+        Self.installNonisolatedMicTap(on: inputNode, sampleRate: hwFormat.sampleRate) { [weak self] monoBuffer, hostTime in
             guard let self else { return }
-            self.requestLock.lock()
-            let activeReq = self.micRequest
-            self.requestLock.unlock()
-            activeReq?.append(buffer)
-
-            // Emit throttled RMS level (~12 fps) for live audio meter
-            let now = Date().timeIntervalSinceReferenceDate
-            if now - self.lastLevelEmitTime >= 0.08 {
-                self.lastLevelEmitTime = now
-                let level = Self.computeRMSLevel(from: buffer)
-                self.onAudioLevel?(.you, level)
-            }
+            let ms = clock.ms(for: hostTime)
+            self.ingestMicMonoBuffer(monoBuffer, atMs: ms, generation: generation)
         }
 
         do {
             engine.prepare()
             try engine.start()
         } catch {
+            inputNode.removeTap(onBus: 0)
             return false
         }
 
         self.audioEngine = engine
-        self.micTask = makeRecognitionTask(recognizer: recognizer, request: request, speaker: .you)
+        if let legacyReq, let activeRecognizer {
+            requestLock.withLock {
+                self.micTask = makeRecognitionTask(recognizer: activeRecognizer, request: legacyReq, speaker: .you)
+            }
+        }
+
+        if micConfigObserver == nil {
+            micConfigObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: nil,
+                queue: nil
+            ) { [weak self] notification in
+                guard let self, (notification.object as? AVAudioEngine) === self.audioEngine else { return }
+                self.scheduleMicRebuild()
+            }
+        }
         return true
     }
 
-    static func computeRMS(from buffer: AVAudioPCMBuffer) -> Float {
-        guard let channelData = buffer.floatChannelData?[0] else { return 0 }
-        let frameCount = Int(buffer.frameLength)
-        guard frameCount > 0 else { return 0 }
-        var sumSquares: Float = 0
-        for i in 0..<frameCount {
-            let sample = channelData[i]
-            sumSquares += sample * sample
+    private func ingestMicMonoBuffer(_ monoBuffer: AVAudioPCMBuffer, atMs ms: Double, generation: Int) {
+        let (neural, legacyReq, valid): (MeetingTrackSpeechSession?, SFSpeechAudioBufferRecognitionRequest?, Bool) = requestLock.withLock {
+            guard isActivelyRecording, generation == micGeneration else { return (nil, nil, false) }
+            return (youSpeechSession, micRequest, true)
         }
-        return sqrt(sumSquares / Float(frameCount))
+        guard valid else { return }
+
+        let rms = MeetingAudioBufferMath.computeRMS(from: monoBuffer)
+        let durationMs = Double(monoBuffer.frameLength) / monoBuffer.format.sampleRate * 1000.0
+        echoCoordinator.ingestEnvelope(isMic: true, rms: rms, startMs: ms, durationMs: durationMs)
+
+        if let neural {
+            neural.feed(monoBuffer, atMs: ms)
+        } else {
+            legacyReq?.append(monoBuffer)
+        }
+
+        let now = Date().timeIntervalSinceReferenceDate
+        if now - lastMicLevelEmitTime >= 0.08 {
+            lastMicLevelEmitTime = now
+            onAudioLevel?(.you, Self.normalizeRMSLevel(rms))
+        }
+    }
+
+    private func scheduleMicRebuild() {
+        audioQueue.async { [weak self] in
+            guard let self, self.isActivelyRecording else { return }
+            self.micRebuildWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, self.isActivelyRecording else { return }
+                _ = self.startMicrophoneCapture()
+            }
+            self.micRebuildWorkItem = item
+            self.audioQueue.asyncAfter(deadline: .now() + 0.3, execute: item)
+        }
+    }
+
+    private func installDefaultInputDeviceObserver() {
+        guard defaultInputListenerBlock == nil else { return }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.scheduleMicRebuild()
+        }
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block) == noErr {
+            defaultInputListenerBlock = block
+        }
+    }
+
+    private func removeMicObservers() {
+        if let obs = micConfigObserver {
+            NotificationCenter.default.removeObserver(obs)
+            micConfigObserver = nil
+        }
+        if let block = defaultInputListenerBlock {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block)
+            defaultInputListenerBlock = nil
+        }
+    }
+
+    private func teardownMicEngine() {
+        requestLock.withLock { micGeneration += 1 }
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            audioEngine = nil
+        }
+    }
+
+    /// Aligns the input AudioUnit's client sample rate with the hardware input rate so interfaces at 44.1 / 96 kHz
+    /// or Bluetooth headsets at 16 kHz never fail `engine.start()` with `-10868`.
+    private nonisolated static func matchInputUnitSampleRate(_ au: AudioUnit) {
+        var hw = AudioStreamBasicDescription()
+        var client = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioUnitGetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &hw, &size) == noErr,
+              hw.mSampleRate > 0 else { return }
+        size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioUnitGetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &client, &size) == noErr,
+              client.mSampleRate != hw.mSampleRate else { return }
+        client.mSampleRate = hw.mSampleRate
+        _ = AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &client, size)
+    }
+
+    /// Strictly `nonisolated` tap installer with `format: nil` so switching headsets never crashes on format mismatch
+    /// or Swift 6 `@MainActor` queue assertions.
+    private nonisolated static func installNonisolatedMicTap(
+        on inputNode: AVAudioInputNode,
+        sampleRate: Double,
+        handler: @escaping @Sendable (AVAudioPCMBuffer, UInt64?) -> Void
+    ) {
+        let bufferSize = AVAudioFrameCount(max(512, Int(sampleRate / 10.0)))
+        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { buffer, time in
+            guard let mono = MeetingAudioBufferMath.toNonInterleavedMono(buffer, firstChannelOnly: true) else { return }
+            let hostTime: UInt64? = time.isHostTimeValid ? time.hostTime : nil
+            handler(mono, hostTime)
+        }
+    }
+
+    static func computeRMS(from buffer: AVAudioPCMBuffer) -> Float {
+        MeetingAudioBufferMath.computeRMS(from: buffer)
     }
 
     static func computeRMSLevel(from buffer: AVAudioPCMBuffer) -> Double {
-        // Normalize typical speech RMS (0.005..0.15) into 0.0..1.0
-        min(1.0, max(0.0, Double(computeRMS(from: buffer)) * 8.0))
+        normalizeRMSLevel(computeRMS(from: buffer))
     }
 
-    private func startSystemAudioRecognition(recognizer: SFSpeechRecognizer) async -> Bool {
-        signalState.reset()
-        let request = makeSpeechRequest(recognizer: recognizer)
-        let output = makeSystemOutput(request: request)
+    private static func normalizeRMSLevel(_ rms: Float) -> Double {
+        min(1.0, max(0.0, Double(rms) * 8.0))
+    }
 
-        // Primary path: Core Audio process tap. First start triggers macOS's "System Audio Recording" prompt.
-        let tap = SystemAudioTap { [output] buffer in output.ingest(buffer) }
+    // MARK: - System Audio Capture (CoreAudio Tap + Mid-Call Rebuild + ScreenCaptureKit Fallback)
+
+    private func startSystemAudioCapture(resetSignalState: Bool) async -> Bool {
+        if resetSignalState {
+            signalState.reset()
+        }
+
+        let (neuralSession, activeRecognizer, isNeural): (MeetingTrackSpeechSession?, SFSpeechRecognizer?, Bool) = requestLock.withLock {
+            (meetingSpeechSession, recognizer, usingNeuralSpeechAnalyzer)
+        }
+
+        let legacyRequest: SFSpeechAudioBufferRecognitionRequest? = (!isNeural && activeRecognizer != nil)
+            ? makeSpeechRequest(recognizer: activeRecognizer!)
+            : nil
+
+        let output = makeSystemOutput(legacyRequest: legacyRequest, neuralSession: neuralSession)
+
+        // Primary path: Core Audio process tap (`SystemAudioTap` outputs owned non-interleaved Float32 mono buffers).
+        let tap = SystemAudioTap(
+            onConfigurationChanged: { [weak self] in
+                self?.scheduleSystemTapRebuild()
+            },
+            onBuffer: { [output] monoBuffer, hostTime in
+                output.ingest(monoBuffer, hostTime: hostTime)
+            }
+        )
         do {
             try tap.start()
-            adoptSystemSource(output: output, request: request, recognizer: recognizer)
+            adoptSystemSource(output: output, legacyRequest: legacyRequest, recognizer: activeRecognizer, resetClock: resetSignalState)
             self.systemTap = tap
             return true
         } catch {
@@ -815,7 +1187,6 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         }
 
         // Fallback only when the tap API itself fails: ScreenCaptureKit, which needs Screen Recording.
-        // Preflight never prompts; the user's explicit "Grant" click calls CGRequestScreenCaptureAccess().
         guard CGPreflightScreenCaptureAccess() else {
             reportHealth(.unavailable(needsScreenCapture: true))
             return false
@@ -835,7 +1206,6 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             config.excludesCurrentProcessAudio = true
             config.sampleRate = 48_000
             config.channelCount = 2
-            // Minimal video frame size (audio-only capture still requires valid non-zero dimensions on macOS)
             config.width = 2
             config.height = 2
             config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
@@ -845,7 +1215,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             try await stream.startCapture()
 
             self.scStream = stream
-            adoptSystemSource(output: output, request: request, recognizer: recognizer)
+            adoptSystemSource(output: output, legacyRequest: legacyRequest, recognizer: activeRecognizer, resetClock: resetSignalState)
             return true
         } catch {
             reportHealth(.unavailable(needsScreenCapture: false))
@@ -853,10 +1223,50 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         }
     }
 
-    private func makeSystemOutput(request: SFSpeechAudioBufferRecognitionRequest) -> SystemAudioStreamOutput {
-        SystemAudioStreamOutput(
-            request: request,
+    /// Rebuilds the CoreAudio tap seamlessly when the user switches between MacBook speakers and earphones/AirPods
+    /// or when Bluetooth hands-free toggles between 48 kHz and 16 kHz mid-call.
+    private func scheduleSystemTapRebuild() {
+        audioQueue.async { [weak self] in
+            guard let self, self.isActivelyRecording else { return }
+            self.systemRebuildWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, self.isActivelyRecording, let output = self.streamOutput else { return }
+                self.systemTap?.stop()
+                self.systemTap = nil
+                let freshTap = SystemAudioTap(
+                    onConfigurationChanged: { [weak self] in
+                        self?.scheduleSystemTapRebuild()
+                    },
+                    onBuffer: { [output] monoBuffer, hostTime in
+                        output.ingest(monoBuffer, hostTime: hostTime)
+                    }
+                )
+                do {
+                    try freshTap.start()
+                    self.systemTap = freshTap
+                } catch {
+                    freshTap.stop()
+                }
+            }
+            self.systemRebuildWorkItem = item
+            self.audioQueue.asyncAfter(deadline: .now() + 0.3, execute: item)
+        }
+    }
+
+    private func makeSystemOutput(
+        legacyRequest: SFSpeechAudioBufferRecognitionRequest?,
+        neuralSession: MeetingTrackSpeechSession?
+    ) -> SystemAudioStreamOutput {
+        let clock = self.hostClock
+        let echo = self.echoCoordinator
+        return SystemAudioStreamOutput(
+            legacyRequest: legacyRequest,
+            neuralSession: neuralSession,
+            hostClock: clock,
             signal: signalState,
+            onEnvelope: { rms, startMs, durationMs in
+                echo.ingestEnvelope(isMic: false, rms: rms, startMs: startMs, durationMs: durationMs)
+            },
             onPCMBuffer: { [weak self] pcmBuffer in
                 guard let self, self.diarizationEnabled else { return }
                 self.diarizer.ingestAudioBuffer(pcmBuffer)
@@ -869,14 +1279,21 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
 
     private func adoptSystemSource(
         output: SystemAudioStreamOutput,
-        request: SFSpeechAudioBufferRecognitionRequest,
-        recognizer: SFSpeechRecognizer
+        legacyRequest: SFSpeechAudioBufferRecognitionRequest?,
+        recognizer: SFSpeechRecognizer?,
+        resetClock: Bool
     ) {
-        streamOutput = output
-        systemRequest = request
-        systemTask = makeRecognitionTask(recognizer: recognizer, request: request, speaker: .meeting)
-        systemStartedAt = Date().timeIntervalSinceReferenceDate
-        reportHealth(.starting)
+        requestLock.withLock {
+            streamOutput = output
+            systemRequest = legacyRequest
+            if let legacyRequest, let recognizer {
+                systemTask = makeRecognitionTask(recognizer: recognizer, request: legacyRequest, speaker: .meeting)
+            }
+        }
+        if resetClock {
+            systemStartedAt = Date().timeIntervalSinceReferenceDate
+            reportHealth(.starting)
+        }
     }
 
     // MARK: - Apple Notes Export & Local Markdown Backup
@@ -910,10 +1327,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
             participants: participants
         )
 
-        // 1. Always write a local Markdown backup in ~/Library/Application Support/Vela/meetings/
         let backupURL = Self.writeLocalBackup(title: summaryResult.title, date: date, markdown: markdown)
-
-        // 2. Save directly to Apple Notes via osascript
         let notesResult = await Self.createAppleNote(folderName: folderName, htmlBody: html)
 
         return SavedMeetingNote(
@@ -929,7 +1343,7 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
         )
     }
 
-    /// Detects when laptop speakers leaked a remote `Meeting` sentence into the user's mic (`You`) within a 3s window.
+    /// Detects when laptop speakers leaked a remote `Meeting` sentence into the user's mic (`You`) within a 3.5s window.
     public static func isLikelyEchoBleed(
         youText: String,
         recentMeetingSegments: [MeetingTranscriptSegment],
@@ -1103,6 +1517,317 @@ public final class MeetingTranscriberService: NSObject, @unchecked Sendable {
     }
 }
 
+// MARK: - Shared Monotonic Host Clock & Thread-Safe Echo Coordinator
+
+private struct MeetingHostClock: Sendable {
+    private static let msPerTick: Double = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return Double(info.numer) / Double(info.denom) / 1_000_000.0
+    }()
+
+    let startedHost: UInt64
+
+    init(startedHost: UInt64 = mach_absolute_time()) {
+        self.startedHost = startedHost
+    }
+
+    func ms(for hostTime: UInt64?) -> Double {
+        let tick = hostTime ?? mach_absolute_time()
+        guard tick >= startedHost else { return 0 }
+        return Double(tick - startedHost) * Self.msPerTick
+    }
+}
+
+private final class MeetingEchoCoordinator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tracker = AcousticEchoTracker()
+    private var committedRemote: [TimedTranscriptSegment] = []
+    private var volatileRemote: TimedTranscriptSegment?
+
+    func reset() {
+        lock.withLock {
+            tracker.reset()
+            committedRemote.removeAll(keepingCapacity: true)
+            volatileRemote = nil
+        }
+    }
+
+    func ingestEnvelope(isMic: Bool, rms: Float, startMs: Double, durationMs: Double) {
+        lock.withLock {
+            tracker.ingest(isMic: isMic, rms: rms, startMs: startMs, durationMs: durationMs)
+        }
+    }
+
+    func recordRemoteSegment(_ segment: TimedTranscriptSegment, isFinal: Bool) {
+        lock.withLock {
+            if isFinal {
+                volatileRemote = nil
+                committedRemote.append(segment)
+                let cutoff = segment.endMs - 16_000.0
+                committedRemote.removeAll { $0.endMs < cutoff }
+            } else {
+                volatileRemote = segment
+            }
+        }
+    }
+
+    func filterMicSegment(_ micSegment: TimedTranscriptSegment, systemVoiceActive: Bool) -> String? {
+        let (remotes, hasEcho, span): ([TimedTranscriptSegment], Bool, (themActive: Bool, userLouderThanBleed: Bool)) = lock.withLock {
+            let cutoff = micSegment.startMs - 14_000.0
+            committedRemote.removeAll { $0.endMs < cutoff }
+            let all = committedRemote + (volatileRemote.map { [$0] } ?? [])
+            let echo = tracker.hasSpeakerEcho
+            let assessment = tracker.spanAssessment(startMs: micSegment.startMs, endMs: micSegment.endMs)
+            return (all, echo, assessment)
+        }
+
+        return MeetingEchoGate.filterMicTranscript(
+            micText: micSegment.text,
+            micStartMs: micSegment.startMs,
+            micEndMs: micSegment.endMs,
+            micWords: micSegment.words,
+            remoteSegments: remotes,
+            speakerEchoDetected: hasEcho || systemVoiceActive,
+            themActiveInSpan: span.themActive || systemVoiceActive,
+            userLouderThanBleed: span.userLouderThanBleed
+        )
+    }
+}
+
+// MARK: - Per-Track macOS 26 Neural SpeechAnalyzer Session (Modeled on Yogurt's `LiveSpeech`)
+
+private final class MeetingTrackSpeechSession: @unchecked Sendable {
+    static let maxRestarts = 5
+    private static let mono16Format = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: 16_000,
+        channels: 1,
+        interleaved: false
+    )!
+
+    private let speaker: MeetingSpeaker
+    private let locale: Locale
+    private let onSegment: @Sendable (TimedTranscriptSegment, Bool) -> Void
+
+    private let lock = NSLock()
+    private var analyzer: SpeechAnalyzer?
+    private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var analyzerFormat: AVAudioFormat?
+    private var toMono16Converter: AVAudioConverter?
+    private var sourceSampleRate: Double = 0
+    private var toAnalyzerConverter: AVAudioConverter?
+    private var clock = SpeechClock(rate: 16_000)
+    private var resultsTask: Task<Void, Never>?
+    private var started = false
+    private var finishing = false
+    private var restarts = 0
+
+    init(
+        speaker: MeetingSpeaker,
+        locale: Locale,
+        onSegment: @escaping @Sendable (TimedTranscriptSegment, Bool) -> Void
+    ) {
+        self.speaker = speaker
+        self.locale = locale
+        self.onSegment = onSegment
+    }
+
+    func start() async -> Bool {
+        let transcriber = SpeechTranscriber(
+            locale: locale,
+            transcriptionOptions: [],
+            reportingOptions: [.volatileResults],
+            attributeOptions: [.audioTimeRange]
+        )
+        let newAnalyzer = SpeechAnalyzer(modules: [transcriber])
+        guard let bestFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            return false
+        }
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        let callback = self.onSegment
+
+        let readerTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                for try await result in transcriber.results {
+                    guard !Task.isCancelled else { break }
+                    let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { continue }
+                    let startMs = CMTimeGetSeconds(result.range.start) * 1000.0
+                    let endMs = CMTimeGetSeconds(CMTimeRangeGetEnd(result.range)) * 1000.0
+                    var words: [TimedTranscriptWord] = []
+                    for run in result.text.runs {
+                        guard let tr = run.audioTimeRange else { continue }
+                        let w = String(result.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !w.isEmpty else { continue }
+                        words.append(TimedTranscriptWord(
+                            text: w,
+                            startMs: CMTimeGetSeconds(tr.start) * 1000.0,
+                            endMs: CMTimeGetSeconds(CMTimeRangeGetEnd(tr)) * 1000.0
+                        ))
+                    }
+                    callback(TimedTranscriptSegment(text: text, startMs: startMs, endMs: endMs, words: words), result.isFinal)
+                }
+            } catch {
+                await self?.restartAfterUnexpectedStop()
+            }
+        }
+
+        do {
+            try await newAnalyzer.prepareToAnalyze(in: bestFormat)
+            try await newAnalyzer.start(inputSequence: stream)
+        } catch {
+            continuation.finish()
+            readerTask.cancel()
+            return false
+        }
+
+        let cancelledMeanwhile: Bool = lock.withLock {
+            if finishing { return true }
+            self.analyzer = newAnalyzer
+            self.inputContinuation = continuation
+            self.analyzerFormat = bestFormat
+            self.toAnalyzerConverter = (bestFormat == Self.mono16Format)
+                ? nil
+                : AVAudioConverter(from: Self.mono16Format, to: bestFormat)
+            self.clock = SpeechClock(rate: bestFormat.sampleRate)
+            self.resultsTask = readerTask
+            self.started = true
+            return false
+        }
+
+        if cancelledMeanwhile {
+            continuation.finish()
+            readerTask.cancel()
+            await newAnalyzer.cancelAndFinishNow()
+            return false
+        }
+        return true
+    }
+
+    private func restartAfterUnexpectedStop() async {
+        let shouldRestart: Bool = lock.withLock {
+            guard !finishing, restarts < Self.maxRestarts else { return false }
+            restarts += 1
+            started = false
+            inputContinuation?.finish()
+            inputContinuation = nil
+            return true
+        }
+        guard shouldRestart else { return }
+        _ = await start()
+    }
+
+    /// Feeds an owned non-interleaved Float32 1-channel mono PCM buffer at meeting timestamp `ms`.
+    func feed(_ monoBuffer: AVAudioPCMBuffer, atMs ms: Double) {
+        lock.withLock {
+            guard started, !finishing, let targetFormat = analyzerFormat, monoBuffer.frameLength > 0 else { return }
+
+            let pcm16: AVAudioPCMBuffer
+            if monoBuffer.format.sampleRate == 16_000
+                && monoBuffer.format.commonFormat == .pcmFormatFloat32
+                && monoBuffer.format.channelCount == 1
+                && !monoBuffer.format.isInterleaved {
+                pcm16 = monoBuffer
+            } else {
+                if monoBuffer.format.sampleRate != sourceSampleRate || toMono16Converter == nil {
+                    sourceSampleRate = monoBuffer.format.sampleRate
+                    toMono16Converter = AVAudioConverter(from: monoBuffer.format, to: Self.mono16Format)
+                }
+                guard let conv16 = toMono16Converter,
+                      let converted16 = Self.convertBuffer(conv16, monoBuffer) else {
+                    return
+                }
+                pcm16 = converted16
+            }
+
+            let finalBuffer: AVAudioPCMBuffer
+            if targetFormat.sampleRate == 16_000
+                && targetFormat.commonFormat == .pcmFormatFloat32
+                && targetFormat.channelCount == 1
+                && !targetFormat.isInterleaved {
+                finalBuffer = pcm16
+            } else {
+                guard let convTarget = toAnalyzerConverter,
+                      let convertedTarget = Self.convertBuffer(convTarget, pcm16) else {
+                    return
+                }
+                finalBuffer = convertedTarget
+            }
+
+            guard finalBuffer.frameLength > 0 else { return }
+            let startFrame = clock.place(atMs: ms, frames: Int(finalBuffer.frameLength))
+            let startTime = CMTime(value: startFrame, timescale: CMTimeScale(targetFormat.sampleRate))
+            inputContinuation?.yield(AnalyzerInput(buffer: finalBuffer, bufferStartTime: startTime))
+        }
+    }
+
+    func finish() async {
+        let (cont, an, task): (AsyncStream<AnalyzerInput>.Continuation?, SpeechAnalyzer?, Task<Void, Never>?) = lock.withLock {
+            finishing = true
+            started = false
+            let c = inputContinuation
+            let a = analyzer
+            let t = resultsTask
+            inputContinuation = nil
+            analyzer = nil
+            resultsTask = nil
+            return (c, a, t)
+        }
+        cont?.finish()
+        try? await an?.finalizeAndFinishThroughEndOfInput()
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        task?.cancel()
+    }
+
+    func cancel() {
+        let (cont, an, task): (AsyncStream<AnalyzerInput>.Continuation?, SpeechAnalyzer?, Task<Void, Never>?) = lock.withLock {
+            finishing = true
+            started = false
+            let c = inputContinuation
+            let a = analyzer
+            let t = resultsTask
+            inputContinuation = nil
+            analyzer = nil
+            resultsTask = nil
+            return (c, a, t)
+        }
+        cont?.finish()
+        task?.cancel()
+        if let an {
+            Task.detached(priority: .utility) {
+                await an.cancelAndFinishNow()
+            }
+        }
+    }
+
+    private static func convertBuffer(_ converter: AVAudioConverter, _ input: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let ratio = converter.outputFormat.sampleRate / max(1.0, input.format.sampleRate)
+        let capacity = AVAudioFrameCount(Double(input.frameLength) * ratio) + 256
+        guard let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else {
+            return nil
+        }
+        final class OnceBox: @unchecked Sendable {
+            var supplied = false
+            let buffer: AVAudioPCMBuffer
+            init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
+        }
+        let box = OnceBox(input)
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, outStatus in
+            if box.supplied {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            box.supplied = true
+            outStatus.pointee = .haveData
+            return box.buffer
+        }
+        guard status != .error, output.frameLength > 0 else { return nil }
+        return output
+    }
+}
+
 /// Thread-safe counters shared by the audio queue and the monitor loop: buffer count, whether any real
 /// audio has arrived, and system-stream voice activity for echo gating.
 private final class SystemSignalState: @unchecked Sendable {
@@ -1136,56 +1861,88 @@ private final class SystemSignalState: @unchecked Sendable {
     }
 }
 
-/// Receives system audio from either the Core Audio tap (`ingest`) or the ScreenCaptureKit fallback (`SCStreamOutput`).
+/// Receives system audio from either `SystemAudioTap` (`ingest`) or the `ScreenCaptureKit` fallback (`SCStreamOutput`),
+/// guaranteeing non-interleaved Float32 mono buffers for SpeechAnalyzer, SFSpeechRecognizer, diarization, and level meters.
 private final class SystemAudioStreamOutput: NSObject, SCStreamOutput, @unchecked Sendable {
     private let lock = NSLock()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var legacyRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var neuralSession: MeetingTrackSpeechSession?
+    private let hostClock: MeetingHostClock
     private let signal: SystemSignalState
+    private let onEnvelope: @Sendable (Float, Double, Double) -> Void
     private let onPCMBuffer: @Sendable (AVAudioPCMBuffer) -> Void
     private let onLevel: @Sendable (Double) -> Void
     private var lastLevelEmitTime: TimeInterval = 0
 
     init(
-        request: SFSpeechAudioBufferRecognitionRequest,
+        legacyRequest: SFSpeechAudioBufferRecognitionRequest?,
+        neuralSession: MeetingTrackSpeechSession?,
+        hostClock: MeetingHostClock,
         signal: SystemSignalState,
+        onEnvelope: @escaping @Sendable (Float, Double, Double) -> Void,
         onPCMBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
         onLevel: @escaping @Sendable (Double) -> Void
     ) {
-        self.request = request
+        self.legacyRequest = legacyRequest
+        self.neuralSession = neuralSession
+        self.hostClock = hostClock
         self.signal = signal
+        self.onEnvelope = onEnvelope
         self.onPCMBuffer = onPCMBuffer
         self.onLevel = onLevel
     }
 
-    func updateRequest(_ newRequest: SFSpeechAudioBufferRecognitionRequest?) {
+    func updateSpeechTargets(
+        legacyRequest: SFSpeechAudioBufferRecognitionRequest?,
+        neuralSession: MeetingTrackSpeechSession?
+    ) {
         lock.withLock {
-            self.request = newRequest
+            self.legacyRequest = legacyRequest
+            self.neuralSession = neuralSession
         }
     }
 
-    func ingest(_ pcmBuffer: AVAudioPCMBuffer) {
+    func ingest(_ pcmBuffer: AVAudioPCMBuffer, hostTime: UInt64? = nil) {
+        guard let mono = (!pcmBuffer.format.isInterleaved
+            && pcmBuffer.format.channelCount == 1
+            && pcmBuffer.format.commonFormat == .pcmFormatFloat32)
+            ? pcmBuffer
+            : MeetingAudioBufferMath.toNonInterleavedMono(pcmBuffer, firstChannelOnly: false) else {
+            return
+        }
+
         let now = Date().timeIntervalSinceReferenceDate
-        signal.ingest(rms: MeetingTranscriberService.computeRMS(from: pcmBuffer), at: now)
-        guard let activeRequest = lock.withLock({ self.request }) else { return }
-        activeRequest.append(pcmBuffer)
-        onPCMBuffer(pcmBuffer)
+        let rms = MeetingAudioBufferMath.computeRMS(from: mono)
+        signal.ingest(rms: rms, at: now)
+
+        let ms = hostClock.ms(for: hostTime)
+        let durationMs = Double(mono.frameLength) / mono.format.sampleRate * 1000.0
+        onEnvelope(rms, ms, durationMs)
+
+        let (activeNeural, activeLegacy) = lock.withLock { (self.neuralSession, self.legacyRequest) }
+        if let activeNeural {
+            activeNeural.feed(mono, atMs: ms)
+        } else {
+            activeLegacy?.append(mono)
+        }
+
+        onPCMBuffer(mono)
         if now - lastLevelEmitTime >= 0.08 {
             lastLevelEmitTime = now
-            onLevel(MeetingTranscriberService.computeRMSLevel(from: pcmBuffer))
+            onLevel(MeetingTranscriberService.computeRMSLevel(from: mono))
         }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio, sampleBuffer.isValid, CMSampleBufferDataIsReady(sampleBuffer) else { return }
-        // Convert ScreenCaptureKit CMSampleBuffer into a clean AVAudioPCMBuffer so SFSpeechRecognizer never silently drops frames
-        if let pcmBuffer = Self.makePCMBuffer(from: sampleBuffer) {
-            ingest(pcmBuffer)
-        } else if let activeRequest = lock.withLock({ self.request }) {
-            activeRequest.appendAudioSampleBuffer(sampleBuffer)
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let hostTime: UInt64? = pts.isValid ? AudioConvertNanosToHostTime(UInt64(max(0, CMTimeGetSeconds(pts)) * 1_000_000_000)) : nil
+        if let pcmBuffer = Self.makeMonoPCMBuffer(from: sampleBuffer) {
+            ingest(pcmBuffer, hostTime: hostTime)
         }
     }
 
-    private static func makePCMBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
+    private static func makeMonoPCMBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
         guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else {
             return nil
@@ -1195,18 +1952,19 @@ private final class SystemAudioStreamOutput: NSObject, SCStreamOutput, @unchecke
 
         let numSamples = CMSampleBufferGetNumSamples(sampleBuffer)
         guard numSamples > 0,
-              let pcmBuffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: AVAudioFrameCount(numSamples)) else {
+              let rawBuffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: AVAudioFrameCount(numSamples)) else {
             return nil
         }
-        pcmBuffer.frameLength = AVAudioFrameCount(numSamples)
+        rawBuffer.frameLength = AVAudioFrameCount(numSamples)
 
         let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
             sampleBuffer,
             at: 0,
             frameCount: Int32(numSamples),
-            into: pcmBuffer.mutableAudioBufferList
+            into: rawBuffer.mutableAudioBufferList
         )
-        return status == noErr ? pcmBuffer : nil
+        guard status == noErr else { return nil }
+        return MeetingAudioBufferMath.toNonInterleavedMono(rawBuffer, firstChannelOnly: false)
     }
 }
 
