@@ -22,6 +22,16 @@ public struct PowerState: Sendable, Equatable {
         }
         return false
     }
+
+    /// True ONLY when transitioning from battery power onto external AC power (physical charger plug-in).
+    /// Follow-up IOKit events ~2s later when USB-C PD / MagSafe finishes wattage negotiation (`isCharging: false -> true`
+    /// while `isPluggedIn` is already `true`) or Optimized Battery Charging pause/resume cycles return `false`,
+    /// preventing the full-notch green fill animation from playing twice on a single plug-in.
+    public static func shouldTriggerPlugInFill(previous: PowerState, current: PowerState) -> Bool {
+        let wasOnExternalPower = previous.isPluggedIn || previous.isCharging
+        let isNowOnExternalPower = current.isPluggedIn || current.isCharging
+        return !wasOnExternalPower && isNowOnExternalPower
+    }
 }
 
 /// Zero-polling, event-driven power monitor powered by IOKit (`IOPSNotificationCreateRunLoopSource`).
