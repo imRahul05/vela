@@ -7,12 +7,23 @@ import Observation
 public final class VelaStore {
     // MARK: - UI & Notch State
     public var displayMode: NotchDisplayMode = .collapsed {
-        didSet { if displayMode != oldValue { syncHubBluetooth() } }
+        didSet {
+            if displayMode != oldValue {
+                syncHubBluetooth()
+                syncBatteryMenuSampling()
+            }
+        }
     }
     public var selectedTab: HubTab = .activity
     public var isDoNotDisturb: Bool = false
     public var isNotchHidden: Bool = false
-    public var activeInlineDrawer: NotchInlineDrawer = .none
+    public var activeInlineDrawer: NotchInlineDrawer = .none {
+        didSet {
+            if activeInlineDrawer != oldValue {
+                syncBatteryMenuSampling()
+            }
+        }
+    }
     public var notchShapeStyle: NotchShapeStyle = .notch {
         didSet {
             UserDefaults.standard.set(notchShapeStyle.rawValue, forKey: "vela.notch.shapeStyle")
@@ -206,12 +217,26 @@ public final class VelaStore {
             applyStatsSamplingPlan()
         }
     }
-    /// Bluetooth device batteries shown as chips in the expanded hub header (read only while expanded, independent of the Stats plugin).
+    /// Mac & Bluetooth device batteries shown as chips in the expanded hub header (read only while expanded, independent of the Stats plugin).
     public var showHeaderBatteries: Bool = true {
-        didSet { UserDefaults.standard.set(showHeaderBatteries, forKey: "vela.header.deviceBatteries"); syncHubBluetooth() }
+        didSet {
+            UserDefaults.standard.set(showHeaderBatteries, forKey: "vela.header.deviceBatteries")
+            syncHubBluetooth()
+            syncBatteryMenuSampling()
+        }
+    }
+    /// Controls whether experimental / in-development plugins (such as Meeting Transcriber & Speaker Diarization) appear in the `+` Plugins drawer.
+    public var showExperimentalPlugins: Bool = false {
+        didSet {
+            UserDefaults.standard.set(showExperimentalPlugins, forKey: "vela.plugins.experimental")
+        }
     }
     public private(set) var hubBluetooth: [StatsBluetoothDevice] = []
     @ObservationIgnored private var hubBluetoothTask: Task<Void, Never>?
+    public private(set) var batteryMenuSnapshot: MacBatteryMenuSnapshot?
+    public private(set) var isSwitchingEnergyMode: Bool = false
+    public private(set) var batteryMenuErrorMessage: String?
+    @ObservationIgnored private var batteryMenuRefreshTask: Task<Void, Never>?
     public private(set) var publicIP: String?
     public private(set) var isFetchingPublicIP = false
     /// Stats cards currently scrolled into view (reported by the Stats tab). nil = not reported yet: sample every enabled card.
@@ -702,15 +727,26 @@ public final class VelaStore {
             guard !notifiedFailingPRKeys.contains(key) else { continue }
             notifiedFailingPRKeys.insert(key)
 
+            let summary = GitCIFailureSummary(
+                repoName: pr.repoName,
+                prNumber: pr.number,
+                prTitle: pr.title,
+                passedCount: pr.passedChecksCount,
+                totalCount: max(pr.totalChecksCount, 1),
+                failedCheckName: pr.failedCheckName,
+                failedCheckURL: pr.failedCheckURL,
+                failingPRCount: activeFailing.count
+            )
             let ciEvent = AgentEvent(
                 sessionId: "github-ci:\(key)",
                 adapterId: "github-ci",
                 sourceName: "GitHub CI",
                 status: .error,
-                title: "CI Failed · \(pr.repoName) #\(pr.number)",
-                message: pr.title,
-                actionURL: pr.url,
-                priority: .urgent
+                title: "#\(pr.number) \(pr.title)",
+                message: pr.failedCheckName ?? "Check failed on \(pr.repoName)",
+                actionURL: pr.failedCheckURL ?? pr.url,
+                priority: .urgent,
+                ciSummary: summary
             )
             await commitIngestedEvent(ciEvent)
         }
@@ -835,6 +871,111 @@ public final class VelaStore {
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
             }
         }
+    }
+
+    // MARK: - Hover-Expanded macOS Battery Menu & Significant Energy (0% CPU while collapsed)
+
+    private func syncBatteryMenuSampling() {
+        guard showHeaderBatteries, displayMode == .expandedHub else {
+            batteryMenuRefreshTask?.cancel()
+            batteryMenuRefreshTask = nil
+            batteryMenuErrorMessage = nil
+            return
+        }
+
+        // When the Battery drawer is actively open, refresh every 4s; when only the header chip is visible,
+        // perform a single detached snapshot read with zero ongoing timer.
+        batteryMenuRefreshTask?.cancel()
+        if activeInlineDrawer == .battery {
+            batteryMenuRefreshTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    if self?.isDisplayAsleep != true {
+                        let snap = await Task.detached(priority: .userInitiated) {
+                            MacBatteryMenuService.readSnapshot()
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        self?.batteryMenuSnapshot = snap
+                    }
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                }
+            }
+        } else {
+            batteryMenuRefreshTask = Task { [weak self] in
+                guard self?.isDisplayAsleep != true else { return }
+                let snap = await Task.detached(priority: .utility) {
+                    MacBatteryMenuService.readSnapshot()
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.batteryMenuSnapshot = snap
+            }
+        }
+    }
+
+    public func refreshBatteryMenuNow() {
+        Task { [weak self] in
+            let snap = await Task.detached(priority: .userInitiated) {
+                MacBatteryMenuService.readSnapshot()
+            }.value
+            self?.batteryMenuSnapshot = snap
+        }
+    }
+
+    public func selectMacEnergyMode(_ mode: MacEnergyMode) {
+        guard !isSwitchingEnergyMode else { return }
+        let onAC = batteryMenuSnapshot?.isPluggedIn ?? powerState.isPluggedIn
+        if batteryMenuSnapshot?.activeEnergyMode == mode { return }
+        isSwitchingEnergyMode = true
+        batteryMenuErrorMessage = nil
+
+        Task { [weak self] in
+            let result = await MacBatteryMenuService.setEnergyMode(mode, onAC: onAC)
+            let fresh = await Task.detached(priority: .userInitiated) {
+                MacBatteryMenuService.readSnapshot()
+            }.value
+            guard let self else { return }
+            self.isSwitchingEnergyMode = false
+            self.batteryMenuSnapshot = fresh
+            if !result.ok, let err = result.error {
+                self.batteryMenuErrorMessage = err
+            }
+        }
+    }
+
+    public func enableOneClickEnergyMode() {
+        guard !isSwitchingEnergyMode else { return }
+        isSwitchingEnergyMode = true
+        batteryMenuErrorMessage = nil
+
+        Task { [weak self] in
+            let result = await MacBatteryMenuService.enableOneClickEnergyModeSwitching()
+            let fresh = await Task.detached(priority: .userInitiated) {
+                MacBatteryMenuService.readSnapshot()
+            }.value
+            guard let self else { return }
+            self.isSwitchingEnergyMode = false
+            self.batteryMenuSnapshot = fresh
+            if !result.ok, let err = result.error {
+                self.batteryMenuErrorMessage = err
+            }
+        }
+    }
+
+    public func dimDisplayFromBatteryMenu() {
+        _ = MacBatteryMenuService.dimBuiltInDisplay(to: 0.72)
+        refreshBatteryMenuNow()
+    }
+
+    public func activateSignificantEnergyApp(bundleIdentifier: String, pid: pid_t) {
+        if let app = NSRunningApplication(processIdentifier: pid)
+            ?? NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleIdentifier }) {
+            app.activate()
+            collapse()
+        }
+    }
+
+    public func openSystemBatterySettings() {
+        NSWorkspace.shared.open(MacBatteryMenuService.batterySettingsURL)
+        collapse()
     }
 
     // MARK: - System Stats (opt-in plugin; timer exists only while something shows stats)
@@ -2379,6 +2520,9 @@ public final class VelaStore {
         self.hoverAction = NotchHoverAction.load(from: defaults)
         if defaults.object(forKey: "vela.header.deviceBatteries") != nil {
             self.showHeaderBatteries = defaults.bool(forKey: "vela.header.deviceBatteries")
+        }
+        if defaults.object(forKey: "vela.plugins.experimental") != nil {
+            self.showExperimentalPlugins = defaults.bool(forKey: "vela.plugins.experimental")
         }
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")

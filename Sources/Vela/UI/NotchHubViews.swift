@@ -7,6 +7,416 @@ extension BatteryLevel {
     var color: Color { Color(hex: self == .good ? "#34D399" : (self == .medium ? "#FBBF24" : "#F87171")) }
 }
 
+/// MacBook battery pill in the hover-expanded hub header; hover or click opens the native-style Battery popover drawer.
+struct HubMacBatteryChip: View {
+    let store: VelaStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoverOpenTask: Task<Void, Never>?
+
+    private var morphSpring: Animation { VelaMotion.morph(reduceMotion: reduceMotion) }
+
+    private var percent: Int? {
+        store.batteryMenuSnapshot?.percent ?? store.powerState.batteryLevel
+    }
+
+    private var isPluggedIn: Bool {
+        store.batteryMenuSnapshot?.isPluggedIn ?? store.powerState.isPluggedIn
+    }
+
+    private var isCharging: Bool {
+        store.batteryMenuSnapshot?.isCharging ?? store.powerState.isCharging
+    }
+
+    private var activeMode: MacEnergyMode {
+        store.batteryMenuSnapshot?.activeEnergyMode ?? .automatic
+    }
+
+    private var pillColor: Color {
+        let p = percent ?? 100
+        if isCharging || isPluggedIn {
+            return p >= 50 ? Color(hex: "#34D399") : Color(hex: "#FBBF24")
+        }
+        if p >= 50 { return Color(hex: "#34D399") }
+        if p > 20 { return Color(hex: "#FBBF24") }
+        return Color(hex: "#F87171")
+    }
+
+    private var symbolName: String {
+        let p = percent ?? 100
+        if isCharging || isPluggedIn {
+            return "battery.100percent.bolt"
+        }
+        if p >= 88 { return "battery.100percent" }
+        if p >= 62 { return "battery.75percent" }
+        if p >= 38 { return "battery.50percent" }
+        if p > 15 { return "battery.25percent" }
+        return "battery.0percent"
+    }
+
+    var body: some View {
+        if store.showHeaderBatteries,
+           let pct = percent,
+           store.batteryMenuSnapshot?.hasInternalBattery != false {
+            let isOpen = store.activeInlineDrawer == .battery
+            Button {
+                hoverOpenTask?.cancel()
+                withAnimation(morphSpring) {
+                    store.toggleInlineDrawer(.battery)
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: symbolName)
+                        .font(.system(size: 10.5))
+                    Text("\(pct)%")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(isOpen ? .white : pillColor)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2.5)
+                .background(
+                    (isOpen ? pillColor.opacity(0.28) : pillColor.opacity(0.14)),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(pillColor.opacity(isOpen ? 0.8 : 0.0), lineWidth: 0.75)
+                )
+                .fixedSize()
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                hoverOpenTask?.cancel()
+                guard hovering, store.activeInlineDrawer == .none else { return }
+                hoverOpenTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    guard !Task.isCancelled, store.displayMode == .expandedHub, store.activeInlineDrawer == .none else { return }
+                    withAnimation(morphSpring) {
+                        store.activeInlineDrawer = .battery
+                    }
+                }
+            }
+            .help("Battery (\(pct)%) · Energy Mode & Apps Using Significant Energy")
+            .velaA11y(label: "Mac Battery menu", value: "\(pct) percent")
+        }
+    }
+}
+
+/// Native macOS Battery menu replacement drawer inside the hover-expanded Notch:
+/// Power Source & Time Remaining, Energy Mode (Automatic / Low Power / High Power),
+/// Using Significant Energy (Display Brightness + real app icons), and Battery Settings.
+struct HubBatteryPopoverDrawer: View {
+    let store: VelaStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var morphSpring: Animation { VelaMotion.morph(reduceMotion: reduceMotion) }
+
+    private var snapshot: MacBatteryMenuSnapshot {
+        store.batteryMenuSnapshot ?? MacBatteryMenuSnapshot(
+            percent: store.powerState.batteryLevel ?? 100,
+            isPluggedIn: store.powerState.isPluggedIn,
+            isCharging: store.powerState.isCharging,
+            isCharged: (store.powerState.batteryLevel ?? 100) >= 100,
+            timeToFullMinutes: store.powerState.timeToFullMinutes
+        )
+    }
+
+    private func appIcon(bundleID: String, pid: pid_t) -> NSImage? {
+        if let running = NSRunningApplication(processIdentifier: pid), let icon = running.icon {
+            return icon
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func energyModePill(_ mode: MacEnergyMode, active: Bool) -> some View {
+        let activeTint: Color = {
+            switch mode {
+            case .highPower: return Color(hex: "#0A84FF")
+            case .lowPower: return Color(hex: "#F59E0B")
+            case .automatic: return Color(hex: "#34D399")
+            }
+        }()
+
+        Button {
+            store.selectMacEnergyMode(mode)
+        } label: {
+            HStack(spacing: 6) {
+                ZStack {
+                    Circle()
+                        .fill(active ? activeTint : Color.white.opacity(0.10))
+                        .frame(width: 20, height: 20)
+                    Image(systemName: mode.sfSymbol)
+                        .font(.system(size: mode == .highPower ? 8.5 : 9.5, weight: .bold))
+                        .foregroundStyle(active ? .white : .white.opacity(0.68))
+                }
+                Text(mode.title)
+                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? .white : .white.opacity(0.72))
+                    .lineLimit(1)
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 10)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .fill(active ? activeTint.opacity(0.20) : Color.white.opacity(0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .strokeBorder(active ? activeTint.opacity(0.68) : Color.white.opacity(0.08), lineWidth: 0.8)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isSwitchingEnergyMode)
+        .velaA11y(label: "Energy Mode \(mode.title)", selected: active)
+    }
+
+    @ViewBuilder
+    private func significantItemChip(_ item: SignificantEnergyItem) -> some View {
+        switch item.kind {
+        case .displayBrightness(let pct, _):
+            HStack(spacing: 6) {
+                Image(systemName: "sun.max.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#FBBF24"))
+                    .frame(width: 16, height: 16)
+                Text("Display Brightness")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+                Text("\(pct)%")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.45))
+                Spacer(minLength: 4)
+                Button {
+                    store.dimDisplayFromBatteryMenu()
+                } label: {
+                    Text("Dim")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#FBBF24"))
+                        .capsuleChip(Color(hex: "#FBBF24").opacity(0.15), h: 7, v: 2)
+                }
+                .buttonStyle(.plain)
+                .help("Dim built-in display to 72%")
+            }
+            .roundedFill(Color.white.opacity(0.045), radius: 7.5, h: 8, v: 4.5)
+
+        case .application(let bundleID, let pid):
+            Button {
+                store.activateSignificantEnergyApp(bundleIdentifier: bundleID, pid: pid)
+            } label: {
+                HStack(spacing: 6) {
+                    if let nsIcon = appIcon(bundleID: bundleID, pid: pid) {
+                        Image(nsImage: nsIcon)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 16, height: 16)
+                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    } else {
+                        Image(systemName: "app.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 16, height: 16)
+                    }
+                    Text(item.title)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.up.forward")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.32))
+                }
+                .roundedFill(Color.white.opacity(0.045), radius: 7.5, h: 8, v: 4.5)
+                .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("Click to switch to \(item.title)")
+        }
+    }
+
+    var body: some View {
+        let snap = snapshot
+        let barColor = BatteryFillTheme.accentColor(for: snap.percent)
+
+        VStack(alignment: .leading, spacing: 8) {
+            // 1. Header: Battery + Power Source + Time Remaining + % Bar
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Battery")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.96))
+                        Text("·")
+                            .foregroundStyle(.white.opacity(0.3))
+                        Text(snap.statusSubtitleLine)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    Text(snap.powerSourceLine)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.48))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 7) {
+                    Text("\(snap.percent)%")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.95))
+
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.12))
+                            .frame(width: 34, height: 12)
+                        Capsule()
+                            .fill(barColor)
+                            .frame(width: max(4, 34 * CGFloat(snap.percent) / 100.0), height: 12)
+                    }
+
+                    Button {
+                        withAnimation(morphSpring) {
+                            store.activeInlineDrawer = .none
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            // 2. Energy Mode (Automatic / Low Power / High Power)
+            VStack(alignment: .leading, spacing: 4.5) {
+                HStack(spacing: 6) {
+                    Text("ENERGY MODE")
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(0.5)
+                        .foregroundStyle(.white.opacity(0.42))
+                    Text(snap.isPluggedIn ? "(Power Adapter)" : "(Battery)")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.32))
+                    Spacer()
+                    if store.isSwitchingEnergyMode {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else if snap.oneClickSwitchingEnabled {
+                        Text("1-Click Active ✓")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#34D399").opacity(0.85))
+                    } else {
+                        Button {
+                            store.enableOneClickEnergyMode()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "touchid")
+                                    .font(.system(size: 9))
+                                Text("Enable 1-Click")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(Color(hex: "#6EA8FF"))
+                            .capsuleChip(Color(hex: "#6EA8FF").opacity(0.14), h: 6.5, v: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Authorize once with Touch ID so switching Automatic / Low / High Power never prompts again")
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(snap.availableModes) { mode in
+                        energyModePill(mode, active: snap.activeEnergyMode == mode)
+                    }
+                }
+            }
+
+            // 3. Using Significant Energy (Display Brightness + Coalitions)
+            VStack(alignment: .leading, spacing: 4.5) {
+                Text("USING SIGNIFICANT ENERGY")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(.white.opacity(0.42))
+
+                if snap.significantEnergyItems.isEmpty {
+                    Text("No Apps Using Significant Energy")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.46))
+                        .padding(.vertical, 3)
+                } else {
+                    let items = Array(snap.significantEnergyItems.prefix(4))
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 6),
+                            GridItem(.flexible(), spacing: 6)
+                        ],
+                        spacing: 5
+                    ) {
+                        ForEach(items) { item in
+                            significantItemChip(item)
+                        }
+                    }
+                }
+            }
+
+            // 4. Footer: Error notice (if any) + Battery Settings deep link
+            HStack(spacing: 8) {
+                Button {
+                    store.openSystemBatterySettings()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Battery Settings…")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.86))
+                    .capsuleChip(Color.white.opacity(0.08), h: 8.5, v: 3.5)
+                }
+                .buttonStyle(.plain)
+
+                if let err = store.batteryMenuErrorMessage {
+                    Text(err)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color(hex: "#F87171"))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                if store.isStatsPluginInstalled && store.selectedTab != .stats {
+                    Button {
+                        withAnimation(morphSpring) {
+                            store.activeInlineDrawer = .none
+                            store.selectedTab = .stats
+                        }
+                    } label: {
+                        Text("Detailed Stats →")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Color(hex: "#6EA8FF"))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75)
+        )
+    }
+}
+
 /// Bluetooth device battery chips for the hub header (lowest first); hides entirely when none report.
 struct HubBatteryChips: View {
     let devices: [StatsBluetoothDevice]
@@ -409,9 +819,17 @@ struct HubPluginsDrawer: View {
         let installed = store.isPluginInstalled(template.id)
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1.5) {
-                Text(template.name)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                HStack(spacing: 5) {
+                    Text(template.name)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                    if template.isExperimental {
+                        Text("BETA")
+                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(hex: "#FBBF24"))
+                            .capsuleChip(Color(hex: "#FBBF24").opacity(0.14), h: 5, v: 1.5)
+                    }
+                }
                 Text(template.description)
                     .font(.system(size: 9.5))
                     .foregroundStyle(.white.opacity(0.5))
@@ -447,8 +865,15 @@ struct HubPluginsDrawer: View {
         .roundedFill(Color.white.opacity(0.045), radius: 8, h: 9, v: 6)
     }
 
+    private var visibleTemplates: [VelaPluginManifest] {
+        BuiltInPluginTemplates.visibleTemplates(
+            showExperimental: store.showExperimentalPlugins,
+            installedIds: Set(store.installedPlugins.map(\.id))
+        )
+    }
+
     private var pluginsTitle: String {
-        "Opt-In Plugins (\(store.installedPlugins.count)/\(BuiltInPluginTemplates.allTemplates.count))"
+        "Opt-In Plugins (\(store.installedPlugins.count)/\(visibleTemplates.count))"
     }
 
     @ViewBuilder
@@ -483,7 +908,7 @@ struct HubPluginsDrawer: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 5) {
-                    ForEach(PluginCategory.grouped(BuiltInPluginTemplates.allTemplates), id: \.category) { group in
+                    ForEach(PluginCategory.grouped(visibleTemplates), id: \.category) { group in
                     Text(group.category.displayName.uppercased())
                         .font(.system(size: 9, weight: .bold))
                         .tracking(0.6)
@@ -602,6 +1027,9 @@ struct HubAppearanceDrawer: View {
             }
             feelToggle("Device batteries in header", symbol: "battery.75percent", isOn: store.showHeaderBatteries, tint: "#34D399") {
                 store.showHeaderBatteries.toggle()
+            }
+            feelToggle("Experimental", symbol: "testtube.2", isOn: store.showExperimentalPlugins, tint: "#FBBF24") {
+                store.showExperimentalPlugins.toggle()
             }
             Spacer(minLength: 0)
         }

@@ -14,6 +14,37 @@ public enum GitCICheckState: String, Decodable, Sendable, Equatable {
     case none
 }
 
+public struct GitCIFailureSummary: Codable, Sendable, Equatable {
+    public let repoName: String
+    public let prNumber: Int
+    public let prTitle: String
+    public let passedCount: Int
+    public let totalCount: Int
+    public let failedCheckName: String?
+    public let failedCheckURL: URL?
+    public let failingPRCount: Int
+
+    public init(
+        repoName: String,
+        prNumber: Int,
+        prTitle: String,
+        passedCount: Int,
+        totalCount: Int,
+        failedCheckName: String? = nil,
+        failedCheckURL: URL? = nil,
+        failingPRCount: Int = 1
+    ) {
+        self.repoName = repoName
+        self.prNumber = prNumber
+        self.prTitle = prTitle
+        self.passedCount = max(0, passedCount)
+        self.totalCount = max(0, totalCount)
+        self.failedCheckName = failedCheckName
+        self.failedCheckURL = failedCheckURL
+        self.failingPRCount = max(1, failingPRCount)
+    }
+}
+
 public struct GitPRSummary: Identifiable, Decodable, Sendable, Equatable {
     public let id: String
     public let number: Int
@@ -23,6 +54,10 @@ public struct GitPRSummary: Identifiable, Decodable, Sendable, Equatable {
     public let isDraft: Bool
     public let state: GitPRState
     public let ciState: GitCICheckState
+    public let passedChecksCount: Int
+    public let totalChecksCount: Int
+    public let failedCheckName: String?
+    public let failedCheckURL: URL?
 
     public init(
         number: Int,
@@ -31,7 +66,11 @@ public struct GitPRSummary: Identifiable, Decodable, Sendable, Equatable {
         url: URL,
         isDraft: Bool,
         state: GitPRState? = nil,
-        ciState: GitCICheckState = .none
+        ciState: GitCICheckState = .none,
+        passedChecksCount: Int = 0,
+        totalChecksCount: Int = 0,
+        failedCheckName: String? = nil,
+        failedCheckURL: URL? = nil
     ) {
         self.id = "\(repoName)#\(number)"
         self.number = number
@@ -41,6 +80,10 @@ public struct GitPRSummary: Identifiable, Decodable, Sendable, Equatable {
         self.isDraft = isDraft
         self.state = state ?? (isDraft ? .draft : .open)
         self.ciState = ciState
+        self.passedChecksCount = passedChecksCount
+        self.totalChecksCount = totalChecksCount
+        self.failedCheckName = failedCheckName
+        self.failedCheckURL = failedCheckURL
     }
 }
 
@@ -124,15 +167,19 @@ public final class GitStatusService: Sendable {
                 let rawState = (obj["state"] as? String) ?? pr.state.rawValue
                 let isDraft = (obj["isDraft"] as? Bool) ?? pr.isDraft
                 let rollup = obj["statusCheckRollup"] as? [[String: Any]] ?? []
-                let (resolvedState, ciState) = Self.parseStateAndChecks(rawState: rawState, isDraft: isDraft, rollup: rollup)
+                let details = Self.parseStateAndChecksDetailed(rawState: rawState, isDraft: isDraft, rollup: rollup)
                 return GitPRSummary(
                     number: pr.number,
                     title: pr.title,
                     repoName: pr.repoName,
                     url: pr.url,
                     isDraft: isDraft,
-                    state: resolvedState,
-                    ciState: ciState
+                    state: details.prState,
+                    ciState: details.ciState,
+                    passedChecksCount: details.passedCount,
+                    totalChecksCount: details.totalCount,
+                    failedCheckName: details.failedCheckName,
+                    failedCheckURL: details.failedCheckURL
                 )
             } catch {
                 return pr
@@ -145,6 +192,22 @@ public final class GitStatusService: Sendable {
         isDraft: Bool,
         rollup: [[String: Any]]
     ) -> (GitPRState, GitCICheckState) {
+        let detailed = parseStateAndChecksDetailed(rawState: rawState, isDraft: isDraft, rollup: rollup)
+        return (detailed.prState, detailed.ciState)
+    }
+
+    public static func parseStateAndChecksDetailed(
+        rawState: String,
+        isDraft: Bool,
+        rollup: [[String: Any]]
+    ) -> (
+        prState: GitPRState,
+        ciState: GitCICheckState,
+        passedCount: Int,
+        totalCount: Int,
+        failedCheckName: String?,
+        failedCheckURL: URL?
+    ) {
         let upper = rawState.uppercased()
         let prState: GitPRState
         if upper == "MERGED" {
@@ -157,20 +220,34 @@ public final class GitStatusService: Sendable {
             prState = .open
         }
 
-        guard !rollup.isEmpty else { return (prState, .none) }
+        guard !rollup.isEmpty else {
+            return (prState, .none, 0, 0, nil, nil)
+        }
         var hasFailure = false
         var hasPending = false
         var hasSuccess = false
+        var passedCount = 0
+        var firstFailedName: String?
+        var firstFailedURL: URL?
 
         for check in rollup {
             let conclusion = ((check["conclusion"] as? String) ?? (check["state"] as? String) ?? "").uppercased()
             let status = ((check["status"] as? String) ?? "").uppercased()
             if conclusion == "FAILURE" || conclusion == "ERROR" || conclusion == "TIMED_OUT" || conclusion == "CANCELLED" {
                 hasFailure = true
+                if firstFailedName == nil {
+                    let rawName = ((check["name"] as? String) ?? (check["context"] as? String) ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rawName.isEmpty { firstFailedName = rawName }
+                    if let urlStr = (check["detailsUrl"] as? String) ?? (check["targetUrl"] as? String) {
+                        firstFailedURL = URL(string: urlStr)
+                    }
+                }
             } else if status == "IN_PROGRESS" || status == "QUEUED" || status == "PENDING" || conclusion == "PENDING" || conclusion.isEmpty {
                 hasPending = true
             } else if conclusion == "SUCCESS" || conclusion == "NEUTRAL" || conclusion == "SKIPPED" {
                 hasSuccess = true
+                passedCount += 1
             }
         }
 
@@ -184,7 +261,7 @@ public final class GitStatusService: Sendable {
         } else {
             ciState = .none
         }
-        return (prState, ciState)
+        return (prState, ciState, passedCount, rollup.count, firstFailedName, firstFailedURL)
     }
 
     public static func parseSearchPRsJSON(_ data: Data) -> [GitPRSummary] {

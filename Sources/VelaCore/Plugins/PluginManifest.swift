@@ -63,6 +63,7 @@ public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
     public let sfSymbol: String
     public let sourceURL: String?
     public let cleanerRules: [CleanerRule]?
+    public let isExperimental: Bool
 
     public init(
         id: String,
@@ -71,7 +72,8 @@ public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
         description: String,
         sfSymbol: String,
         sourceURL: String? = nil,
-        cleanerRules: [CleanerRule]? = nil
+        cleanerRules: [CleanerRule]? = nil,
+        isExperimental: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -80,6 +82,23 @@ public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
         self.sfSymbol = sfSymbol
         self.sourceURL = sourceURL
         self.cleanerRules = cleanerRules
+        self.isExperimental = isExperimental
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, version, description, sfSymbol, sourceURL, cleanerRules, isExperimental
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        version = try c.decode(String.self, forKey: .version)
+        description = try c.decode(String.self, forKey: .description)
+        sfSymbol = try c.decode(String.self, forKey: .sfSymbol)
+        sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL)
+        cleanerRules = try c.decodeIfPresent([CleanerRule].self, forKey: .cleanerRules)
+        isExperimental = try c.decodeIfPresent(Bool.self, forKey: .isExperimental) ?? false
     }
 }
 
@@ -100,6 +119,10 @@ public enum BuiltInPluginTemplates {
 
     public static var allTemplates: [VelaPluginManifest] {
         [dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest, statsManifest]
+    }
+
+    public static func visibleTemplates(showExperimental: Bool, installedIds: Set<String> = []) -> [VelaPluginManifest] {
+        allTemplates.filter { !$0.isExperimental || showExperimental || installedIds.contains($0.id) }
     }
 
     public static let dictationManifest = VelaPluginManifest(
@@ -159,7 +182,8 @@ public enum BuiltInPluginTemplates {
         description: "Splits remote meeting voices into Speaker 1, Speaker 2, Speaker 3 on-device using Apple Accelerate MFCC speaker embeddings (0 KB) or an optional neural CoreML model. Click a speaker to name them.",
         sfSymbol: "person.2.wave.2",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        isExperimental: true
     )
 
     public static let meetingsManifest = VelaPluginManifest(
@@ -169,7 +193,8 @@ public enum BuiltInPluginTemplates {
         description: "Detects Zoom, Google Meet, Teams, FaceTime, & Slack Huddles, transcribes You + Meeting audio 100% on-device, summarizes with Apple Intelligence, and saves straight to Apple Notes.",
         sfSymbol: "waveform",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        isExperimental: true
     )
 
     public static let portsManifest = VelaPluginManifest(

@@ -7,6 +7,15 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.6] - Unreleased
+
+### Added
+- **Hover-expanded macOS Battery menu & Significant Energy (`0%` idle CPU).** Adds a native Mac battery pill (`battery.100percent.bolt` / `battery.*percent`) in the hover-expanded Notch header wing that opens an inline Battery drawer with Power Source & adapter wattage, time remaining, **Energy Mode** (`Automatic`, `Low Power`, and `High Power` on Pro/Max Macs, with optional one-time Touch ID 1-click setup), **Using Significant Energy** (`Display Brightness` with 1-click `Dim` + top 5-minute energy apps with native icons), and a `Battery Settings…` shortcut.
+
+### Changed
+- **GitHub CI Failure Notch Card.** Redesigned CI failure notifications with a `passed/total` check donut, `#PR` + title, multi-PR count badge, sober failed-check pill, 1-click `Logs` CTA opening the exact failing Actions run, and an inner-card-only red-amber border. Also added `ciSummary` support to `StandardJSONAdapter` for webhook and test alerts.
+- **Experimental Plugins Gate.** `Meeting Transcriber` and `Speaker Diarization` are now marked experimental (`BETA`) and hidden from the `+` Plugins drawer by default until you enable **Experimental** in the Notch Settings (`sliders`) drawer.
+
 ## [1.10.5] - Unreleased
 
 ### Fixed
