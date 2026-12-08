@@ -7,6 +7,14 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.5] - Unreleased
+
+### Fixed
+- **Remote meeting voices now transcribe reliably across speakers, earphones, and Bluetooth headsets.** `CATapDescription` outputs interleaved stereo where `AVAudioPCMBuffer.floatChannelData` is `nil`, which caused silent `0` RMS readings and dropped remote audio. `SystemAudioTap` now immediately downmixes raw CoreAudio buffers into owned non-interleaved Float32 mono inside the IOProc, clocks on `DefaultOutputDevice` (following earphones/AirPods), overrides the `48 kHz` tap label when Bluetooth hands-free runs at `16 kHz`, and auto-rebuilds on mid-call device/rate switches.
+- **Zero legacy speech daemon collisions.** Replaced colliding dual `SFSpeechRecognizer` streams with two independent macOS 26 Neural `SpeechAnalyzer` + `SpeechTranscriber` sessions (`You` + `Meeting`) fed sample-accurate `CMTime` frames via `SpeechClock` on a shared `mach_absolute_time` timeline.
+- **Speaker-bleed stripping without ducking calls.** Added `AcousticEchoTracker` (`20 ms` envelope lag correlation) and word-timestamp edge stripping (`MeetingEchoGate.filterMicTranscript`) so speaker bleed is dropped on MacBook speakers while keeping short user acknowledgements and leaving `VoiceProcessingIO` off.
+- **Single-sweep charger plug-in fill.** Prevents the full-notch green battery fill from playing twice when macOS `IOKit` emits a follow-up `isCharging` negotiation event ~2s after cable attach.
+
 ## [1.10.4] - Unreleased
 
 ### Fixed
