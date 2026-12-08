@@ -1964,5 +1964,17 @@ struct VelaSelfTest {
               && edgeBleedReply == "yeah I will send it right now"
               && shortAck == "yeah sure"
               && headphoneRepeat == "roadmap deck sounds great")
+
+        // 5. Charger plug-in fill triggers once on AC attach and does not double-fire when USB-PD flips isCharging true
+        let onBattery = PowerState(isPluggedIn: false, isCharging: false, batteryLevel: 68)
+        let acNegotiating = PowerState(isPluggedIn: true, isCharging: false, batteryLevel: 68)
+        let acCharging = PowerState(isPluggedIn: true, isCharging: true, batteryLevel: 68, timeToFullMinutes: 45)
+        let acOptimizedHold = PowerState(isPluggedIn: true, isCharging: false, batteryLevel: 80)
+        let acOptimizedResume = PowerState(isPluggedIn: true, isCharging: true, batteryLevel: 80)
+        check("PowerState.shouldTriggerPlugInFill fires once on charger attach and ignores USB-PD negotiation / 80% hold resume",
+              PowerState.shouldTriggerPlugInFill(previous: onBattery, current: acNegotiating)
+              && !PowerState.shouldTriggerPlugInFill(previous: acNegotiating, current: acCharging)
+              && !PowerState.shouldTriggerPlugInFill(previous: acOptimizedHold, current: acOptimizedResume)
+              && PowerState.shouldTriggerPlugInFill(previous: onBattery, current: acCharging))
     }
 }

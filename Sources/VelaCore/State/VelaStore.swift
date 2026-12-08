@@ -359,28 +359,27 @@ public final class VelaStore {
 
         powerMonitor.start { [weak self] newState in
             guard let self else { return }
-            let wasPluggedIn = self.powerState.isPluggedIn
-            let wasCharging = self.powerState.isCharging
+            let previousState = self.powerState
+            let wasOnExternalPower = previousState.isPluggedIn || previousState.isCharging
+            let isNowOnExternalPower = newState.isPluggedIn || newState.isCharging
             self.powerState = newState
 
-            if newState.isPluggedIn || (newState.batteryLevel ?? 100) > 25 {
+            if isNowOnExternalPower || (newState.batteryLevel ?? 100) > 25 {
                 self.alertedLowBatteryThresholds.removeAll()
             }
 
-            // Trigger 4.5s full-notch battery fill on fresh plug-in (at any %, including 100%)
-            // OR when USB-C/MagSafe finishes negotiating and active charging begins.
-            let freshPlugIn = !wasPluggedIn && newState.isPluggedIn
-            let startedCharging = !wasCharging && newState.isCharging
-            if (freshPlugIn || startedCharging) && self.chargingBorderEnabled {
+            // Trigger 4.5s full-notch battery fill ONCE per physical plug-in (at any %, including 100%).
+            // Do NOT re-trigger ~2s later when USB-C PD / MagSafe finishes wattage negotiation (`isCharging` flips true).
+            if PowerState.shouldTriggerPlugInFill(previous: previousState, current: newState) && self.chargingBorderEnabled {
                 self.triggerThunderBurst(durationSeconds: 4.5)
-            } else if !newState.isPluggedIn {
+            } else if !isNowOnExternalPower {
                 if self.chargingBorderEnabled, let level = newState.batteryLevel, level <= 20 {
                     let bucket = level <= 10 ? 10 : 20
                     if !self.alertedLowBatteryThresholds.contains(bucket) {
                         self.alertedLowBatteryThresholds.insert(bucket)
                         self.triggerThunderBurst(durationSeconds: 4.5)
                     }
-                } else if wasPluggedIn {
+                } else if wasOnExternalPower {
                     self.stopThunderBurst()
                 }
             }
