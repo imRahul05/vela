@@ -36,7 +36,8 @@ public struct StandardJSONAdapter: AgentAdapter {
             appBundleIds: bundleIds,
             actionURL: url,
             priority: parsePriority(payload.priority, status: status),
-            workspacePath: workspace
+            workspacePath: workspace,
+            ciSummary: payload.ciSummary
         )
     }
 

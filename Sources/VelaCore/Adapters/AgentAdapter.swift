@@ -60,6 +60,7 @@ public struct GenericEventPayload: Decodable, Sendable {
     public let priority: String?
     public let workspacePath: String?
     public let cwd: String?
+    public let ciSummary: GitCIFailureSummary?
 
     public init(
         adapter: String? = nil,
@@ -73,7 +74,8 @@ public struct GenericEventPayload: Decodable, Sendable {
         appBundleId: String? = nil,
         priority: String? = nil,
         workspacePath: String? = nil,
-        cwd: String? = nil
+        cwd: String? = nil,
+        ciSummary: GitCIFailureSummary? = nil
     ) {
         self.adapter = adapter
         self.source = source
@@ -87,6 +89,7 @@ public struct GenericEventPayload: Decodable, Sendable {
         self.priority = priority
         self.workspacePath = workspacePath
         self.cwd = cwd
+        self.ciSummary = ciSummary
     }
 }
 
