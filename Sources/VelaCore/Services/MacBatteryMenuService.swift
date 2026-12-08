@@ -426,10 +426,13 @@ public enum MacBatteryMenuService {
               let sym = dlsym(handle, "systemstats_get_top_coalitions") else {
             return []
         }
-        typealias TopCoalitionsFn = @convention(c) (Double, Int32) -> Unmanaged<CFDictionary>?
+        typealias TopCoalitionsFn = @convention(c) (Double, Int32) -> Unmanaged<NSDictionary>?
         let fn = unsafeBitCast(sym, to: TopCoalitionsFn.self)
 
-        guard let rawDict = fn(300.0, 10)?.takeRetainedValue() as? [String: Any],
+        let rawDict: [String: Any]? = autoreleasepool {
+            fn(300.0, 10)?.takeUnretainedValue() as? [String: Any]
+        }
+        guard let rawDict,
               let bundles = rawDict["bundle_identifiers"] as? [Any],
               let impacts = rawDict["energy_impacts"] as? [Any] else {
             return []
