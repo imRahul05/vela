@@ -194,6 +194,34 @@ private struct SetupPermissionsView: View {
                         )
 
                         PermissionGuideRow(
+                            icon: "waveform.badge.mic",
+                            iconColor: Color(hex: "#F472B6"),
+                            title: "System Audio Recording (Meeting Transcriber)",
+                            detail: store.meetingPermissions.state(.systemAudio).isGranted
+                                ? "Allowed. Vela can hear the other people on your calls."
+                                : "Lets the Meeting Transcriber hear remote voices. macOS asks the first time you press Transcribe.",
+                            badgeText: store.meetingPermissions.state(.systemAudio).isGranted ? "Allowed ✓" : "Grant",
+                            badgeGreen: store.meetingPermissions.state(.systemAudio).isGranted,
+                            action: {
+                                Task { await store.requestMeetingPermission(.systemAudio) }
+                            }
+                        )
+
+                        PermissionGuideRow(
+                            icon: "calendar",
+                            iconColor: Color(hex: "#38BDF8"),
+                            title: "Calendar (Optional — Meeting Transcriber)",
+                            detail: store.meetingPermissions.state(.calendar).isGranted
+                                ? "Allowed. Meeting notes use the event title and attendees. Read-only, never leaves your Mac."
+                                : "Names meeting notes after your calendar event and lists attendees. Read-only and local.",
+                            badgeText: store.meetingPermissions.state(.calendar).isGranted ? "Allowed ✓" : "Grant",
+                            badgeGreen: store.meetingPermissions.state(.calendar).isGranted,
+                            action: {
+                                Task { await store.requestMeetingPermission(.calendar) }
+                            }
+                        )
+
+                        PermissionGuideRow(
                             icon: "internaldrive",
                             iconColor: Color(hex: "#FBBF24"),
                             title: "Full Disk Access (Optional — Cleaner)",
@@ -246,6 +274,7 @@ private struct SetupPermissionsView: View {
         .frame(minWidth: 468, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity, alignment: .top)
         .onAppear {
             Task { await store.refreshIntegrations() }
+            store.meetingPermissions.refresh()
         }
     }
 
