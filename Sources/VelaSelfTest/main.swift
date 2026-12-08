@@ -506,10 +506,22 @@ struct VelaSelfTest {
             isDraft: true,
             rollup: [["status": "IN_PROGRESS"]]
         )
+        let detail = GitStatusService.parseStateAndChecksDetailed(
+            rawState: "OPEN",
+            isDraft: false,
+            rollup: [
+                ["name": "Detect changes", "conclusion": "SUCCESS"],
+                ["name": "Security", "conclusion": "SUCCESS"],
+                ["name": "Build & Test (macOS)", "conclusion": "FAILURE", "detailsUrl": "https://github.com/imRahul05/vela/actions/runs/123"]
+            ]
+        )
         check("GitStatusService resolves MERGED/OPEN/DRAFT state & passing/failing/pending CI checks",
               mergedState == .merged && passingCI == .passing
               && openState == .open && failingCI == .failing
-              && draftState == .draft && pendingCI == .pending)
+              && draftState == .draft && pendingCI == .pending
+              && detail.passedCount == 2 && detail.totalCount == 3
+              && detail.failedCheckName == "Build & Test (macOS)"
+              && detail.failedCheckURL?.absoluteString == "https://github.com/imRahul05/vela/actions/runs/123")
 
         // 29. Smart Clipboard persists history across app restarts & version updates
         let fakeClipURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/clipboard.json")

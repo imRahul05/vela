@@ -88,6 +88,7 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
     public let suppressAlert: Bool
     public let workspacePath: String?
     public let transcriptPath: String?
+    public let ciSummary: GitCIFailureSummary?
 
     public init(
         id: UUID = UUID(),
@@ -111,7 +112,8 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         isSubagent: Bool = false,
         suppressAlert: Bool = false,
         workspacePath: String? = nil,
-        transcriptPath: String? = nil
+        transcriptPath: String? = nil,
+        ciSummary: GitCIFailureSummary? = nil
     ) {
         self.id = id
         self.sessionId = sessionId?.isEmpty == false ? sessionId! : adapterId
@@ -135,6 +137,7 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
         self.suppressAlert = suppressAlert
         self.workspacePath = workspacePath
         self.transcriptPath = transcriptPath
+        self.ciSummary = ciSummary
     }
 
     public func withAISummary(title: String, message: String, priority: AlertPriority) -> AgentEvent {
@@ -160,7 +163,8 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             isSubagent: isSubagent,
             suppressAlert: suppressAlert,
             workspacePath: workspacePath,
-            transcriptPath: transcriptPath
+            transcriptPath: transcriptPath,
+            ciSummary: ciSummary
         )
     }
 
@@ -187,7 +191,8 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             isSubagent: isSubagent,
             suppressAlert: suppressAlert,
             workspacePath: workspacePath,
-            transcriptPath: transcriptPath
+            transcriptPath: transcriptPath,
+            ciSummary: ciSummary
         )
     }
 
@@ -214,7 +219,8 @@ public struct AgentEvent: Codable, Identifiable, Sendable, Equatable {
             isSubagent: isSubagent,
             suppressAlert: suppressAlert,
             workspacePath: workspacePath,
-            transcriptPath: transcriptPath
+            transcriptPath: transcriptPath,
+            ciSummary: ciSummary
         )
     }
 }

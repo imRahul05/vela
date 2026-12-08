@@ -721,15 +721,26 @@ public final class VelaStore {
             guard !notifiedFailingPRKeys.contains(key) else { continue }
             notifiedFailingPRKeys.insert(key)
 
+            let summary = GitCIFailureSummary(
+                repoName: pr.repoName,
+                prNumber: pr.number,
+                prTitle: pr.title,
+                passedCount: pr.passedChecksCount,
+                totalCount: max(pr.totalChecksCount, 1),
+                failedCheckName: pr.failedCheckName,
+                failedCheckURL: pr.failedCheckURL,
+                failingPRCount: activeFailing.count
+            )
             let ciEvent = AgentEvent(
                 sessionId: "github-ci:\(key)",
                 adapterId: "github-ci",
                 sourceName: "GitHub CI",
                 status: .error,
-                title: "CI Failed · \(pr.repoName) #\(pr.number)",
-                message: pr.title,
-                actionURL: pr.url,
-                priority: .urgent
+                title: "#\(pr.number) \(pr.title)",
+                message: pr.failedCheckName ?? "Check failed on \(pr.repoName)",
+                actionURL: pr.failedCheckURL ?? pr.url,
+                priority: .urgent,
+                ciSummary: summary
             )
             await commitIngestedEvent(ciEvent)
         }

@@ -409,6 +409,9 @@ struct NotchRootView: View {
         if isCompactApproval {
             return notchWidth + compactApprovalWing * 2
         }
+        if store.activeAlert?.ciSummary != nil {
+            return max(442, notchWidth + 234)
+        }
         if store.activeAlert?.approvalId != nil {
             return max(440, notchWidth + 232)
         }
@@ -417,6 +420,9 @@ struct NotchRootView: View {
 
     private var compactAlertHeight: CGFloat {
         if isCompactApproval { return notchHeight }
+        if store.activeAlert?.ciSummary != nil {
+            return notchHeight + 84
+        }
         if let alert = store.activeAlert, alert.approvalId != nil {
             let hasCmd = alert.commandPreview?.isEmpty == false
             return notchHeight + (hasCmd && isHoveringAlert ? 132 : 94)
@@ -1182,6 +1188,9 @@ struct NotchRootView: View {
             Color.clear.frame(height: notchHeight)
 
             if let alert = store.activeAlert {
+                if let ciSummary = alert.ciSummary {
+                    gitHubCICompactCard(alert: alert, summary: ciSummary)
+                } else {
                 let descriptor = store.descriptor(for: alert.adapterId)
                 let accent = Color(hex: descriptor?.accentHex ?? "#6EA8FF")
 
@@ -1332,7 +1341,136 @@ struct NotchRootView: View {
                         .padding(.bottom, 10)
                         .transition(VelaMotion.slide(reduceMotion))
                 }
+                }
             }
+        }
+    }
+
+    /// Concept D GitHub CI Failure Card:
+    /// - Left: `passed/total` check donut ring
+    /// - Center: PR `#number` + title, plus a sober failing check pill (and multi-PR badge when >1 PR fails)
+    /// - Right: Sober `Logs ↗` CTA + `Dismiss`
+    /// - Border: ONLY the inner card gets the subtle Red-Amber border glow (card fill stays neutral dark).
+    @ViewBuilder
+    private func gitHubCICompactCard(alert: AgentEvent, summary: GitCIFailureSummary) -> some View {
+        let total = max(1, summary.totalCount)
+        let passed = min(summary.passedCount, total)
+        let passedFraction = CGFloat(passed) / CGFloat(total)
+
+        HStack(spacing: 11) {
+            // 1. Status Donut (emerald passed arc + sober coral failed segment)
+            ZStack {
+                Circle()
+                    .stroke(Color(hex: "#E16B73").opacity(0.75), lineWidth: 3)
+                if passedFraction > 0 {
+                    Circle()
+                        .trim(from: 0, to: passedFraction)
+                        .stroke(Color(hex: "#34D399"), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                Text("\(passed)/\(total)")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.92))
+            }
+            .frame(width: 34, height: 34)
+
+            // 2. PR # + Title + Sober Failed Check Pill
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.pull")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(Color(hex: "#34D399"))
+                    Text("#\(summary.prNumber)")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.95))
+                    Text(summary.prTitle)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                    if summary.failingPRCount > 1 {
+                        Text("+\(summary.failingPRCount - 1) PR")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(hex: "#E2E8F0"))
+                            .capsuleChip(Color.white.opacity(0.11), h: 5.5, v: 2)
+                    }
+                }
+
+                HStack(spacing: 5) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color(hex: "#F87171"))
+                    Text(summary.failedCheckName ?? "CI Check Failed")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(hex: "#E2E8F0"))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65)
+                )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // 3. Sober `Logs ↗` + `Dismiss`
+            VStack(spacing: 5) {
+                Button {
+                    if let target = summary.failedCheckURL ?? alert.actionURL {
+                        store.openEventURL(target)
+                    } else {
+                        store.focusSource(of: alert)
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Text("Logs")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(.black)
+                    .capsuleFill(Color.white.opacity(0.92), h: 9.5, v: 4.5)
+                }
+                .buttonStyle(.plain)
+                .help("Open failing GitHub check logs")
+
+                Button {
+                    store.dismissActiveAlert()
+                } label: {
+                    Text("Dismiss")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color(hex: "#F87171").opacity(0.62),
+                            Color(hex: "#F59E0B").opacity(0.54)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.0
+                )
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            userExpand(tab: .activity)
         }
     }
 

@@ -32,26 +32,20 @@ struct HubMacBatteryChip: View {
     }
 
     private var pillColor: Color {
-        if activeMode == .highPower {
-            return Color(hex: "#38BDF8")
-        }
-        if activeMode == .lowPower {
-            return Color(hex: "#FBBF24")
-        }
         let p = percent ?? 100
-        if isPluggedIn || p >= 50 { return Color(hex: "#34D399") }
+        if isCharging || isPluggedIn {
+            return p >= 50 ? Color(hex: "#34D399") : Color(hex: "#FBBF24")
+        }
+        if p >= 50 { return Color(hex: "#34D399") }
         if p > 20 { return Color(hex: "#FBBF24") }
         return Color(hex: "#F87171")
     }
 
     private var symbolName: String {
-        if activeMode == .highPower {
-            return "forward.fill"
-        }
-        if isCharging || isPluggedIn {
-            return "bolt.fill"
-        }
         let p = percent ?? 100
+        if isCharging || isPluggedIn {
+            return "battery.100percent.bolt"
+        }
         if p >= 88 { return "battery.100percent" }
         if p >= 62 { return "battery.75percent" }
         if p >= 38 { return "battery.50percent" }
@@ -72,22 +66,23 @@ struct HubMacBatteryChip: View {
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: symbolName)
-                        .font(.system(size: activeMode == .highPower ? 8 : 9, weight: .bold))
+                        .font(.system(size: 10.5))
                     Text("\(pct)%")
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                 }
                 .foregroundStyle(isOpen ? .white : pillColor)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 2.5)
                 .background(
-                    (isOpen ? pillColor.opacity(0.32) : pillColor.opacity(0.15)),
+                    (isOpen ? pillColor.opacity(0.28) : pillColor.opacity(0.14)),
                     in: Capsule()
                 )
                 .overlay(
                     Capsule()
-                        .strokeBorder(pillColor.opacity(isOpen ? 0.85 : 0.32), lineWidth: 0.75)
+                        .strokeBorder(pillColor.opacity(isOpen ? 0.8 : 0.0), lineWidth: 0.75)
                 )
+                .fixedSize()
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
