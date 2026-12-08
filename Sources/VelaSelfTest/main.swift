@@ -1976,5 +1976,50 @@ struct VelaSelfTest {
               && !PowerState.shouldTriggerPlugInFill(previous: acNegotiating, current: acCharging)
               && !PowerState.shouldTriggerPlugInFill(previous: acOptimizedHold, current: acOptimizedResume)
               && PowerState.shouldTriggerPlugInFill(previous: onBattery, current: acCharging))
+
+        // 6. Hover-expanded macOS Battery menu formatting, Energy Mode arguments, and live snapshot reader
+        let acSnap = MacBatteryMenuSnapshot(
+            percent: 68,
+            isPluggedIn: true,
+            isCharging: true,
+            isCharged: false,
+            timeToFullMinutes: 67,
+            adapterWatts: 96,
+            activeEnergyMode: .highPower,
+            supportsHighPowerMode: true
+        )
+        let holdSnap = MacBatteryMenuSnapshot(
+            percent: 80,
+            isPluggedIn: true,
+            isCharging: false,
+            isCharged: false,
+            activeEnergyMode: .automatic,
+            supportsHighPowerMode: false
+        )
+        let battSnap = MacBatteryMenuSnapshot(
+            percent: 54,
+            isPluggedIn: false,
+            isCharging: false,
+            isCharged: false,
+            timeToEmptyMinutes: 245,
+            activeEnergyMode: .lowPower,
+            supportsHighPowerMode: true
+        )
+        let liveBatt = MacBatteryMenuService.readSnapshot()
+        let sudoers = MacBatteryMenuService.whitelistedSudoersRule
+        let batteryMenuChecksPass: Bool = acSnap.powerSourceLine == "Power Source: Power Adapter (96W)"
+            && acSnap.statusSubtitleLine == "1h 7m until fully charged"
+            && acSnap.availableModes == [.automatic, .lowPower, .highPower]
+            && holdSnap.statusSubtitleLine == "Battery Is Not Charging"
+            && holdSnap.availableModes == [.automatic, .lowPower]
+            && battSnap.powerSourceLine == "Power Source: Battery"
+            && battSnap.statusSubtitleLine == "4h 5m remaining"
+            && MacBatteryMenuService.pmsetArguments(for: .highPower, onAC: true) == ["-c", "powermode", "2"]
+            && MacBatteryMenuService.pmsetArguments(for: .lowPower, onAC: false) == ["-b", "powermode", "1"]
+            && sudoers.contains("/usr/bin/pmset -c powermode 2")
+            && !sudoers.contains("ALL=(root) NOPASSWD: ALL")
+            && liveBatt.percent >= 0 && liveBatt.percent <= 100
+        check("MacBatteryMenuService formats Power Source, time remaining, Energy Modes, and whitelisted pmset args cleanly",
+              batteryMenuChecksPass)
     }
 }

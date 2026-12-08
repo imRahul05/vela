@@ -367,6 +367,7 @@ public enum NotchInlineDrawer: String, Equatable, Sendable {
     case none
     case plugins
     case appearance
+    case battery
 }
 
 public enum HubTab: String, CaseIterable, Identifiable, Sendable {

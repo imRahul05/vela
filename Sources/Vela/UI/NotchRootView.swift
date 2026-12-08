@@ -350,6 +350,7 @@ struct NotchRootView: View {
         case .none: drawerExtra = 0
         case .plugins: drawerExtra = 216
         case .appearance: drawerExtra = 214
+        case .battery: drawerExtra = 216
         }
         let extra = updateExtra + tourExtra + drawerExtra
         switch store.selectedTab {
@@ -1347,6 +1348,7 @@ struct NotchRootView: View {
                     Text("Vela")
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.94))
+                    HubMacBatteryChip(store: store)
                     HubBatteryChips(devices: store.hubBluetooth)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1375,13 +1377,17 @@ struct NotchRootView: View {
             // Segmented Pill Navigation (scrollable when dense/compact) + subtle overflow arrow + pinned `+` Plugins button
             HubTabBar(store: store)
 
-            // Inline Drawers (Plugins or Appearance & Guide) — stay 100% inside the Notch panel
+            // Inline Drawers (Plugins, Appearance & Guide, or macOS Battery Menu) — stay 100% inside the Notch panel
             if store.activeInlineDrawer == .plugins {
                 HubPluginsDrawer(store: store)
                     .padding(.horizontal, 14)
                     .transition(VelaMotion.slide(reduceMotion))
             } else if store.activeInlineDrawer == .appearance {
                 HubAppearanceDrawer(store: store, shortcutLabel: shortcutLabel)
+                    .padding(.horizontal, 14)
+                    .transition(VelaMotion.slide(reduceMotion))
+            } else if store.activeInlineDrawer == .battery {
+                HubBatteryPopoverDrawer(store: store)
                     .padding(.horizontal, 14)
                     .transition(VelaMotion.slide(reduceMotion))
             }
