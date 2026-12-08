@@ -154,21 +154,19 @@ public final class MeetingPermissions {
         switch kind {
         case .microphone:
             if state(.microphone) == .notDetermined {
-                _ = await AVCaptureDevice.requestAccess(for: .audio)
+                _ = await PermissionPrompts.requestMicrophone()
             } else if !state(.microphone).isGranted {
                 openSettings(.microphone)
             }
         case .speech:
             if state(.speech) == .notDetermined {
-                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                    SFSpeechRecognizer.requestAuthorization { _ in cont.resume() }
-                }
+                _ = await PermissionPrompts.requestSpeech()
             } else if !state(.speech).isGranted {
                 openSettings(.speech)
             }
         case .systemAudio:
-            await probeSystemAudio()
-            if state(.systemAudio) == .denied { openSettings(.systemAudio) }
+            // Grant re-probes the tap (this is what makes macOS prompt); it never just opens Settings.
+            await probeSystemAudio(explicit: true)
         case .calendar:
             if state(.calendar) == .notDetermined {
                 _ = try? await EKEventStore().requestFullAccessToEvents()
@@ -211,11 +209,13 @@ public final class MeetingPermissions {
 
     /// Opens a tap for ~1.5 s, which makes macOS show its System Audio Recording prompt on first use.
     /// Granted if real audio arrives; denied if buffers are all zeros while output is playing; otherwise unknown.
-    public func probeSystemAudio() async {
+    /// `explicit` (user pressed Grant / Reset) listens up to ~6 s so zero-only audio can be classified as blocked;
+    /// the pre-recording probe stays at ~1.5 s. Returns early as soon as real audio is heard.
+    public func probeSystemAudio(explicit: Bool = false) async {
         guard !isProbingSystemAudio else { return }
         isProbingSystemAudio = true
         defer { isProbingSystemAudio = false }
-        let result = await Task.detached(priority: .userInitiated) { Self.runProbe() }.value
+        let result = await Task.detached(priority: .userInitiated) { Self.runProbe(maxSeconds: explicit ? 6 : 1.5) }.value
         switch result {
         case .granted: Self.recordSystemAudio(granted: true)
         case .denied: Self.recordSystemAudio(granted: false)
@@ -224,21 +224,60 @@ public final class MeetingPermissions {
         refresh()
     }
 
-    private enum ProbeResult { case granted, denied, inconclusive }
+    /// Clears macOS's stored System Audio Recording decision for this app (grants made to older builds linger
+    /// because the code identity changes on every rebuild), then re-probes so macOS prompts again.
+    public func resetSystemAudioAndAskAgain() async {
+        await Self.runTCCReset(service: "AudioCapture")
+        UserDefaults.standard.removeObject(forKey: MeetingPermissionMapping.systemAudioDefaultsKey)
+        refresh()
+        await probeSystemAudio(explicit: true)
+    }
 
-    private nonisolated static func runProbe() -> ProbeResult {
+    /// Same for the ScreenCaptureKit fallback: reset, then ask for Screen Recording again.
+    public func resetScreenCaptureAndAskAgain() async {
+        await Self.runTCCReset(service: "ScreenCapture")
+        _ = CGRequestScreenCaptureAccess()
+        refresh()
+    }
+
+    @discardableResult
+    private nonisolated static func runTCCReset(service: String) async -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        return await Task.detached(priority: .userInitiated) { () -> Bool in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: TCCReset.executable)
+            process.arguments = TCCReset.arguments(service: service, bundleID: bundleID)
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+                return process.terminationStatus == 0
+            } catch {
+                return false
+            }
+        }.value
+    }
+
+    private nonisolated static func runProbe(maxSeconds: TimeInterval) -> SystemAudioProbeOutcome {
         let tracker = ProbeTracker()
         let tap = SystemAudioTap { buffer in tracker.record(buffer) }
         do { try tap.start() } catch { return .inconclusive }
         defer { tap.stop() }
+        let started = Date()
         var playing = false
-        for _ in 0..<15 {
+        var outcome = SystemAudioProbeOutcome.inconclusive
+        while Date().timeIntervalSince(started) < maxSeconds {
             Thread.sleep(forTimeInterval: 0.1)
             playing = playing || SystemAudioTap.isDefaultOutputPlaying()
+            let snap = tracker.snapshot()
+            outcome = SystemAudioProbeClassifier.classify(
+                buffers: snap.buffers, nonSilent: snap.nonSilent,
+                elapsed: Date().timeIntervalSince(started), outputPlaying: playing
+            )
+            if outcome == .granted { break }
         }
-        let snapshot = tracker.snapshot()
-        if snapshot.nonSilent { return .granted }
-        return snapshot.buffers > 0 && playing ? .denied : .inconclusive
+        return outcome
     }
 }
 

@@ -206,6 +206,16 @@ struct MeetingsTabView: View {
                 }
                 .buttonStyle(.plain)
                 Button {
+                    Task { await store.resetSystemAudioPermission() }
+                } label: {
+                    Text("Reset & ask again")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .capsuleFill(Color.white.opacity(0.14), h: 8, v: 3)
+                }
+                .buttonStyle(.plain)
+                .help(TCCReset.explanation)
+                Button {
                     Task { await store.retrySystemAudio() }
                 } label: {
                     Text("Retry")
@@ -247,14 +257,32 @@ struct MeetingsTabView: View {
             Text(kind.title + (kind.isRequired ? "" : " (optional)"))
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.9))
-            Text(kind == .systemAudio && !granted && state == .notDetermined ? "Not verified yet" : kind.detail)
+            Text(kind == .systemAudio && !granted && state == .denied
+                 ? "Blocked — permission belongs to an older Vela build"
+                 : (kind == .systemAudio && !granted && state == .notDetermined ? "Not verified yet" : kind.detail))
                 .font(.system(size: 9.5))
                 .foregroundStyle(.white.opacity(0.45))
                 .lineLimit(1)
             Spacer(minLength: 4)
             if !granted {
+                if kind == .systemAudio && state == .denied {
+                    Button {
+                        Task { await store.resetSystemAudioPermission() }
+                    } label: {
+                        Text("Reset & ask again")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(color)
+                            .capsuleFill(color.opacity(0.16), h: 7, v: 2.5)
+                    }
+                    .buttonStyle(.plain)
+                    .help(TCCReset.explanation)
+                }
                 Button {
-                    Task { await store.requestMeetingPermission(kind) }
+                    if kind == .systemAudio && state == .denied {
+                        store.meetingPermissions.openSettings(.systemAudio)
+                    } else {
+                        Task { await store.requestMeetingPermission(kind) }
+                    }
                 } label: {
                     Text(state == .denied || state == .restricted ? "Open Settings" : "Grant")
                         .font(.system(size: 9.5, weight: .semibold))
@@ -305,7 +333,8 @@ struct MeetingsTabView: View {
                             color: speakerColor(for: seg),
                             text: seg.text,
                             isLive: false,
-                            isHighlighted: seg.isHighlighted
+                            isHighlighted: seg.isHighlighted,
+                            renameLabel: seg.speaker == .meeting ? seg.speakerLabel : nil
                         )
                     }
                     if !store.liveYouTranscript.isEmpty {
@@ -428,7 +457,7 @@ struct MeetingsTabView: View {
 
     private func speakerColor(for seg: MeetingTranscriptSegment) -> Color {
         if seg.speaker == .you { return Color(hex: "#38BDF8") }
-        switch seg.displaySpeaker {
+        switch seg.speakerLabel ?? seg.displaySpeaker {
         case "Speaker 2": return Color(hex: "#A78BFA")
         case "Speaker 3": return Color(hex: "#FBBF24")
         case "Speaker 4": return Color(hex: "#F472B6")
@@ -436,13 +465,17 @@ struct MeetingsTabView: View {
         }
     }
 
-    private func transcriptRow(label: String, color: Color, text: String, isLive: Bool, isHighlighted: Bool) -> some View {
+    private func transcriptRow(label: String, color: Color, text: String, isLive: Bool, isHighlighted: Bool, renameLabel: String? = nil) -> some View {
         HStack(alignment: .top, spacing: 6) {
-            Text(label)
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundStyle(color)
-                .frame(width: 54, alignment: .leading)
-                .lineLimit(1)
+            if let renameLabel {
+                SpeakerNameButton(store: store, clusterLabel: renameLabel, displayName: label, color: color)
+            } else {
+                Text(label)
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(color)
+                    .frame(width: 54, alignment: .leading)
+                    .lineLimit(1)
+            }
             Text(isHighlighted ? "★ \(text)" : text)
                 .font(.system(size: 11))
                 .foregroundStyle(isHighlighted ? Color(hex: "#FDE68A") : .white.opacity(isLive ? 0.65 : 0.9))
@@ -455,5 +488,66 @@ struct MeetingsTabView: View {
             (isHighlighted ? Color(hex: "#FBBF24").opacity(0.12) : Color.white.opacity(0.045)),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
+    }
+}
+
+/// Click a remote speaker label to name that speaker everywhere: type a name or pick a calendar participant.
+private struct SpeakerNameButton: View {
+    let store: VelaStore
+    let clusterLabel: String
+    let displayName: String
+    let color: Color
+
+    @State private var isOpen = false
+    @State private var draft = ""
+
+    var body: some View {
+        Button {
+            draft = store.meetingSpeakerNames[clusterLabel] ?? ""
+            isOpen = true
+        } label: {
+            Text(displayName)
+                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .foregroundStyle(color)
+                .underline(isOpen, color: color)
+                .frame(width: 54, alignment: .leading)
+                .lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .help("Rename \(clusterLabel)")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Name \(clusterLabel)")
+                    .font(.system(size: 11, weight: .semibold))
+                TextField("Name", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 180)
+                    .onSubmit { apply(draft) }
+                let people = store.remoteParticipantNames
+                if !people.isEmpty {
+                    Text("From the calendar event")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                    ForEach(people, id: \.self) { person in
+                        Button(person) { apply(person) }
+                            .buttonStyle(.link)
+                            .font(.system(size: 11))
+                    }
+                }
+                HStack {
+                    Button("Reset") { apply("") }
+                    Spacer()
+                    Button("Save") { apply(draft) }
+                        .keyboardShortcut(.defaultAction)
+                }
+                .font(.system(size: 11))
+            }
+            .padding(12)
+        }
+    }
+
+    private func apply(_ name: String) {
+        store.renameSpeaker(label: clusterLabel, to: name)
+        isOpen = false
     }
 }

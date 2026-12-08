@@ -199,11 +199,19 @@ private struct SetupPermissionsView: View {
                             title: "System Audio Recording (Meeting Transcriber)",
                             detail: store.meetingPermissions.state(.systemAudio).isGranted
                                 ? "Allowed. Vela can hear the other people on your calls."
-                                : "Lets the Meeting Transcriber hear remote voices. macOS asks the first time you press Transcribe.",
-                            badgeText: store.meetingPermissions.state(.systemAudio).isGranted ? "Allowed ✓" : "Grant",
+                                : (store.meetingPermissions.state(.systemAudio) == .denied
+                                    ? "Blocked — permission belongs to an older Vela build. \(TCCReset.explanation)"
+                                    : "Lets the Meeting Transcriber hear remote voices. macOS asks the first time you press Transcribe."),
+                            badgeText: store.meetingPermissions.state(.systemAudio).isGranted
+                                ? "Allowed ✓"
+                                : (store.meetingPermissions.state(.systemAudio) == .denied ? "Reset & ask again" : "Grant"),
                             badgeGreen: store.meetingPermissions.state(.systemAudio).isGranted,
                             action: {
-                                Task { await store.requestMeetingPermission(.systemAudio) }
+                                if store.meetingPermissions.state(.systemAudio) == .denied {
+                                    Task { await store.resetSystemAudioPermission() }
+                                } else {
+                                    Task { await store.requestMeetingPermission(.systemAudio) }
+                                }
                             }
                         )
 
