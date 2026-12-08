@@ -2033,5 +2033,14 @@ struct VelaSelfTest {
             && liveBatt.percent >= 0 && liveBatt.percent <= 100
         check("MacBatteryMenuService formats Power Source, time remaining, Energy Modes, and whitelisted pmset args cleanly",
               batteryMenuChecksPass)
+
+        // 7. Experimental plugins (Meeting Transcriber & Speaker Diarization) stay hidden unless opted in
+        let defaultVisible = BuiltInPluginTemplates.visibleTemplates(showExperimental: false).map(\.id)
+        let optInVisible = BuiltInPluginTemplates.visibleTemplates(showExperimental: true).map(\.id)
+        check("Experimental plugins stay hidden by default and appear when showExperimental is enabled",
+              !defaultVisible.contains(BuiltInPluginTemplates.meetingsPluginId)
+              && !defaultVisible.contains(BuiltInPluginTemplates.diarizationPluginId)
+              && optInVisible.contains(BuiltInPluginTemplates.meetingsPluginId)
+              && optInVisible.contains(BuiltInPluginTemplates.diarizationPluginId))
     }
 }

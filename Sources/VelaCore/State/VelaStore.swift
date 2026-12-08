@@ -225,6 +225,12 @@ public final class VelaStore {
             syncBatteryMenuSampling()
         }
     }
+    /// Controls whether experimental / in-development plugins (such as Meeting Transcriber & Speaker Diarization) appear in the `+` Plugins drawer.
+    public var showExperimentalPlugins: Bool = false {
+        didSet {
+            UserDefaults.standard.set(showExperimentalPlugins, forKey: "vela.plugins.experimental")
+        }
+    }
     public private(set) var hubBluetooth: [StatsBluetoothDevice] = []
     @ObservationIgnored private var hubBluetoothTask: Task<Void, Never>?
     public private(set) var batteryMenuSnapshot: MacBatteryMenuSnapshot?
@@ -2514,6 +2520,9 @@ public final class VelaStore {
         self.hoverAction = NotchHoverAction.load(from: defaults)
         if defaults.object(forKey: "vela.header.deviceBatteries") != nil {
             self.showHeaderBatteries = defaults.bool(forKey: "vela.header.deviceBatteries")
+        }
+        if defaults.object(forKey: "vela.plugins.experimental") != nil {
+            self.showExperimentalPlugins = defaults.bool(forKey: "vela.plugins.experimental")
         }
         if defaults.object(forKey: "vela.dictation.aiPolishEnabled") != nil {
             self.dictationAIPolishEnabled = defaults.bool(forKey: "vela.dictation.aiPolishEnabled")

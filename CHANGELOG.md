@@ -14,6 +14,7 @@ are built from the matching section of this file.
 
 ### Changed
 - **GitHub CI Failure Notch Card.** Redesigned CI failure notifications with a `passed/total` check donut, `#PR` + title, multi-PR count badge, sober failed-check pill, 1-click `Logs` CTA opening the exact failing Actions run, and an inner-card-only red-amber border. Also added `ciSummary` support to `StandardJSONAdapter` for webhook and test alerts.
+- **Experimental Plugins Gate.** `Meeting Transcriber` and `Speaker Diarization` are now marked experimental (`BETA`) and hidden from the `+` Plugins drawer by default until you enable **Experimental** in the Notch Settings (`sliders`) drawer.
 
 ## [1.10.5] - Unreleased
 

@@ -819,9 +819,17 @@ struct HubPluginsDrawer: View {
         let installed = store.isPluginInstalled(template.id)
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1.5) {
-                Text(template.name)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                HStack(spacing: 5) {
+                    Text(template.name)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                    if template.isExperimental {
+                        Text("BETA")
+                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(hex: "#FBBF24"))
+                            .capsuleChip(Color(hex: "#FBBF24").opacity(0.14), h: 5, v: 1.5)
+                    }
+                }
                 Text(template.description)
                     .font(.system(size: 9.5))
                     .foregroundStyle(.white.opacity(0.5))
@@ -857,8 +865,15 @@ struct HubPluginsDrawer: View {
         .roundedFill(Color.white.opacity(0.045), radius: 8, h: 9, v: 6)
     }
 
+    private var visibleTemplates: [VelaPluginManifest] {
+        BuiltInPluginTemplates.visibleTemplates(
+            showExperimental: store.showExperimentalPlugins,
+            installedIds: Set(store.installedPlugins.map(\.id))
+        )
+    }
+
     private var pluginsTitle: String {
-        "Opt-In Plugins (\(store.installedPlugins.count)/\(BuiltInPluginTemplates.allTemplates.count))"
+        "Opt-In Plugins (\(store.installedPlugins.count)/\(visibleTemplates.count))"
     }
 
     @ViewBuilder
@@ -893,7 +908,7 @@ struct HubPluginsDrawer: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 5) {
-                    ForEach(PluginCategory.grouped(BuiltInPluginTemplates.allTemplates), id: \.category) { group in
+                    ForEach(PluginCategory.grouped(visibleTemplates), id: \.category) { group in
                     Text(group.category.displayName.uppercased())
                         .font(.system(size: 9, weight: .bold))
                         .tracking(0.6)
@@ -1012,6 +1027,9 @@ struct HubAppearanceDrawer: View {
             }
             feelToggle("Device batteries in header", symbol: "battery.75percent", isOn: store.showHeaderBatteries, tint: "#34D399") {
                 store.showHeaderBatteries.toggle()
+            }
+            feelToggle("Experimental", symbol: "testtube.2", isOn: store.showExperimentalPlugins, tint: "#FBBF24") {
+                store.showExperimentalPlugins.toggle()
             }
             Spacer(minLength: 0)
         }
