@@ -2042,5 +2042,58 @@ struct VelaSelfTest {
               && !defaultVisible.contains(BuiltInPluginTemplates.diarizationPluginId)
               && optInVisible.contains(BuiltInPluginTemplates.meetingsPluginId)
               && optInVisible.contains(BuiltInPluginTemplates.diarizationPluginId))
+
+        // 8. Vela Lens natural-language screenshot & file search
+        let lensVisible = BuiltInPluginTemplates.visibleTemplates(showExperimental: false).map(\.id)
+        let lensCategory = PluginCategory.category(forPluginId: BuiltInPluginTemplates.lensPluginId)
+        let parsedInvoiceQuery = AppleIntelligenceService.deterministicParseSearchQuery("yesterday's invoice")
+        let parsedProjectQuery = AppleIntelligenceService.deterministicParseSearchQuery("my nextjs project from last week")
+        let yesterdayDate = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+        let fakeScreenshot = LensIndexedItem(
+            path: "/Users/test/Desktop/Screenshot 2026-12-09 at 4.12.05 PM.png",
+            fileName: "Screenshot 2026-12-09 at 4.12.05 PM.png",
+            kind: .image,
+            modifiedAt: yesterdayDate,
+            category: "invoice",
+            summary: "Acme Cloud invoice #2048 for $1,420 due Dec 24",
+            ocrText: "Acme Cloud Inc. Invoice #INV-2048 Total Due $1,420.00",
+            tags: ["invoice", "acme", "billing"],
+            visualLabels: ["document", "text"]
+        )
+        let invoiceHit = LensSearchService.scoreIndexedItem(
+            fakeScreenshot,
+            query: "yesterday's invoice",
+            parsed: parsedInvoiceQuery,
+            dateBounds: LensSearchService.resolveDateRange(filter: parsedInvoiceQuery.dateFilter)
+        )
+        let mkvQuery = AppleIntelligenceService.deterministicParseSearchQuery(".mkv")
+        let nameQuery = AppleIntelligenceService.deterministicParseSearchQuery("Rahul Kumar")
+        let dashQuery = AppleIntelligenceService.deterministicParseSearchQuery("healthcare dashboard")
+        let rahulShot = LensIndexedItem(
+            path: "/Users/test/Desktop/Screenshot 2026-12-08.png",
+            fileName: "Screenshot 2026-12-08.png",
+            kind: .image,
+            modifiedAt: yesterdayDate,
+            category: "other",
+            summary: "Healthcare Dashboard profile",
+            ocrText: "Healthcare Dashboard\nPatient Portal\nSigned in as Rahul Kumar",
+            tags: ["healthcare", "dashboard"]
+        )
+        let rahulHit = LensSearchService.scoreIndexedItem(rahulShot, query: "Rahul Kumar", parsed: nameQuery, dateBounds: nil)
+        let dashHit = LensSearchService.scoreIndexedItem(rahulShot, query: "healthcare dashboard", parsed: dashQuery, dateBounds: nil)
+        check("Vela Lens parses natural-language queries, .mkv/.mp4 videos, and ranks exact OCR matches (names & dashboards) first",
+              lensVisible.contains(BuiltInPluginTemplates.lensPluginId)
+              && lensCategory == .productivity
+              && parsedInvoiceQuery.dateFilter == "yesterday"
+              && parsedInvoiceQuery.keywords.contains("invoice")
+              && parsedInvoiceQuery.fileKinds.contains("image")
+              && parsedProjectQuery.fileKinds.contains("project")
+              && parsedProjectQuery.dateFilter == "last_7_days"
+              && mkvQuery.extensionFilter == "mkv"
+              && mkvQuery.fileKinds.contains("video")
+              && invoiceHit != nil
+              && (invoiceHit?.score ?? 0) > 50
+              && (rahulHit?.score ?? 0) > 150
+              && (dashHit?.score ?? 0) > 150)
     }
 }

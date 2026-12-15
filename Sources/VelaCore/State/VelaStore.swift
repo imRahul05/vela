@@ -101,6 +101,28 @@ public final class VelaStore {
     public private(set) var dictationLiveText: String = ""
     public private(set) var dictationAudioLevel: Double = 0
     public var onDictationPluginStateChanged: ((Bool) -> Void)?
+    public var onLensPluginStateChanged: ((Bool) -> Void)?
+    public var onLensVisibilityChanged: ((Bool) -> Void)?
+
+    // MARK: - Vela Lens (Spotlight-Style Natural-Language File & Screenshot Search)
+    public private(set) var lensIsVisible: Bool = false
+    public var lensQuery: String = ""
+    public var lensScope: LensScopeFilter = .all
+    public private(set) var lensResults: [LensSearchResult] = []
+    public var lensSelectedIndex: Int = 0
+    public private(set) var lensIntentLabel: String = ""
+    public private(set) var lensIsSearching: Bool = false
+    public private(set) var lensIndexProgress: LensIndexProgress = LensIndexProgress(indexedCount: 0, isIndexing: false)
+    public private(set) var lensIsListening: Bool = false
+    public private(set) var lensIsPolishingVoice: Bool = false
+    public private(set) var lensAudioLevel: Double = 0
+    public private(set) var lensError: String?
+    public private(set) var lensStatusNotice: String?
+    private let lensSearchService = LensSearchService()
+    private var lensIndexTask: Task<Void, Never>?
+    private var lensSearchTask: Task<Void, Never>?
+    private var lensSilenceTask: Task<Void, Never>?
+    private var lensNoticeTask: Task<Void, Never>?
     public var isShowingOnboardingTour: Bool = false
     public var onboardingStep: Int = 0
     public private(set) var hasCompletedOnboardingTour: Bool = false
@@ -140,6 +162,7 @@ public final class VelaStore {
     public private(set) var installedPlugins: [VelaPluginManifest] = [] {
         didSet {
             onDictationPluginStateChanged?(isDictationPluginInstalled)
+            onLensPluginStateChanged?(isLensPluginInstalled)
         }
     }
     public private(set) var diskSpace: DiskSpaceSummary?
@@ -478,6 +501,240 @@ public final class VelaStore {
 
     public var isDictationPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.dictationPluginId })
+    }
+
+    public var isLensPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.lensPluginId })
+    }
+
+    // MARK: - Vela Lens (⌃S Natural-Language File & Screenshot Search + ⌘S Voice)
+
+    public var selectedLensResult: LensSearchResult? {
+        guard lensResults.indices.contains(lensSelectedIndex) else { return lensResults.first }
+        return lensResults[lensSelectedIndex]
+    }
+
+    public func toggleLens(autoStartVoice: Bool = false) {
+        if lensIsVisible {
+            if autoStartVoice && !lensIsListening {
+                toggleLensVoice()
+            } else {
+                dismissLens()
+            }
+            return
+        }
+        openLens(autoStartVoice: autoStartVoice)
+    }
+
+    public func openLens(autoStartVoice: Bool = false) {
+        lensSearchTask?.cancel()
+        lensSilenceTask?.cancel()
+        lensNoticeTask?.cancel()
+
+        if displayMode != .collapsed {
+            collapse()
+        }
+
+        lensQuery = ""
+        lensScope = .all
+        lensSelectedIndex = 0
+        lensError = nil
+        lensStatusNotice = nil
+        lensIsListening = false
+        lensIsPolishingVoice = false
+        lensAudioLevel = 0
+        lensIsVisible = true
+        onLensVisibilityChanged?(true)
+
+        if autoStartVoice {
+            startLensVoice()
+        }
+
+        // Immediately show recent indexed screenshots/files, and incrementally index any new ones in background
+        runLensSearch(immediate: true)
+        syncLensIndexInBackground()
+    }
+
+    public func dismissLens() {
+        lensSearchTask?.cancel()
+        lensSilenceTask?.cancel()
+        lensNoticeTask?.cancel()
+
+        if lensIsListening {
+            lensIsListening = false
+            lensAudioLevel = 0
+            let svc = self.dictationService
+            Task { await svc.cancel() }
+        }
+
+        lensIsSearching = false
+        lensIsPolishingVoice = false
+        lensIsVisible = false
+        LensThumbnailCache.shared.clear()
+        onLensVisibilityChanged?(false)
+    }
+
+    public func syncLensIndexInBackground() {
+        guard lensIndexTask == nil || lensIndexTask?.isCancelled == true else { return }
+        let service = self.lensSearchService
+        lensIndexTask = Task { [weak self] in
+            await service.syncIndex { progress in
+                await MainActor.run {
+                    self?.lensIndexProgress = progress
+                }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.lensIndexTask = nil
+                if self.lensIsVisible {
+                    self.runLensSearch(immediate: true)
+                }
+            }
+        }
+    }
+
+    public func toggleLensVoice() {
+        if lensIsListening {
+            Task { [weak self] in
+                await self?.finishLensVoiceAndSearch()
+            }
+        } else {
+            startLensVoice()
+        }
+    }
+
+    private func startLensVoice() {
+        guard !lensIsListening, !lensIsPolishingVoice else { return }
+        lensSilenceTask?.cancel()
+        lensError = nil
+        lensAudioLevel = 0
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.dictationService.startListening(
+                    onTranscript: { [weak self] text in
+                        guard let self, self.lensIsListening else { return }
+                        self.lensQuery = text
+                        self.scheduleLensVoiceSilenceSubmit()
+                    },
+                    onAudioLevel: { [weak self] level in
+                        guard let self, self.lensIsListening else { return }
+                        self.lensAudioLevel = level
+                    }
+                )
+                self.lensIsListening = true
+            } catch {
+                self.lensIsListening = false
+                self.lensError = error.localizedDescription
+            }
+        }
+    }
+
+    private func scheduleLensVoiceSilenceSubmit() {
+        lensSilenceTask?.cancel()
+        let currentText = lensQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard currentText.count >= 2 else { return }
+        lensSilenceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_250_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.finishLensVoiceAndSearch()
+        }
+    }
+
+    private func finishLensVoiceAndSearch() async {
+        lensSilenceTask?.cancel()
+        guard lensIsListening else { return }
+        lensIsListening = false
+        lensAudioLevel = 0
+
+        let raw = await dictationService.stopAndFinalize().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+
+        lensIsPolishingVoice = true
+        let polished = await aiService.polishDictatedText(raw)
+        lensIsPolishingVoice = false
+
+        let finalQuery = polished.trimmingCharacters(in: .whitespacesAndNewlines)
+        lensQuery = finalQuery.isEmpty ? raw : finalQuery
+        runLensSearch(immediate: true)
+    }
+
+    public func setLensScope(_ scope: LensScopeFilter) {
+        lensScope = scope
+        runLensSearch(immediate: true)
+    }
+
+    public func runLensSearch(immediate: Bool = false) {
+        lensSearchTask?.cancel()
+        let query = lensQuery
+        let scope = lensScope
+        let service = self.lensSearchService
+        let ai = self.aiService
+
+        lensSearchTask = Task { [weak self] in
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 220_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.lensIsSearching = true
+                self?.lensError = nil
+            }
+            let outcome = await service.search(query: query, scope: scope, aiService: ai)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.lensIntentLabel = outcome.parsed.intentLabel
+                self.lensResults = outcome.results
+                self.lensSelectedIndex = 0
+                self.lensIsSearching = false
+            }
+        }
+    }
+
+    public func moveLensSelection(delta: Int) {
+        guard !lensResults.isEmpty else { return }
+        let next = (lensSelectedIndex + delta + lensResults.count) % lensResults.count
+        lensSelectedIndex = next
+    }
+
+    public func openLensResult(_ result: LensSearchResult? = nil) {
+        guard let target = result ?? selectedLensResult else { return }
+        let url = URL(fileURLWithPath: target.path)
+        NSWorkspace.shared.open(url)
+        dismissLens()
+    }
+
+    public func revealLensResultInFinder(_ result: LensSearchResult? = nil) {
+        guard let target = result ?? selectedLensResult else { return }
+        let url = URL(fileURLWithPath: target.path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        showLensNotice("Revealed in Finder")
+    }
+
+    public func copyLensResult(_ result: LensSearchResult? = nil) {
+        guard let target = result ?? selectedLensResult else { return }
+        let url = URL(fileURLWithPath: target.path)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if target.isVisualImage, let img = NSImage(contentsOf: url) {
+            pb.writeObjects([img, url as NSURL])
+            showLensNotice("Copied screenshot")
+        } else {
+            pb.setString(target.path, forType: .string)
+            showLensNotice("Copied path")
+        }
+    }
+
+    private func showLensNotice(_ message: String) {
+        lensNoticeTask?.cancel()
+        lensStatusNotice = message
+        lensNoticeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            self?.lensStatusNotice = nil
+        }
     }
 
     // MARK: - Universal On-Device Voice Dictation (⌥D)
@@ -1331,6 +1588,7 @@ public final class VelaStore {
         )
 
         lastSavedMeetingNote = saved
+        meetingSegments.removeAll()
         MeetingTranscriberService.clearActiveCheckpoint()
         isSummarizingMeeting = false
         if saved.savedToAppleNotes {

@@ -440,6 +440,322 @@ public actor AppleIntelligenceService {
         }
     }
 
+    // MARK: - Vela Lens (Natural-Language File & Screenshot Search)
+
+    public struct LensParsedQuery: Sendable, Equatable {
+        public let keywords: [String]
+        public let exactPhrase: String
+        public let fileKinds: [String] // "image", "video", "pdf", "document", "project", "code", "any"
+        public let extensionFilter: String? // e.g. "mkv", "mp4", "pdf"
+        public let dateFilter: String  // "today", "yesterday", "last_7_days", "last_30_days", "any"
+        public let intentLabel: String
+
+        public init(
+            keywords: [String],
+            exactPhrase: String = "",
+            fileKinds: [String],
+            extensionFilter: String? = nil,
+            dateFilter: String,
+            intentLabel: String
+        ) {
+            self.keywords = keywords
+            self.exactPhrase = exactPhrase
+            self.fileKinds = fileKinds
+            self.extensionFilter = extensionFilter
+            self.dateFilter = dateFilter
+            self.intentLabel = intentLabel
+        }
+    }
+
+    public struct LensFileSemanticTag: Sendable, Equatable {
+        public let category: String
+        public let summary: String
+        public let tags: [String]
+
+        public init(category: String, summary: String, tags: [String]) {
+            self.category = category
+            self.summary = summary
+            self.tags = tags
+        }
+    }
+
+    private struct RawParsedQueryPayload: Decodable {
+        let keywords: [String]?
+        let fileKinds: [String]?
+        let dateFilter: String?
+        let intentLabel: String?
+    }
+
+    private struct RawFileTagPayload: Decodable {
+        let category: String?
+        let summary: String?
+        let tags: [String]?
+    }
+
+    /// Translates a natural-language search query (e.g. "yesterday's invoice", "that nextjs dashboard project")
+    /// into structured keywords, semantic synonyms, file kinds, and date filters using on-device Apple Intelligence.
+    public func parseNaturalSearchQuery(_ query: String) async -> LensParsedQuery {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = Self.deterministicParseSearchQuery(trimmed)
+        guard !trimmed.isEmpty, isAvailable else {
+            return fallback
+        }
+
+        let session = LanguageModelSession(
+            instructions: """
+            You are Vela Lens, an on-device macOS natural-language file, screenshot, and video search planner.
+            Convert the user's natural-language search query into ONLY valid JSON (no markdown fences):
+            {"keywords":["<3-6 lowercase search keywords and close synonyms>"],"fileKinds":["image"|"video"|"pdf"|"document"|"project"|"code"|"any"],"dateFilter":"today"|"yesterday"|"last_7_days"|"last_30_days"|"any","intentLabel":"<short 2-5 word label>"}
+            Rules:
+            - ALWAYS keep proper names, specific nouns, and extensions (e.g. "rahul", "kumar", "healthcare", "dashboard", "mkv", "mp4").
+            - Remove filler words ("find", "show me", "that", "file", "from", "yesterday", "screenshot of").
+            - If user mentions screenshot/image/photo/picture, include "image" in fileKinds.
+            - If user mentions video/movie/clip/mkv/mp4/mov, include "video" in fileKinds.
+            - If user mentions project/repo/app/folder, include "project" in fileKinds.
+            - If user mentions pdf/invoice/receipt/bill, include both "image" and "pdf" in fileKinds.
+            """
+        )
+
+        do {
+            let response = try await session.respond(to: trimmed)
+            guard let data = Self.extractJSONObjectData(from: response.content),
+                  let parsed = try? JSONDecoder().decode(RawParsedQueryPayload.self, from: data) else {
+                return fallback
+            }
+
+            // Always put the user's exact fallback keywords FIRST so proper names & nouns are never lost
+            var mergedKeywords = fallback.keywords
+            for kw in (parsed.keywords ?? []) {
+                let clean = kw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if clean.count >= 2 && !mergedKeywords.contains(clean) {
+                    mergedKeywords.append(clean)
+                }
+            }
+
+            let validKinds = Set(["image", "video", "pdf", "document", "project", "code", "any"])
+            let kinds = (parsed.fileKinds ?? [])
+                .map { $0.lowercased() }
+                .filter { validKinds.contains($0) }
+
+            let validDates = Set(["today", "yesterday", "last_7_days", "last_30_days", "any"])
+            let dateFilter: String
+            if let df = parsed.dateFilter?.lowercased(), validDates.contains(df), df != "any" {
+                dateFilter = df
+            } else {
+                dateFilter = fallback.dateFilter
+            }
+
+            let intent = parsed.intentLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return LensParsedQuery(
+                keywords: Array(mergedKeywords.prefix(8)),
+                exactPhrase: fallback.exactPhrase,
+                fileKinds: kinds.isEmpty ? fallback.fileKinds : kinds,
+                extensionFilter: fallback.extensionFilter,
+                dateFilter: dateFilter,
+                intentLabel: (intent?.isEmpty == false) ? intent! : fallback.intentLabel
+            )
+        } catch {
+            return fallback
+        }
+    }
+
+    /// Generates a compact 1-line semantic summary, category, and searchable tags for an indexed screenshot or PDF
+    /// using on-device Apple Intelligence (with a fast deterministic fallback).
+    public func tagIndexedFile(
+        fileName: String,
+        extractedText: String,
+        visualLabels: [String]
+    ) async -> LensFileSemanticTag {
+        let fallback = Self.deterministicTagFile(
+            fileName: fileName,
+            extractedText: extractedText,
+            visualLabels: visualLabels
+        )
+        let clipped = String(extractedText.prefix(1600)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isAvailable, (!clipped.isEmpty || !visualLabels.isEmpty) else {
+            return fallback
+        }
+
+        let session = LanguageModelSession(
+            instructions: """
+            You index screenshots and documents on-device for natural-language search.
+            Respond ONLY with valid JSON (no markdown fences):
+            {"category":"invoice|receipt|code|error|chat|design|document|note|photo|other","summary":"<one crisp sentence under 16 words describing vendor, topic, or content>","tags":["<4-7 lowercase searchable keywords>"]}
+            Ground everything strictly in the provided text and visual labels.
+            """
+        )
+
+        let prompt = """
+        Filename: \(fileName)
+        Visual labels: \(visualLabels.prefix(6).joined(separator: ", "))
+        Extracted text:
+        \(clipped.isEmpty ? "(none)" : clipped)
+        """
+
+        do {
+            let response = try await session.respond(to: prompt)
+            guard let data = Self.extractJSONObjectData(from: response.content),
+                  let parsed = try? JSONDecoder().decode(RawFileTagPayload.self, from: data) else {
+                return fallback
+            }
+            let category = parsed.category?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let summary = parsed.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var tags = (parsed.tags ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { $0.count >= 2 }
+            for t in fallback.tags where !tags.contains(t) {
+                tags.append(t)
+            }
+            return LensFileSemanticTag(
+                category: (category?.isEmpty == false) ? category! : fallback.category,
+                summary: (summary?.isEmpty == false) ? summary! : fallback.summary,
+                tags: Array(tags.prefix(10))
+            )
+        } catch {
+            return fallback
+        }
+    }
+
+    public nonisolated static func deterministicParseSearchQuery(_ query: String) -> LensParsedQuery {
+        let lower = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        // Detect explicit extension queries like ".mkv", ".mp4", "mkv", "mp4", ".pdf"
+        let knownExtensions: Set<String> = ["mkv", "mp4", "mov", "avi", "webm", "m4v", "pdf", "png", "jpg", "jpeg", "dmg", "zip"]
+        let videoExtensions: Set<String> = ["mkv", "mp4", "mov", "avi", "webm", "m4v"]
+
+        var detectedExt: String?
+        for rawPart in lower.split(separator: " ") {
+            let cleaned = rawPart.trimmingCharacters(in: CharacterSet(charactersIn: ".,*"))
+            if knownExtensions.contains(cleaned) && (rawPart.hasPrefix(".") || rawPart.hasPrefix("*.") || videoExtensions.contains(cleaned)) {
+                detectedExt = cleaned
+                break
+            }
+        }
+
+        let dateFilter: String
+        if lower.contains("yesterday") {
+            dateFilter = "yesterday"
+        } else if lower.contains("today") {
+            dateFilter = "today"
+        } else if lower.contains("last week") || lower.contains("this week") || lower.contains("past week") || lower.contains("recent") {
+            dateFilter = "last_7_days"
+        } else if lower.contains("last month") || lower.contains("this month") {
+            dateFilter = "last_30_days"
+        } else {
+            dateFilter = "any"
+        }
+
+        var kinds: [String] = []
+        if let ext = detectedExt, videoExtensions.contains(ext) {
+            kinds.append("video")
+        }
+        if lower.contains("video") || lower.contains("movie") || lower.contains("clip") || lower.contains("recording") {
+            if !kinds.contains("video") { kinds.append("video") }
+        }
+        if lower.contains("screenshot") || lower.contains("image") || lower.contains("photo") || lower.contains("picture") || lower.contains("png") {
+            kinds.append("image")
+        }
+        if lower.contains("pdf") || detectedExt == "pdf" {
+            kinds.append("pdf")
+        }
+        if lower.contains("invoice") || lower.contains("receipt") || lower.contains("bill") {
+            if !kinds.contains("image") { kinds.append("image") }
+            if !kinds.contains("pdf") { kinds.append("pdf") }
+        }
+        if lower.contains("project") || lower.contains("repo") || lower.contains("folder") || lower.contains("workspace") {
+            kinds.append("project")
+        }
+        if lower.contains("code") || lower.contains("script") || lower.contains("swift") || lower.contains("tsx") || lower.contains("python") {
+            kinds.append("code")
+        }
+        if kinds.isEmpty {
+            kinds = ["any"]
+        }
+
+        let stopWords: Set<String> = [
+            "the", "and", "for", "with", "from", "that", "this", "find", "show", "open",
+            "search", "where", "what", "file", "files", "screenshot", "screenshots",
+            "video", "videos", "movie", "movies",
+            "yesterday", "today", "last", "week", "month", "recent", "took", "made",
+            "about", "have", "can", "you", "one", "some", "all", "my", "me", "of", "in", "on", "to", "a"
+        ]
+
+        let tokens = lower
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 2 && !stopWords.contains($0) && $0 != detectedExt }
+
+        var keywords: [String] = []
+        for token in tokens where !keywords.contains(token) {
+            keywords.append(token)
+        }
+        let exactPhrase = keywords.joined(separator: " ")
+
+        if lower.contains("invoice") {
+            for syn in ["receipt", "bill", "total"] where !keywords.contains(syn) {
+                keywords.append(syn)
+            }
+        } else if lower.contains("receipt") {
+            for syn in ["invoice", "order", "total"] where !keywords.contains(syn) {
+                keywords.append(syn)
+            }
+        }
+
+        let label: String
+        if let ext = detectedExt {
+            label = keywords.isEmpty ? ".\(ext) files" : ".\(ext) · \(keywords.prefix(2).joined(separator: " "))"
+        } else if kinds == ["video"] && keywords.isEmpty {
+            label = "Videos & movies"
+        } else {
+            label = keywords.isEmpty ? "Recent files" : keywords.prefix(3).joined(separator: " ")
+        }
+
+        return LensParsedQuery(
+            keywords: Array(keywords.prefix(8)),
+            exactPhrase: exactPhrase,
+            fileKinds: kinds,
+            extensionFilter: detectedExt,
+            dateFilter: dateFilter,
+            intentLabel: label
+        )
+    }
+
+    public nonisolated static func deterministicTagFile(
+        fileName: String,
+        extractedText: String,
+        visualLabels: [String]
+    ) -> LensFileSemanticTag {
+        let lower = (fileName + "\n" + extractedText + "\n" + visualLabels.joined(separator: " ")).lowercased()
+        let category: String
+        if lower.contains("invoice") || lower.contains("amount due") || lower.contains("bill to") || lower.contains("subtotal") {
+            category = "invoice"
+        } else if lower.contains("receipt") || lower.contains("order summary") || lower.contains("paid") {
+            category = "receipt"
+        } else if lower.contains("traceback") || lower.contains("error:") || lower.contains("exception") || lower.contains("fatal error") {
+            category = "error"
+        } else if lower.contains("func ") || lower.contains("import ") || lower.contains("const ") || lower.contains("class ") {
+            category = "code"
+        } else if visualLabels.contains(where: { $0.lowercased().contains("document") || $0.lowercased().contains("text") }) {
+            category = "document"
+        } else {
+            category = "other"
+        }
+
+        var tags: [String] = []
+        if category != "other" { tags.append(category) }
+        for label in visualLabels.prefix(4) {
+            let clean = label.lowercased().replacingOccurrences(of: "_", with: " ")
+            if !tags.contains(clean) { tags.append(clean) }
+        }
+
+        let firstLine = extractedText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { $0.count >= 6 })
+
+        let summary = firstLine.map { String($0.prefix(96)) } ?? fileName
+        return LensFileSemanticTag(category: category, summary: summary, tags: tags)
+    }
+
     private func deterministicCleanerAnswer(
         for question: String,
         items: [CleanerScanItem],

@@ -11,6 +11,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
     private var setupController: SetupWindowController!
     private var cleanerController: CleanerWindowController!
     private var phoneController: PhoneCompanionWindowController!
+    private var lensController: LensWindowController!
     private var menuBarController: MenuBarController!
     private var hotKey: GlobalHotKey!
     private var server: LocalEventServer!
@@ -66,9 +67,32 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         let setupController = SetupWindowController(store: store)
         let cleanerController = CleanerWindowController(store: store)
         let phoneController = PhoneCompanionWindowController(store: store)
+        let lensController = LensWindowController(store: store)
         self.setupController = setupController
         self.cleanerController = cleanerController
         self.phoneController = phoneController
+        self.lensController = lensController
+
+        store.onLensVisibilityChanged = { [weak lensController] visible in
+            lensController?.syncVisibility(visible)
+        }
+        let syncLensHotKeys: (Bool) -> Void = { [weak hotKey, weak store] enabled in
+            guard let hotKey else { return }
+            if enabled {
+                hotKey.register(id: 4, shortcut: .controlS) { [weak store] in
+                    store?.toggleLens(autoStartVoice: false)
+                }
+                hotKey.register(id: 5, shortcut: .controlShiftS) { [weak store] in
+                    store?.toggleLens(autoStartVoice: true)
+                }
+            } else {
+                hotKey.unregister(id: 4)
+                hotKey.unregister(id: 5)
+                store?.dismissLens()
+            }
+        }
+        store.onLensPluginStateChanged = syncLensHotKeys
+        syncLensHotKeys(store.isLensPluginInstalled)
         hotKey.register(id: 3, shortcut: .controlOptionComma) { [weak setupController] in
             setupController?.show()
         }
@@ -133,6 +157,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         store?.stopMeetingRecordingImmediately()
         store?.cancelAllHandoffs()
         store?.stopPhoneCompanionServer()
+        store?.dismissLens()
     }
 
     private func installAppIcon() {
