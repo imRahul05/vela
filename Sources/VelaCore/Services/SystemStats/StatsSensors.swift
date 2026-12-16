@@ -55,6 +55,35 @@ final class HIDTemperatureReader {
     }
 }
 
+/// MacBook built-in Ambient Light Sensor (lux) reusing the same IOHIDEventSystemClient bindings as HIDTemperatureReader.
+final class AmbientLightReader {
+    private var client: CFTypeRef?
+    private var services: [CFTypeRef] = []
+
+    init() {
+        guard let c = _hidClientCreate(kCFAllocatorDefault)?.takeRetainedValue() else { return }
+        let matching: [String: Any] = ["PrimaryUsagePage": 0xff00, "PrimaryUsage": 0x0004]
+        _ = _hidSetMatching(c, matching as CFDictionary)
+        client = c
+        if let list = _hidCopyServices(c)?.takeRetainedValue() as? [CFTypeRef] {
+            services = list
+        }
+    }
+
+    var isAvailable: Bool { !services.isEmpty }
+
+    /// Returns room illuminance in lux, or nil if no ALS service responds (e.g. lid closed or Mac mini/Studio).
+    func readLux() -> Double? {
+        let alsType: Int64 = 12 // kIOHIDEventTypeAmbientLightSensor
+        for s in services {
+            guard let ev = _hidServiceEvent(s, alsType, 0, 0)?.takeRetainedValue() else { continue }
+            let lux = _hidEventFloat(ev, Int32(alsType << 16))
+            if lux.isFinite, lux >= 0, lux < 100_000 { return lux }
+        }
+        return nil
+    }
+}
+
 /// Read-only AppleSMC user client: fan speeds and total system power.
 final class SMCReader {
     private struct Version { var major: UInt8 = 0, minor: UInt8 = 0, build: UInt8 = 0, reserved: UInt8 = 0; var release: UInt16 = 0 }
