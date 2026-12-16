@@ -26,7 +26,7 @@ private struct SparkShape: Shape {
     }
 }
 
-private struct Sparkline: View {
+struct Sparkline: View {
     let values: [Double]
     var color: Color
     /// Fixed upper bound (e.g. 1 for fractions); nil autoscales to the data.
@@ -69,7 +69,7 @@ private struct LineStyle: ViewModifier {
     func body(content: Content) -> some View { content.font(.system(size: size)) }
 }
 
-private struct UsageBar: View {
+struct UsageBar: View {
     let fraction: Double
     let color: Color
     var body: some View {

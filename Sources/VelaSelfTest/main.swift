@@ -1446,6 +1446,40 @@ struct VelaSelfTest {
         }
         // ===== end v1.10 System Stats tests =====
 
+        // ===== Eye Care plugin tests =====
+        do {
+            check("Eye Care plugin is registered under System with an Eye tab",
+                  BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.eyeCarePluginId }
+                  && PluginCategory.category(forPluginId: BuiltInPluginTemplates.eyeCarePluginId) == .system
+                  && HubTab.eyeCare.sfSymbol == "eye")
+            check("Eye Care lux curve clamps to floor/ceiling and grows monotonically",
+                  EyeCareMath.targetBrightness(lux: 0, floor: 15, ceiling: 90) == 15
+                  && EyeCareMath.targetBrightness(lux: 1200, floor: 15, ceiling: 90) == 90
+                  && EyeCareMath.targetBrightness(lux: 50, floor: 15, ceiling: 90) < EyeCareMath.targetBrightness(lux: 500, floor: 15, ceiling: 90))
+            check("Eye Care solar fallback is brighter at noon than midnight",
+                  EyeCareMath.solarBrightness(hour: 12, floor: 15, ceiling: 90) > EyeCareMath.solarBrightness(hour: 2, floor: 15, ceiling: 90))
+            check("Eye Care warmth maps 0->6500K and 100->3200K with reduced blue gamma",
+                  EyeCareMath.warmthKelvin(0) == 6500 && EyeCareMath.warmthKelvin(100) == 3200
+                  && EyeCareMath.gammaMultipliers(warmth: 100).b < EyeCareMath.gammaMultipliers(warmth: 0).b)
+            check("Eye Care glare risk fires only when room is dark and screen is bright",
+                  EyeCareMath.isGlareRisk(lux: 15, brightness: 80)
+                  && !EyeCareMath.isGlareRisk(lux: 300, brightness: 80)
+                  && !EyeCareMath.isGlareRisk(lux: 15, brightness: 30)
+                  && !EyeCareMath.isGlareRisk(lux: nil, brightness: 80))
+            let ecSuite = "vela.eyecare.selftest.\(UUID().uuidString)"
+            let ecDefaults = UserDefaults(suiteName: ecSuite)!
+            defer { ecDefaults.removePersistentDomain(forName: ecSuite) }
+            var ec = EyeCareSettings()
+            ec.isEnabled = false
+            ec.mode = .autoSync
+            ec.warmth = 42
+            ec.save(to: ecDefaults)
+            let reloaded = EyeCareSettings.load(from: ecDefaults)
+            check("Eye Care settings persist cleanly including disabled state",
+                  !reloaded.isEnabled && reloaded.mode == .autoSync && reloaded.warmth == 42)
+        }
+        // ===== end Eye Care plugin tests =====
+
         // ===== v1.10.1 Stats layout, device batteries =====
         do {
             let h: [StatsModule: Double] = [.bluetooth: 40, .battery: 70, .cpu: 190, .memory: 200, .gpu: 100, .disk: 150, .network: 190, .sensors: 120, .vela: 110]
@@ -2042,5 +2076,58 @@ struct VelaSelfTest {
               && !defaultVisible.contains(BuiltInPluginTemplates.diarizationPluginId)
               && optInVisible.contains(BuiltInPluginTemplates.meetingsPluginId)
               && optInVisible.contains(BuiltInPluginTemplates.diarizationPluginId))
+
+        // 8. Vela Lens natural-language screenshot & file search
+        let lensVisible = BuiltInPluginTemplates.visibleTemplates(showExperimental: false).map(\.id)
+        let lensCategory = PluginCategory.category(forPluginId: BuiltInPluginTemplates.lensPluginId)
+        let parsedInvoiceQuery = AppleIntelligenceService.deterministicParseSearchQuery("yesterday's invoice")
+        let parsedProjectQuery = AppleIntelligenceService.deterministicParseSearchQuery("my nextjs project from last week")
+        let yesterdayDate = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+        let fakeScreenshot = LensIndexedItem(
+            path: "/Users/test/Desktop/Screenshot 2026-12-09 at 4.12.05 PM.png",
+            fileName: "Screenshot 2026-12-09 at 4.12.05 PM.png",
+            kind: .image,
+            modifiedAt: yesterdayDate,
+            category: "invoice",
+            summary: "Acme Cloud invoice #2048 for $1,420 due Dec 24",
+            ocrText: "Acme Cloud Inc. Invoice #INV-2048 Total Due $1,420.00",
+            tags: ["invoice", "acme", "billing"],
+            visualLabels: ["document", "text"]
+        )
+        let invoiceHit = LensSearchService.scoreIndexedItem(
+            fakeScreenshot,
+            query: "yesterday's invoice",
+            parsed: parsedInvoiceQuery,
+            dateBounds: LensSearchService.resolveDateRange(filter: parsedInvoiceQuery.dateFilter)
+        )
+        let mkvQuery = AppleIntelligenceService.deterministicParseSearchQuery(".mkv")
+        let nameQuery = AppleIntelligenceService.deterministicParseSearchQuery("Rahul Kumar")
+        let dashQuery = AppleIntelligenceService.deterministicParseSearchQuery("healthcare dashboard")
+        let rahulShot = LensIndexedItem(
+            path: "/Users/test/Desktop/Screenshot 2026-12-08.png",
+            fileName: "Screenshot 2026-12-08.png",
+            kind: .image,
+            modifiedAt: yesterdayDate,
+            category: "other",
+            summary: "Healthcare Dashboard profile",
+            ocrText: "Healthcare Dashboard\nPatient Portal\nSigned in as Rahul Kumar",
+            tags: ["healthcare", "dashboard"]
+        )
+        let rahulHit = LensSearchService.scoreIndexedItem(rahulShot, query: "Rahul Kumar", parsed: nameQuery, dateBounds: nil)
+        let dashHit = LensSearchService.scoreIndexedItem(rahulShot, query: "healthcare dashboard", parsed: dashQuery, dateBounds: nil)
+        check("Vela Lens parses natural-language queries, .mkv/.mp4 videos, and ranks exact OCR matches (names & dashboards) first",
+              lensVisible.contains(BuiltInPluginTemplates.lensPluginId)
+              && lensCategory == .productivity
+              && parsedInvoiceQuery.dateFilter == "yesterday"
+              && parsedInvoiceQuery.keywords.contains("invoice")
+              && parsedInvoiceQuery.fileKinds.contains("image")
+              && parsedProjectQuery.fileKinds.contains("project")
+              && parsedProjectQuery.dateFilter == "last_7_days"
+              && mkvQuery.extensionFilter == "mkv"
+              && mkvQuery.fileKinds.contains("video")
+              && invoiceHit != nil
+              && (invoiceHit?.score ?? 0) > 50
+              && (rahulHit?.score ?? 0) > 150
+              && (dashHit?.score ?? 0) > 150)
     }
 }

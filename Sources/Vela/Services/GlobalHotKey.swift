@@ -37,6 +37,20 @@ public final class GlobalHotKey {
             modifiers: UInt32(optionKey),
             displayLabel: "⌥D"
         )
+
+        /// Vela Lens Spotlight overlay: Control + S
+        public static let controlS = Shortcut(
+            keyCode: UInt32(kVK_ANSI_S),
+            modifiers: UInt32(controlKey),
+            displayLabel: "⌃S"
+        )
+
+        /// Vela Lens Spotlight overlay + instant hands-free Voice: Control + Shift + S
+        public static let controlShiftS = Shortcut(
+            keyCode: UInt32(kVK_ANSI_S),
+            modifiers: UInt32(controlKey | shiftKey),
+            displayLabel: "⌃⇧S"
+        )
     }
 
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]

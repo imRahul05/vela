@@ -116,14 +116,26 @@ public enum BuiltInPluginTemplates {
     public static let dictationPluginId = "vela-dictation"
     public static let nowPlayingPluginId = "vela-now-playing"
     public static let statsPluginId = "vela-stats"
+    public static let lensPluginId = "vela-lens"
+    public static let eyeCarePluginId = "vela-eyecare"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest, statsManifest]
+        [lensManifest, dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, eyeCareManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest, statsManifest]
     }
 
     public static func visibleTemplates(showExperimental: Bool, installedIds: Set<String> = []) -> [VelaPluginManifest] {
         allTemplates.filter { !$0.isExperimental || showExperimental || installedIds.contains($0.id) }
     }
+
+    public static let lensManifest = VelaPluginManifest(
+        id: lensPluginId,
+        name: "Vela Lens",
+        version: "1.0.0",
+        description: "Press ⌃S for a Spotlight-style natural-language search across your screenshots, PDFs, and projects powered by Apple Vision + on-device FoundationModels. Press ⌘S inside Lens (or ⌃⇧S) to search by voice.",
+        sfSymbol: "sparkle.magnifyingglass",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
 
     public static let dictationManifest = VelaPluginManifest(
         id: dictationPluginId,
@@ -151,6 +163,16 @@ public enum BuiltInPluginTemplates {
         version: "1.0.0",
         description: "Live CPU, GPU, memory, disk, network, sensors, battery and Bluetooth stats with sparklines in the notch. Samples only while visible (0% CPU otherwise).",
         sfSymbol: "gauge",
+        sourceURL: nil,
+        cleanerRules: nil
+    )
+
+    public static let eyeCareManifest = VelaPluginManifest(
+        id: eyeCarePluginId,
+        name: "Eye Care",
+        version: "1.0.0",
+        description: "Ambient light sensor sync, native DDC/CI external monitor controls, hardware warmth LUT, glare alerts and 20-20-20 break reminders. 0% CPU when disabled or uninstalled.",
+        sfSymbol: "eye",
         sourceURL: nil,
         cleanerRules: nil
     )

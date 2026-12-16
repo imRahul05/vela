@@ -18,7 +18,8 @@ public enum PluginCategory: String, Sendable, CaseIterable, Identifiable {
 
     public static func category(forPluginId id: String) -> PluginCategory {
         switch id {
-        case BuiltInPluginTemplates.focusPluginId,
+        case BuiltInPluginTemplates.lensPluginId,
+             BuiltInPluginTemplates.focusPluginId,
              BuiltInPluginTemplates.scratchpadPluginId,
              BuiltInPluginTemplates.clipboardPluginId:
             return .productivity
@@ -30,6 +31,7 @@ public enum PluginCategory: String, Sendable, CaseIterable, Identifiable {
         case BuiltInPluginTemplates.cleanerPluginId,
              BuiltInPluginTemplates.portsPluginId,
              BuiltInPluginTemplates.statsPluginId,
+             BuiltInPluginTemplates.eyeCarePluginId,
              BuiltInPluginTemplates.phonePluginId:
             return .system
         case BuiltInPluginTemplates.gitPluginId,
