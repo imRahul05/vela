@@ -378,6 +378,8 @@ struct NotchRootView: View {
             return (store.cleanerResults.isEmpty ? 214 : 308) + extra
         case .stats:
             return 360 + extra
+        case .eyeCare:
+            return (store.eyeCareSettings.isEnabled ? 248 : 148) + extra
         }
     }
 
@@ -481,7 +483,7 @@ struct NotchRootView: View {
                 // Music sharing the right wing with agent badges needs at least art + indicator room.
                 return max(notchWidth + max(extraWing, showsMusicWings ? 120 : 0), 312)
             }
-            if let mini = store.statsMiniText {
+            if let mini = store.statsMiniText ?? store.eyeCareMiniText {
                 // Lowest priority: only reached when no agent status, hover label or music owns the wings.
                 return max(notchWidth + (Self.peekTextWidth(mini) + 28) * 2, 188)
             }
@@ -1049,7 +1051,8 @@ struct NotchRootView: View {
                         .lineLimit(1)
                         .padding(.trailing, 12)
                         .transition(VelaMotion.pop(reduceMotion))
-                } else if let mini = store.statsMiniText {
+                } else if let mini = store.statsMiniText ?? store.eyeCareMiniText {
+                    let targetTab: HubTab = store.statsMiniText != nil ? .stats : .eyeCare
                     Text(mini)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .monospacedDigit()
@@ -1058,7 +1061,7 @@ struct NotchRootView: View {
                         .fixedSize()
                         .padding(.trailing, 12)
                         .contentShape(Rectangle())
-                        .onTapGesture { userExpand(tab: .stats) }
+                        .onTapGesture { userExpand(tab: targetTab) }
                         .transition(.opacity)
                 }
             }

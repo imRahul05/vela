@@ -1446,6 +1446,40 @@ struct VelaSelfTest {
         }
         // ===== end v1.10 System Stats tests =====
 
+        // ===== Eye Care plugin tests =====
+        do {
+            check("Eye Care plugin is registered under System with an Eye tab",
+                  BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.eyeCarePluginId }
+                  && PluginCategory.category(forPluginId: BuiltInPluginTemplates.eyeCarePluginId) == .system
+                  && HubTab.eyeCare.sfSymbol == "eye")
+            check("Eye Care lux curve clamps to floor/ceiling and grows monotonically",
+                  EyeCareMath.targetBrightness(lux: 0, floor: 15, ceiling: 90) == 15
+                  && EyeCareMath.targetBrightness(lux: 1200, floor: 15, ceiling: 90) == 90
+                  && EyeCareMath.targetBrightness(lux: 50, floor: 15, ceiling: 90) < EyeCareMath.targetBrightness(lux: 500, floor: 15, ceiling: 90))
+            check("Eye Care solar fallback is brighter at noon than midnight",
+                  EyeCareMath.solarBrightness(hour: 12, floor: 15, ceiling: 90) > EyeCareMath.solarBrightness(hour: 2, floor: 15, ceiling: 90))
+            check("Eye Care warmth maps 0->6500K and 100->3200K with reduced blue gamma",
+                  EyeCareMath.warmthKelvin(0) == 6500 && EyeCareMath.warmthKelvin(100) == 3200
+                  && EyeCareMath.gammaMultipliers(warmth: 100).b < EyeCareMath.gammaMultipliers(warmth: 0).b)
+            check("Eye Care glare risk fires only when room is dark and screen is bright",
+                  EyeCareMath.isGlareRisk(lux: 15, brightness: 80)
+                  && !EyeCareMath.isGlareRisk(lux: 300, brightness: 80)
+                  && !EyeCareMath.isGlareRisk(lux: 15, brightness: 30)
+                  && !EyeCareMath.isGlareRisk(lux: nil, brightness: 80))
+            let ecSuite = "vela.eyecare.selftest.\(UUID().uuidString)"
+            let ecDefaults = UserDefaults(suiteName: ecSuite)!
+            defer { ecDefaults.removePersistentDomain(forName: ecSuite) }
+            var ec = EyeCareSettings()
+            ec.isEnabled = false
+            ec.mode = .autoSync
+            ec.warmth = 42
+            ec.save(to: ecDefaults)
+            let reloaded = EyeCareSettings.load(from: ecDefaults)
+            check("Eye Care settings persist cleanly including disabled state",
+                  !reloaded.isEnabled && reloaded.mode == .autoSync && reloaded.warmth == 42)
+        }
+        // ===== end Eye Care plugin tests =====
+
         // ===== v1.10.1 Stats layout, device batteries =====
         do {
             let h: [StatsModule: Double] = [.bluetooth: 40, .battery: 70, .cpu: 190, .memory: 200, .gpu: 100, .disk: 150, .network: 190, .sensors: 120, .vela: 110]

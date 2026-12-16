@@ -798,6 +798,8 @@ struct HubTabContent: View {
                 CleanTabView(store: store, onOpenDetailedInspector: onOpenDetailedCleaner)
             case .stats:
                 SystemStatsTabView(store: store)
+            case .eyeCare:
+                EyeCareTabView(store: store)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

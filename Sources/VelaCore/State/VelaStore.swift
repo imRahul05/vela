@@ -271,6 +271,23 @@ public final class VelaStore {
     @ObservationIgnored private var statsObservationArmed = false
     @ObservationIgnored private var statsObserversInstalled = false
     @ObservationIgnored private var statsAlertLimiter = StatsAlertLimiter()
+
+    // MARK: Eye Care plugin state (0% CPU when uninstalled or disabled)
+    public private(set) var eyeCareSnapshot = EyeCareSnapshot()
+    public var eyeCareSettings: EyeCareSettings = .load() {
+        didSet {
+            guard eyeCareSettings != oldValue else { return }
+            eyeCareSettings.save()
+            if eyeCareSettings.warmth != oldValue.warmth || eyeCareSettings.applyWarmthToBuiltIn != oldValue.applyWarmthToBuiltIn {
+                eyeCareService?.applyWarmth(
+                    eyeCareSettings.isEnabled ? eyeCareSettings.warmth : 0,
+                    includeBuiltIn: eyeCareSettings.applyWarmthToBuiltIn
+                )
+            }
+            syncEyeCare()
+        }
+    }
+    @ObservationIgnored private var eyeCareService: EyeCareService?
     public private(set) var scratchpadNotes: [ScratchpadNote] = []
     public var scratchpadDraft: String = ""
     public private(set) var scratchpadFeedback: String?
@@ -497,6 +514,10 @@ public final class VelaStore {
 
     public var isStatsPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.statsPluginId })
+    }
+
+    public var isEyeCarePluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.eyeCarePluginId })
     }
 
     public var isDictationPluginInstalled: Bool {
@@ -845,6 +866,7 @@ public final class VelaStore {
         if isScratchpadPluginInstalled { tabs.append(.notes) }
         if isCleanerPluginInstalled { tabs.append(.clean) }
         if isStatsPluginInstalled { tabs.append(.stats) }
+        if isEyeCarePluginInstalled { tabs.append(.eyeCare) }
         return tabs
     }
 
@@ -1050,6 +1072,7 @@ public final class VelaStore {
 
         syncNowPlayingService()
         syncSystemStats()
+        syncEyeCare()
 
         meetingPollTask?.cancel()
         meetingPollTask = nil
@@ -1315,6 +1338,104 @@ public final class VelaStore {
             }
         }
         statsSampler?.apply(plan: plan, modules: modules)
+    }
+
+    // MARK: - Eye Care (opt-in plugin; 0% CPU when uninstalled or disabled)
+
+    public var eyeCareMiniText: String? {
+        guard isEyeCarePluginInstalled, eyeCareSettings.isEnabled, eyeCareSettings.miniIndicatorEnabled, displayMode == .collapsed else {
+            return nil
+        }
+        if eyeCareSnapshot.isResting {
+            return "Rest \(eyeCareSnapshot.restSecondsRemaining)s"
+        }
+        let mins = max(1, (eyeCareSnapshot.breakSecondsRemaining + 59) / 60)
+        if let lux = eyeCareSnapshot.lux {
+            return "\(Int(lux.rounded()))lx · \(mins)m"
+        }
+        return "Eye · \(mins)m"
+    }
+
+    private func syncEyeCare() {
+        guard isEyeCarePluginInstalled && eyeCareSettings.isEnabled else {
+            eyeCareService?.stop(restoreGamma: true)
+            if !isEyeCarePluginInstalled {
+                eyeCareService = nil
+                eyeCareSnapshot = EyeCareSnapshot()
+            }
+            return
+        }
+        if eyeCareService == nil {
+            let svc = EyeCareService()
+            svc.onSnapshot = { [weak self] snap in
+                self?.eyeCareSnapshot = snap
+            }
+            svc.onAlert = { [weak self] id, title, message in
+                guard let self, self.isEyeCarePluginInstalled, self.eyeCareSettings.isEnabled else { return }
+                let event = AgentEvent(
+                    sessionId: "vela-eyecare:\(id)",
+                    adapterId: "terminal",
+                    sourceName: "Vela Eye Care",
+                    status: .needsAttention,
+                    title: title,
+                    message: message
+                )
+                Task { await self.ingest(event: event) }
+            }
+            eyeCareService = svc
+        }
+        eyeCareService?.updateSettings(
+            eyeCareSettings,
+            installed: true,
+            isDisplayAsleep: isDisplayAsleep,
+            isRecordingMeeting: isRecordingMeeting,
+            idleSecondsProvider: { [weak self] in self?.idleMonitor.currentIdleSeconds() ?? 0 }
+        )
+    }
+
+    public func setEyeCareBrightness(_ value: Int) {
+        let clamped = max(0, min(100, value))
+        if eyeCareSettings.mode == .autoSync {
+            eyeCareSettings.mode = .manual
+        }
+        eyeCareSettings.brightness = clamped
+        eyeCareService?.setManualBrightness(clamped)
+    }
+
+    public func setEyeCareContrast(_ value: Int) {
+        let clamped = max(0, min(100, value))
+        eyeCareSettings.contrast = clamped
+        eyeCareService?.setManualContrast(clamped)
+    }
+
+    public func applyEyeCarePreset(_ preset: EyeCarePreset) {
+        let v = preset.values
+        eyeCareSettings.mode = .manual
+        eyeCareSettings.brightness = v.brightness
+        eyeCareSettings.contrast = v.contrast
+        eyeCareSettings.warmth = v.warmth
+        eyeCareService?.setManualBrightness(v.brightness)
+        eyeCareService?.setManualContrast(v.contrast)
+        eyeCareService?.applyWarmth(
+            eyeCareSettings.isEnabled ? v.warmth : 0,
+            includeBuiltIn: eyeCareSettings.applyWarmthToBuiltIn
+        )
+    }
+
+    public func startEyeCareBreakNow() {
+        eyeCareService?.startBreakNow(intervalMinutes: eyeCareSettings.breakIntervalMinutes)
+    }
+
+    public func snoozeEyeCareBreak() {
+        eyeCareService?.snoozeBreak(minutes: 5)
+    }
+
+    public func resetEyeCareBreak() {
+        eyeCareService?.resetBreak(intervalMinutes: eyeCareSettings.breakIntervalMinutes)
+    }
+
+    public func refreshEyeCareDisplays() {
+        eyeCareService?.refreshDisplays()
     }
 
     private func receiveStats(_ snap: StatsSnapshot) {
@@ -1827,6 +1948,11 @@ public final class VelaStore {
                 stopFocusTimer()
             } else if id == BuiltInPluginTemplates.statsPluginId {
                 if selectedTab == .stats { selectedTab = .activity }
+            } else if id == BuiltInPluginTemplates.eyeCarePluginId {
+                eyeCareService?.stop(restoreGamma: true)
+                eyeCareService = nil
+                eyeCareSnapshot = EyeCareSnapshot()
+                if selectedTab == .eyeCare { selectedTab = .activity }
             }
             syncClipboardWatcher()
             syncPhoneCompanionServer()

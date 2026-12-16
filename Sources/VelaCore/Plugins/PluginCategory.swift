@@ -31,6 +31,7 @@ public enum PluginCategory: String, Sendable, CaseIterable, Identifiable {
         case BuiltInPluginTemplates.cleanerPluginId,
              BuiltInPluginTemplates.portsPluginId,
              BuiltInPluginTemplates.statsPluginId,
+             BuiltInPluginTemplates.eyeCarePluginId,
              BuiltInPluginTemplates.phonePluginId:
             return .system
         case BuiltInPluginTemplates.gitPluginId,
