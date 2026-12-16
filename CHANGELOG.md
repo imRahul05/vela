@@ -7,6 +7,12 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.7] - 2026-12-16
+
+### Added
+- **Vela Lens (`#32`, opt-in plugin).** Press `⌃S` for a Liquid Glass Spotlight-style natural-language search across your screenshots, videos (`.mp4`/`.mkv`), PDFs, and projects powered by on-device Apple `Vision` OCR and `FoundationModels`—with voice search via `⌘S` inside Lens (or `⌃⇧S`).
+- **Eye Care (`#33`, opt-in plugin, `0%` CPU when disabled or uninstalled).** Adaptive display and eye-protection plugin under **System** featuring MacBook ambient light sensor (`IOHID`) reading, native Apple Silicon `IOAVService` DDC/CI external monitor brightness (`VCP 0x10`) and contrast (`VCP 0x12`) controls, hardware display warmth LUT targeting external monitors by default (with an optional `MacBook` toggle), 3 modes (`Companion`, `Auto-Sync` with solar fallback when lid-closed, `Manual`), `Day`/`Code`/`Read`/`Night` presets, 20-20-20 active-screen break reminders, and dark-room glare alerts.
+
 ## [1.10.6] - Unreleased
 
 ### Added
