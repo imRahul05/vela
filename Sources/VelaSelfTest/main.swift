@@ -1877,6 +1877,7 @@ struct VelaSelfTest {
         // ===== end v1.10.4 tests =====
 
         runMeetingAudioV1105Tests(check: check)
+        runShareShelfTests(check: check)
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
@@ -2130,4 +2131,49 @@ struct VelaSelfTest {
               && (rahulHit?.score ?? 0) > 150
               && (dashHit?.score ?? 0) > 150)
     }
+}
+
+// ===== Share shelf + LocalDrop on demand =====
+private func runShareShelfTests(check: (String, Bool) -> Void) {
+    let server = ShareShelfLogic.resolvedServer(nil)
+    check("Share shelf: default LocalDrop server is https",
+          server.scheme == "https" && server.host == "localdrop.up.railway.app")
+    check("Share shelf: custom servers must be https (http only on localhost), no credentials, origin only",
+          ShareShelfLogic.normalizedServer("drop.example.com/some/path?x=1")?.absoluteString == "https://drop.example.com"
+          && ShareShelfLogic.normalizedServer("http://drop.example.com") == nil
+          && ShareShelfLogic.normalizedServer("http://localhost:3000")?.absoluteString == "http://localhost:3000"
+          && ShareShelfLogic.normalizedServer("https://user:pw@drop.example.com") == nil
+          && ShareShelfLogic.normalizedServer("  ") == nil)
+    check("Share shelf: embed URL and key link",
+          ShareShelfLogic.embedURL(server: server).absoluteString == server.absoluteString + "/?embed=vela"
+          && ShareShelfLogic.keyLink(server: server, key: "482-913").absoluteString == server.absoluteString + "/?key=482-913")
+    check("Share shelf: bridge accepts only the exact server origin",
+          ShareShelfLogic.isSameOrigin(URL(string: server.absoluteString + "/anything"), as: server)
+          && !ShareShelfLogic.isSameOrigin(URL(string: "https://evil.example.com/"), as: server)
+          && !ShareShelfLogic.isSameOrigin(URL(string: "http://" + (server.host ?? "") + "/"), as: server)
+          && ShareShelfLogic.isSameOrigin(scheme: "https", host: server.host ?? "", port: 0, as: server)
+          && !ShareShelfLogic.isSameOrigin(scheme: "https", host: server.host ?? "", port: 8443, as: server))
+    check("Share shelf: peer file names are reduced to a safe last component",
+          ShareShelfLogic.sanitizedFileName("../../.ssh/authorized_keys") == "authorized_keys"
+          && ShareShelfLogic.sanitizedFileName(".hidden") == "hidden"
+          && ShareShelfLogic.sanitizedFileName("a:b.txt") == "a_b.txt"
+          && ShareShelfLogic.sanitizedFileName("") == "LocalDrop file"
+          && ShareShelfLogic.sanitizedFileName(String(repeating: "x", count: 300) + ".pdf").count <= 180)
+    let folder = URL(fileURLWithPath: "/tmp/LocalDrop", isDirectory: true)
+    let taken: Set<String> = ["/tmp/LocalDrop/report.pdf", "/tmp/LocalDrop/report 2.pdf"]
+    check("Share shelf: received files never overwrite (report 3.pdf)",
+          ShareShelfLogic.uniqueDestination(for: "report.pdf", in: folder) { taken.contains($0.path) }.lastPathComponent == "report 3.pdf"
+          && ShareShelfLogic.uniqueDestination(for: "new.txt", in: folder) { taken.contains($0.path) }.lastPathComponent == "new.txt")
+    let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let zone = ShareShelfLogic.dragZone(screenFrame: screen, notchWidth: 200)
+    check("Share shelf: drag zone hangs under the notch only",
+          zone.contains(CGPoint(x: 756, y: 960)) && zone.contains(CGPoint(x: 756 + 250, y: 900))
+          && !zone.contains(CGPoint(x: 756, y: 700)) && !zone.contains(CGPoint(x: 100, y: 970)))
+    let now = Date(timeIntervalSince1970: 1_000)
+    check("Share shelf: receive countdown text",
+          ShareShelfLogic.countdownText(until: now.addingTimeInterval(598), now: now) == "9:58 left"
+          && ShareShelfLogic.countdownText(until: now.addingTimeInterval(-5), now: now) == "0:00 left"
+          && ShareShelfLogic.receiveWindow == 600 && ShareShelfLogic.idleShutdown == 120)
+    check("Share shelf: device initials",
+          ShareShelfLogic.initials("Swift Falcon") == "SF" && ShareShelfLogic.initials("pixel") == "PI")
 }

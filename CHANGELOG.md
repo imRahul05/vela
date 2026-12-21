@@ -7,6 +7,14 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.8] - Unreleased
+
+### Added
+- **Notch Share Shelf & on-demand LocalDrop (`#37`, `0` WebKit processes when idle).** Drag any file from Finder up to the notch to drop onto **AirDrop**, **Messages**, **Mail**, **WhatsApp / Telegram** (if installed), **More…**, or **LocalDrop** (*Same Wi-Fi* or *Anywhere, with a key* + CoreImage QR code). Includes a 10-minute **Receive** button (`↓`) in the hub header, a **Share** section in the menu bar (`Share Shelf`, `Receive with LocalDrop`, `LocalDrop Always Ready`), automatic saving to `~/Downloads/LocalDrop` with safe non-overwriting filenames, and automatic 2-minute idle shutdown.
+
+### Fixed
+- **Notch header layout on narrow widths.** Prevented the `"Vela"` title and the green version update chip from wrapping or cutting off when the notch is resized narrow (`ViewThatFits` collapses the update pill to a clean download icon when space is tight).
+
 ## [1.10.7] - 2026-12-16
 
 ### Added

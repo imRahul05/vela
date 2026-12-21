@@ -37,6 +37,8 @@ public final class NotchWindowController {
     private var hoverInteractionMonitor: Any?
     private var hoverCollapseTask: Task<Void, Never>?
     private var hoverCardCloseTask: Task<Void, Never>?
+    /// Drag-a-file-to-the-notch share shelf (opens on a file drag, idle otherwise).
+    private var shareShelfController: ShareShelfController?
 
     public init(
         store: VelaStore,
@@ -78,7 +80,13 @@ public final class NotchWindowController {
         panel.isMovable = false
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true // click-through until the mouse is over a visible region
-        panel.contentView = hostingView
+        // A plain container holds the SwiftUI notch plus, only while LocalDrop runs, its 2×2 pt hidden web view.
+        let container = NSView(frame: initialRect)
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
+        hostingView.frame = container.bounds
+        container.addSubview(hostingView)
+        panel.contentView = container
 
         self.panel = panel
 
@@ -93,6 +101,24 @@ public final class NotchWindowController {
         repositionOnActiveDisplay()
         observeDisplayMode()
         installMouseTransparencyMonitors()
+        installShareShelf(container: container)
+    }
+
+    private func installShareShelf(container: NSView) {
+        let shelf = ShareShelfModel.shared
+        shelf.localDrop.hostView = container
+        shelf.prepareNotch = { [weak self] in
+            guard let self else { return }
+            if self.store.displayMode == .expandedHub { self.store.collapse() }
+            self.store.isNowPlayingCardOpen = false
+        }
+        shareShelfController = ShareShelfController(
+            panel: panel,
+            isPointInteractive: { [weak self] point in self?.isPointInteractive(point) ?? false },
+            isNotchHidden: { [weak self] in self?.store.isNotchHidden ?? true },
+            refreshTransparency: { [weak self] in self?.updateMouseTransparency() }
+        )
+        shelf.launch()
     }
 
     public func show() {
@@ -107,6 +133,7 @@ public final class NotchWindowController {
         let originX = round(screenFrame.midX - width / 2)
         let originY = screenFrame.maxY - panelSize.height
         panel.setFrame(NSRect(x: originX, y: originY, width: width, height: panelSize.height), display: true)
+        panel.contentView?.frame = NSRect(origin: .zero, size: CGSize(width: width, height: panelSize.height))
         hostingView.frame = NSRect(origin: .zero, size: CGSize(width: width, height: panelSize.height))
         updateMouseTransparency()
     }
@@ -142,15 +169,18 @@ public final class NotchWindowController {
     private func installMouseTransparencyMonitors() {
         // Global monitor sees moves over other apps (panel is click-through there); local sees moves over the panel.
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp]
-        mouseMoveGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+        mouseMoveGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            let type = event.type
             Task { @MainActor [weak self] in
                 self?.updateMouseTransparency()
                 self?.evaluateHoverAutoClose()
+                self?.shareShelfController?.handle(type)
             }
         }
         mouseMoveLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             self?.updateMouseTransparency()
             self?.evaluateHoverAutoClose()
+            self?.shareShelfController?.handle(event.type)
             return event
         }
     }

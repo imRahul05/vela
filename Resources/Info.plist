@@ -34,6 +34,8 @@
 	<string>Vela reads your calendar (read-only, on this Mac) to name meeting notes after the current event and list its attendees. Events are never modified or uploaded.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Vela finds your other devices on this Wi-Fi only while you send or receive with LocalDrop, so files can go straight between them.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Vela uses your microphone only while you actively record with the optional Meeting Transcriber plugin. All transcription runs 100% on-device.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

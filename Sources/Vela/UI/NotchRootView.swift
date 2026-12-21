@@ -238,6 +238,19 @@ struct NotchRootView: View {
         return "Vela notch"
     }
 
+    private var shareShelf: ShareShelfModel { ShareShelfModel.shared }
+    private var shareShelfGap: CGFloat { 8 }
+    /// The expanded hub fills the panel, so the shelf waits behind it (a transfer or question keeps going) until it closes.
+    private var showsShareShelf: Bool { shareShelf.isOpen && store.displayMode != .expandedHub }
+
+    /// Drag a file near the notch: Mac share options + LocalDrop (see Share/ShareShelfView.swift).
+    @ViewBuilder
+    private var shareShelfOverlay: some View {
+        if store.displayMode != .expandedHub {
+            ShareShelfView(model: shareShelf, topGap: shareShelfGap, reduceMotion: reduceMotion)
+        }
+    }
+
     /// The card stays mounted while a track exists and grows out of the notch's bottom edge when opened
     /// (see `NowPlayingCardView`); it is closed (zero height, invisible, non-interactive) otherwise.
     @ViewBuilder
@@ -270,6 +283,13 @@ struct NotchRootView: View {
                 top: totalPanelHeight,
                 width: NowPlayingCardView.width + pad * 2,
                 height: nowPlayingCardGap + nowPlayingCardHeight + pad
+            ))
+        }
+        if showsShareShelf {
+            regions.append(NotchInteractiveRegion(
+                top: totalPanelHeight,
+                width: ShareShelfView.width + pad * 2,
+                height: shareShelfGap + ShareShelfView.height(for: shareShelf.screen) + pad
             ))
         }
         return regions
@@ -812,6 +832,8 @@ struct NotchRootView: View {
             .animation(.easeInOut(duration: 0.25), value: store.showsThunderBurst)
 
             nowPlayingCardOverlay
+
+            shareShelfOverlay
 
             Spacer(minLength: 0)
         }
@@ -1489,6 +1511,8 @@ struct NotchRootView: View {
                     Text("Vela")
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.94))
+                        .lineLimit(1)
+                        .fixedSize()
                     HubMacBatteryChip(store: store)
                     HubBatteryChips(devices: store.hubBluetooth)
                 }
