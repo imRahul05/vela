@@ -462,14 +462,25 @@ struct HubHeaderRightWing: View {
             Button {
                 store.openEventURL(update.downloadURL)
             } label: {
-                HStack(spacing: 3) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 9))
+                        Text("v\(update.latestVersion)")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                    }
+                    .fixedSize()
+                    .foregroundStyle(.black)
+                    .capsuleChip(Color(hex: "#34D399"), h: 6.5, v: 2.5)
+
                     Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 9))
-                    Text("v\(update.latestVersion)")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .frame(width: 22, height: 22)
+                        .background(Color(hex: "#34D399"), in: Circle())
+                        .contentShape(Circle())
                 }
-                .foregroundStyle(.black)
-                .capsuleChip(Color(hex: "#34D399"), h: 6.5, v: 2.5)
             }
             .buttonStyle(.plain)
             .help("New update available: Vela v\(update.latestVersion) — click to download")
@@ -542,6 +553,19 @@ struct HubHeaderRightWing: View {
         .help(store.isDoNotDisturb ? "Alerts paused — click to resume" : "Alerts on — click to pause (Do Not Disturb)")
     }
 
+    /// LocalDrop Receive: makes this Mac visible to other devices for 10 minutes (blue while on).
+    @ViewBuilder
+    private var hubReceiveButton: some View {
+        let shelf = ShareShelfModel.shared
+        let on = shelf.isReceiving || shelf.alwaysReady
+        stateButton("arrow.down.to.line", tint: on ? Color(hex: "#6EA8FF") : nil) {
+            store.collapse()
+            shelf.showReceiveCard()
+        }
+        .velaA11y(label: "Receive with LocalDrop", value: on ? "On" : "Off")
+        .help(on ? "LocalDrop is ready to receive — click to see it" : "Receive files with LocalDrop for 10 minutes")
+    }
+
     @ViewBuilder
     private var hubHideButton: some View {
         // The hub is only reachable while the notch is visible, so show "visible" (eye); clicking ghosts it.
@@ -565,7 +589,7 @@ struct HubHeaderRightWing: View {
 
     @ViewBuilder
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             hubUpdateChip
 
             hubDisplayMenu
@@ -573,6 +597,8 @@ struct HubHeaderRightWing: View {
             hubAppearanceButton
 
             hubDNDButton
+
+            hubReceiveButton
 
             hubHideButton
 

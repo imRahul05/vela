@@ -147,6 +147,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         awayItem.state = store.awayModeEnabled ? .on : .off
         menu.addItem(awayItem)
 
+        addShareItems(to: menu)
 
         menu.addItem(NSMenuItem.sectionHeader(title: "Notch"))
         // Notch Appearance Submenu (Shape & Size)
@@ -516,6 +517,47 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func requestDictationAccessibility() {
         store.requestDictationAccessibility()
+    }
+
+    // MARK: Share shelf + LocalDrop
+
+    private func addShareItems(to menu: NSMenu) {
+        let shelf = ShareShelfModel.shared
+        menu.addItem(NSMenuItem.sectionHeader(title: "Share"))
+
+        let shelfItem = NSMenuItem(title: "Share Shelf (Drag a File to the Notch)", action: #selector(toggleShareShelf), keyEquivalent: "")
+        shelfItem.target = self
+        shelfItem.state = shelf.shelfEnabled ? .on : .off
+        menu.addItem(shelfItem)
+
+        let receiveTitle: String
+        if let until = shelf.receiveUntil, until > Date() {
+            receiveTitle = "Stop Receiving (\(ShareShelfLogic.countdownText(until: until)))"
+        } else {
+            receiveTitle = "Receive with LocalDrop (10 min)"
+        }
+        let receiveItem = NSMenuItem(title: receiveTitle, action: #selector(toggleReceiving), keyEquivalent: "")
+        receiveItem.target = self
+        menu.addItem(receiveItem)
+
+        let readyItem = NSMenuItem(title: "LocalDrop Always Ready", action: #selector(toggleLocalDropAlwaysReady), keyEquivalent: "")
+        readyItem.target = self
+        readyItem.state = shelf.alwaysReady ? .on : .off
+        readyItem.toolTip = "Keeps LocalDrop loaded so files and texts can reach this Mac anytime. Uses more memory."
+        menu.addItem(readyItem)
+    }
+
+    @objc private func toggleShareShelf() {
+        ShareShelfModel.shared.shelfEnabled.toggle()
+    }
+
+    @objc private func toggleReceiving() {
+        let shelf = ShareShelfModel.shared
+        if shelf.isReceiving { shelf.stopReceiving() } else { shelf.startReceiving() }
+    }
+
+    @objc private func toggleLocalDropAlwaysReady() {
+        ShareShelfModel.shared.alwaysReady.toggle()
     }
 
     @objc private func toggleHaptics() {
