@@ -607,11 +607,14 @@ final class ShareShelfModel {
         guard unlinkStep == .waiting else { return }
         unlinkStep = .sent
         localDrop.command("unlink") { [weak self] ok, value in
-            guard let self else { return }
-            if ok { self.isLinked = false }
+            // Ended already (a `link-error`, the time limit or Cancel): the next `ready` says what is true.
+            guard let self, self.unlinkStep == .sent else { return }
+            // The page resolves `false` when it couldn't save the new identity.
+            let unlinked = ok && value as? Bool == true
+            if unlinked { self.isLinked = false }
             let detail = ShareShelfLogic.isUnknownCommand(value as? String)
                 ? "This LocalDrop server doesn't support linking yet." : "LocalDrop couldn't unlink. Try again."
-            self.finishUnlink(ok ? ShelfResult(ok: true, title: "Unlinked", detail: "Your browser is its own device again.")
+            self.finishUnlink(unlinked ? ShelfResult(ok: true, title: "Unlinked", detail: "Your browser is its own device again.")
                                  : ShelfResult(ok: false, title: "Couldn't unlink", detail: detail))
         }
     }
@@ -735,7 +738,6 @@ final class ShareShelfModel {
             finishLink(ShelfResult(ok: true, title: "Linked with \(browser)", detail: "Both now appear to others as one device."),
                        cancelOnPage: false)
         case .linkEnded(let reason):
-            if reason == "left" { isLinked = false }
             let text = ShareShelfLogic.linkEndedText(reason)
             finishLink(ShelfResult(ok: false, title: text.title, detail: text.detail), cancelOnPage: false)
         case .linkError(let message):

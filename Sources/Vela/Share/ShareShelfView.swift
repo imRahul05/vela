@@ -441,7 +441,7 @@ struct ShareShelfView: View {
                 Text("Approve only if your browser shows the same number.")
                     .font(.system(size: 12, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
-                Text("It will share this Mac's LocalDrop identity and trusted devices.")
+                Text("Devices that trust this Mac will trust that browser too.")
                     .font(.system(size: 10.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
