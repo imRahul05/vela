@@ -12,7 +12,7 @@ Download the latest **`Vela.dmg`** from [GitHub Releases](https://github.com/imR
 
 **What's new:** see the [Changelog](CHANGELOG.md).
 
-**Shortcuts:** `⌃⌥Space` opens the hub · `⌃⌥,` opens Setup · `⌥D` dictates into any app (with the Universal Dictation plugin).
+**Shortcuts:** `⌃⌥Space` opens the hub · `⌃⌥,` opens Settings · `⌥D` dictates into any app (with the Universal Dictation plugin).
 
 ---
 
@@ -49,7 +49,7 @@ The mounted DMG shows the same steps. You can read every line of the code and bu
 
 ## 13 Opt-In Plugins (0% CPU When Uninstalled)
 
-Install or remove any plugin anytime from the Notch **`+`** button or **Menubar `✦` → Plugins**:
+Install or remove any plugin anytime from the Notch **`+`** button or **Settings → Plugins**:
 
 1. **Agent Handoff** — 1-click `Verify` / `Explain` / `Continue` context handoff between Antigravity, Claude Code, Codex, and OpenCode with secret redaction, live streaming output, and `Resume in Claude / Codex ↗`.
 2. **Focus / Pomodoro Timer** — Ambient countdown in the collapsed Notch wing + compact `25m` / `5m` strip in Activity.
@@ -70,7 +70,7 @@ Install or remove any plugin anytime from the Notch **`+`** button or **Menubar 
 With the Speaker Diarization plugin installed, the remote side of a call (system audio) is split into **Speaker 1, 2, 3...**:
 
 - **Built in (no download):** each spoken turn is turned into an 80-number voice embedding (log-mel to MFCC plus deltas, mean and standard deviation over speech frames) with Accelerate, then clustered online with cosine similarity. Turns under about 1.2 s ("yeah") inherit the previous speaker, at most 8 speakers are kept, and when you stop recording the whole meeting is re-clustered so earlier lines are relabelled consistently. Everything runs on a background queue with bounded memory.
-- **Better accuracy, opt-in:** menu bar, **Better speaker separation (downloads ~15 MB, on-device)**. This downloads the Apache-2.0 [CAM++ speaker model](https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML) (CoreML conversion of Alibaba DAMO's 3D-Speaker CAM++), pinned to one revision and verified by SHA-256, into `~/Library/Application Support/Vela/models/`. You can also drop your own CoreML `.mlmodelc`/`.mlpackage` with a `[1, 500, 80]` log-mel input and a vector output in that folder; it is used when the option is on. If a model is missing or fails to load, Vela falls back to the built-in embedding.
+- **Better accuracy, opt-in:** turn on **Settings → Plugins → Better speaker separation**. This downloads the Apache-2.0 [CAM++ speaker model](https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML) (CoreML conversion of Alibaba DAMO's 3D-Speaker CAM++), pinned to one revision and verified by SHA-256, into `~/Library/Application Support/Vela/models/`. You can also drop your own CoreML `.mlmodelc`/`.mlpackage` with a `[1, 500, 80]` log-mel input and a vector output in that folder; it is used when the option is on. If a model is missing or fails to load, Vela falls back to the built-in embedding.
 - **Naming:** click a remote label in the Meetings tab to type a name or choose a calendar attendee. It applies to all lines of that speaker and is saved in the note. With exactly one other attendee on the event, Vela suggests that name. Exported notes use your full name for "You"; the live view keeps "You".
 - **Limitation:** the microphone stream is always "You". Several people sharing one microphone in the same room are not separated, and heavily overlapping speech is attributed to whoever dominates the turn.
 

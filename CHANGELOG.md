@@ -7,6 +7,21 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.10] - Unreleased
+
+### Added
+- **A new Settings window.** Press `⌃⌥,` or choose **Settings…** in the menu bar. Every option is in one place, grouped into pages with a search box, and a small picture of the notch shows what a change does. An arrow beside a changed option puts it back.
+- **Test approval.** **Alerts and approvals** can send a sample permission request as well as a sample finished task.
+
+### Changed
+- **The menu bar menu is short.** Open Vela, dictation, Lens, LocalDrop, Do Not Disturb, the notch, Settings, updates and Quit. Everything else moved to Settings.
+- **The menu bar icon is the Vela logo.**
+- **The Setup & Permissions window is gone.** Settings replaces it and shows what macOS really allows.
+- `⌘W` closes the window in front.
+
+### Removed
+- The sample alerts for Antigravity, Codex and a custom agent.
+
 ## [1.10.9] - 2026-12-22
 
 ### Added

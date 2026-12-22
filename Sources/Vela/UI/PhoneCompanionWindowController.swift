@@ -16,17 +16,19 @@ public final class PhoneCompanionWindowController {
         self.store = store
     }
 
-    public func show() {
+    /// `push` opens on the push alerts tab instead of the QR code.
+    public func show(push: Bool = false) {
         store.collapse()
         store.refreshPhoneAddresses()
 
+        let content = NSHostingView(rootView: PhoneCompanionView(store: store, selectedTab: push ? .remote5G : .localQR))
         if let existing = window {
+            existing.contentView = content
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
 
-        let hosting = NSHostingView(rootView: PhoneCompanionView(store: store))
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -39,7 +41,7 @@ public final class PhoneCompanionWindowController {
         win.backgroundColor = NSColor(calibratedRed: 0.055, green: 0.06, blue: 0.075, alpha: 1.0)
         win.appearance = NSAppearance(named: .darkAqua)
         win.center()
-        win.contentView = hosting
+        win.contentView = content
         win.isReleasedWhenClosed = false
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -55,7 +57,7 @@ private enum PhoneTab: String, CaseIterable, Identifiable {
 
 private struct PhoneCompanionView: View {
     @Bindable var store: VelaStore
-    @State private var selectedTab: PhoneTab = .localQR
+    @State var selectedTab: PhoneTab
     @State private var copiedLabel: String?
 
     var body: some View {

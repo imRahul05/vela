@@ -64,6 +64,8 @@ public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
     public let sourceURL: String?
     public let cleanerRules: [CleanerRule]?
     public let isExperimental: Bool
+    /// One line for the Settings list; built-in templates only, never saved to disk.
+    public let summary: String
 
     public init(
         id: String,
@@ -73,7 +75,8 @@ public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
         sfSymbol: String,
         sourceURL: String? = nil,
         cleanerRules: [CleanerRule]? = nil,
-        isExperimental: Bool = false
+        isExperimental: Bool = false,
+        summary: String = ""
     ) {
         self.id = id
         self.name = name
@@ -83,6 +86,7 @@ public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
         self.sourceURL = sourceURL
         self.cleanerRules = cleanerRules
         self.isExperimental = isExperimental
+        self.summary = summary
     }
 
     enum CodingKeys: String, CodingKey {
@@ -99,6 +103,7 @@ public struct VelaPluginManifest: Codable, Identifiable, Sendable, Equatable {
         sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL)
         cleanerRules = try c.decodeIfPresent([CleanerRule].self, forKey: .cleanerRules)
         isExperimental = try c.decodeIfPresent(Bool.self, forKey: .isExperimental) ?? false
+        summary = ""
     }
 }
 
@@ -134,7 +139,8 @@ public enum BuiltInPluginTemplates {
         description: "Press ⌃S for a Spotlight-style natural-language search across your screenshots, PDFs, and projects powered by Apple Vision + on-device FoundationModels. Press ⌘S inside Lens (or ⌃⇧S) to search by voice.",
         sfSymbol: "sparkle.magnifyingglass",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Search screenshots, PDFs and projects in plain words"
     )
 
     public static let dictationManifest = VelaPluginManifest(
@@ -144,7 +150,8 @@ public enum BuiltInPluginTemplates {
         description: "Press ⌥D in any app (Notes, WhatsApp, Claude Code, browser) to speak & type using macOS 26 Neural Speech (auto-fallback to Dictation) + optional on-device Apple Intelligence polish.",
         sfSymbol: "mic.badge.plus",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Speak and type in any app"
     )
 
     public static let nowPlayingManifest = VelaPluginManifest(
@@ -154,7 +161,8 @@ public enum BuiltInPluginTemplates {
         description: "Shows what's playing in any app or browser tab in the notch, with play, pause and skip controls.",
         sfSymbol: "music.note",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "See and control what is playing, right in the notch"
     )
 
     public static let statsManifest = VelaPluginManifest(
@@ -164,7 +172,8 @@ public enum BuiltInPluginTemplates {
         description: "Live CPU, GPU, memory, disk, network, sensors, battery and Bluetooth stats with sparklines in the notch. Samples only while visible (0% CPU otherwise).",
         sfSymbol: "gauge",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "CPU, memory, network, battery and more"
     )
 
     public static let eyeCareManifest = VelaPluginManifest(
@@ -174,7 +183,8 @@ public enum BuiltInPluginTemplates {
         description: "Ambient light sensor sync, native DDC/CI external monitor controls, hardware warmth LUT, glare alerts and 20-20-20 break reminders. 0% CPU when disabled or uninstalled.",
         sfSymbol: "eye",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Display warmth, brightness and break reminders"
     )
 
     public static let focusManifest = VelaPluginManifest(
@@ -184,7 +194,8 @@ public enum BuiltInPluginTemplates {
         description: "Ambient Pomodoro & Focus countdown (25m Focus / 5m Break) in the collapsed Notch wing with a gentle completion chime (0% CPU when idle).",
         sfSymbol: "timer",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "25 minutes of focus, 5 minutes of break"
     )
 
     public static let handoffManifest = VelaPluginManifest(
@@ -194,7 +205,8 @@ public enum BuiltInPluginTemplates {
         description: "1-click Verify, Explain, or Continue context handoff between Claude Code, Codex CLI, OpenCode, Antigravity & Cursor right from the Notch.",
         sfSymbol: "arrow.triangle.swap",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Pass context from one agent to another"
     )
 
     public static let diarizationManifest = VelaPluginManifest(
@@ -205,7 +217,8 @@ public enum BuiltInPluginTemplates {
         sfSymbol: "person.2.wave.2",
         sourceURL: nil,
         cleanerRules: nil,
-        isExperimental: true
+        isExperimental: true,
+        summary: "Tells remote speakers apart"
     )
 
     public static let meetingsManifest = VelaPluginManifest(
@@ -216,7 +229,8 @@ public enum BuiltInPluginTemplates {
         sfSymbol: "waveform",
         sourceURL: nil,
         cleanerRules: nil,
-        isExperimental: true
+        isExperimental: true,
+        summary: "Transcribes your calls on this Mac"
     )
 
     public static let portsManifest = VelaPluginManifest(
@@ -226,7 +240,8 @@ public enum BuiltInPluginTemplates {
         description: "Auto-detects active localhost dev servers (Next.js, Vite, Python, Go, etc.) with 1-click Open in Browser or Kill Port.",
         sfSymbol: "network",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Open or stop servers running on localhost"
     )
 
     public static let scratchpadManifest = VelaPluginManifest(
@@ -236,7 +251,8 @@ public enum BuiltInPluginTemplates {
         description: "Fast dictation & prompt scratchpad inside the Notch — jot or dictate prompts, pin them, and copy to any agent in one click.",
         sfSymbol: "note.text",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Jot or dictate prompts, then copy them to any agent"
     )
 
     public static let gitManifest = VelaPluginManifest(
@@ -246,7 +262,8 @@ public enum BuiltInPluginTemplates {
         description: "Watches your open GitHub pull requests via `gh` CLI and surfaces a compact status pill inside the Activity tab (0% CPU when disabled).",
         sfSymbol: "arrow.triangle.pull",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Your open pull requests in the Activity tab"
     )
 
     public static let phoneManifest = VelaPluginManifest(
@@ -256,7 +273,8 @@ public enum BuiltInPluginTemplates {
         description: "Local Wi-Fi mobile dashboard via QR code plus free, AES-256-GCM encrypted 5G push alerts (ntfy, Telegram, or Vercel).",
         sfSymbol: "iphone.radiowaves.left.and.right",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "See your agents from your phone"
     )
 
     public static let clipboardManifest = VelaPluginManifest(
@@ -266,7 +284,8 @@ public enum BuiltInPluginTemplates {
         description: "Fast, privacy-first clipboard history with source-app tracking, pinning, plain-text copy, and on-device screenshot OCR search.",
         sfSymbol: "doc.on.clipboard",
         sourceURL: nil,
-        cleanerRules: nil
+        cleanerRules: nil,
+        summary: "Clipboard history with pins and screenshot text search"
     )
 
     public static let cleanerManifest = VelaPluginManifest(
@@ -338,6 +357,7 @@ public enum BuiltInPluginTemplates {
                 riskLevel: "safe",
                 defaultSelected: true
             )
-        ]
+        ],
+        summary: "Find caches, logs and old installers"
     )
 }

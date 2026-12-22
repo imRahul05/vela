@@ -1742,7 +1742,7 @@ struct NotchRootView: View {
 
 /// Custom hardware-inspired Notch shape with smooth outward-flaring concave top ears
 /// for `.notch` style, cleanly falling back to `UnevenRoundedRectangle` for `.square` and `.pill`.
-private struct NotchEarShape: InsettableShape {
+struct NotchEarShape: InsettableShape {
     let topEarRadius: CGFloat
     let topCornerRadius: CGFloat
     let bottomCornerRadius: CGFloat

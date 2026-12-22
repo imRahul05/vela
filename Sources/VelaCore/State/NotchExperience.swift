@@ -12,6 +12,19 @@ public enum ElapsedFormat {
     }
 }
 
+/// The line under "Vela" at the top of the menu bar menu.
+public enum MenuStatusLine {
+    public static func text(doNotDisturb: Bool, working: Int, needsYou: Int, connected: Bool) -> String {
+        if doNotDisturb { return "Alerts paused" }
+        let parts = [
+            working > 0 ? "\(working) \(working == 1 ? "agent" : "agents") working" : nil,
+            needsYou > 0 ? "\(needsYou) \(needsYou == 1 ? "needs" : "need") you" : nil
+        ].compactMap { $0 }
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        return connected ? "All quiet" : "No agents connected"
+    }
+}
+
 /// Decides the start of the current agent turn so the elapsed timer neither resets on every event
 /// nor when an approval pause (`needsAttention`) resumes work.
 public enum TurnTiming {

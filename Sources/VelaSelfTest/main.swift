@@ -996,6 +996,16 @@ struct VelaSelfTest {
         }
         check("ApprovalPromptStyle defaults to compact, persists, ignores invalid values", approvalDefaultOK && ApprovalPromptStyle.default == .compact)
 
+        check("Every built-in plugin has a one-line summary for Settings",
+              BuiltInPluginTemplates.allTemplates.allSatisfy { !$0.summary.isEmpty && $0.summary.count <= 60 })
+        let line = MenuStatusLine.text
+        check("Menu status line: paused, counts, quiet and unconnected",
+              line(true, 2, 1, true) == "Alerts paused"
+              && line(false, 2, 1, true) == "2 agents working · 1 needs you"
+              && line(false, 1, 0, true) == "1 agent working"
+              && line(false, 0, 2, true) == "2 need you"
+              && line(false, 0, 0, true) == "All quiet"
+              && line(false, 0, 0, false) == "No agents connected")
         let grouped = PluginCategory.grouped(BuiltInPluginTemplates.allTemplates)
         check("PluginCategory covers every built-in plugin with no 'other' leftovers",
               grouped.reduce(0) { $0 + $1.templates.count } == BuiltInPluginTemplates.allTemplates.count
