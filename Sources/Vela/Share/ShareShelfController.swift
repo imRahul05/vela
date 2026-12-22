@@ -51,7 +51,7 @@ final class ShareShelfController {
     }
 
     private func handleDragged() {
-        guard model.shelfEnabled, !model.isDragging, !isNotchHidden(), let panel else { return }
+        guard model.shelfEnabled, !model.isDragging, !model.isLinking, !isNotchHidden(), let panel else { return }
         let zone = ShareShelfLogic.dragZone(screenFrame: panel.frame, notchWidth: 200)
         guard zone.contains(NSEvent.mouseLocation) else { return }
 
@@ -87,7 +87,8 @@ final class ShareShelfController {
     // MARK: Dismissal
 
     /// While the shelf is open: a click outside the notch, or Esc, closes it. A running transfer or an
-    /// Accept/Decline question stays until it is answered.
+    /// Accept/Decline question stays until it is answered, and so does linking: it is finished by clicking
+    /// in the browser.
     private func syncDismissMonitors(open: Bool) {
         refreshTransparency()
         if open {
@@ -116,7 +117,7 @@ final class ShareShelfController {
     private func dismissIfAllowed() {
         guard model.isOpen, !model.isDragging else { return }
         switch model.screen {
-        case .incoming, .sending:
+        case .incoming, .sending, .link, .linkRequest:
             return
         default:
             model.close()

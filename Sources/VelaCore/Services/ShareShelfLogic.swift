@@ -9,6 +9,8 @@ public enum ShareShelfLogic {
     public static let serverDefaultsKey = "vela.localdrop.server"
     public static let shelfEnabledKey = "vela.shareShelf.enabled"
     public static let alwaysReadyKey = "vela.localdrop.alwaysReady"
+    /// Last "linked" state the LocalDrop page reported, so the shelf can say so before the page is loaded.
+    public static let linkedKey = "vela.localdrop.linked"
 
     /// How long "Receive" keeps the Mac visible to other devices.
     public static let receiveWindow: TimeInterval = 10 * 60
@@ -52,6 +54,54 @@ public enum ShareShelfLogic {
         comps.path = "/"
         comps.queryItems = [URLQueryItem(name: "key", value: key)]
         return comps.url ?? server
+    }
+
+    // MARK: Link with my browser (everything here comes from the page, so it is checked)
+
+    /// Exactly "123-456": ASCII digits only.
+    public static func isLinkCode(_ code: String) -> Bool {
+        let bytes = Array(code.utf8)
+        return bytes.count == 7 && bytes.enumerated().allSatisfy { i, b in i == 3 ? b == UInt8(ascii: "-") : (48...57).contains(b) }
+    }
+
+    /// The link that makes the default browser join this Mac, e.g. `https://…/#link=482-913`.
+    /// The code sits in the fragment, so it is not sent to the server with the page request.
+    public static func browserLink(server: URL, code: String) -> URL? {
+        guard isLinkCode(code), var comps = URLComponents(url: server, resolvingAgainstBaseURL: false) else { return nil }
+        comps.path = "/"
+        comps.query = nil
+        comps.fragment = "link=\(code)"
+        return comps.url
+    }
+
+    /// The two-digit number both sides show before a link is approved.
+    public static func linkCheckNumber(_ raw: Any?) -> Int? {
+        guard let value = (raw as? NSNumber)?.doubleValue, value == value.rounded(), (10...99).contains(value) else { return nil }
+        return Int(value)
+    }
+
+    /// One short line from untrusted text: no line breaks, control or direction-override characters.
+    public static func shortLabel(_ raw: Any?, max: Int, fallback: String) -> String {
+        let banned = CharacterSet.controlCharacters.union(.newlines)
+        let kept = String.UnicodeScalarView(((raw as? String) ?? "").unicodeScalars.filter { !banned.contains($0) }.prefix(max))
+        let text = String(kept).trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? fallback : text
+    }
+
+    /// LocalDrop servers from before a command existed answer it with "Unknown command: …".
+    public static func isUnknownCommand(_ message: String?) -> Bool {
+        message?.contains("Unknown command") == true
+    }
+
+    /// Plain words for `link-ended`.
+    public static func linkEndedText(_ reason: String) -> (title: String, detail: String) {
+        switch reason {
+        case "declined": return ("Link declined", "Nothing was linked.")
+        case "cancelled": return ("Link cancelled", "Nothing was linked.")
+        case "expired": return ("The code expired", "Press \u{201C}Link with my browser\u{201D} to try again.")
+        case "left": return ("Your browser left", "Press \u{201C}Link with my browser\u{201D} to try again.")
+        default: return ("Linking stopped", "Nothing was linked.")
+        }
     }
 
     /// True when `scheme://host:port` of `url` is exactly the server's origin.

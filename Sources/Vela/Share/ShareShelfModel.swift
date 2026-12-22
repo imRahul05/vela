@@ -28,6 +28,12 @@ final class ShareShelfModel {
         case incoming
         /// A text or link arrived.
         case text
+        /// Link with my browser: waiting for the browser.
+        case link
+        /// A browser asks to be linked (Approve / Decline).
+        case linkRequest
+        /// "Unlink your browser?" and the wait that follows.
+        case unlink
     }
 
     enum Engine: Equatable { case stopped, starting, connected, offline }
@@ -47,6 +53,19 @@ final class ShareShelfModel {
         var transferIds: Set<String> = []
         var requestId: String
     }
+
+    /// One press of "Link with my browser", until it succeeds, fails or is cancelled.
+    struct LinkAttempt: Equatable {
+        let id = UUID()
+        /// `createLink` went to the page, so there may be a live code to cancel.
+        var sent = false
+        var code: String?
+        var url: URL?
+        var request: LocalDropLinkRequest?
+        var approved = false
+    }
+
+    enum UnlinkStep: Equatable { case idle, asking, waiting, sent }
 
     // MARK: Visible state
 
@@ -72,6 +91,11 @@ final class ShareShelfModel {
     private(set) var receiveUntil: Date?
     private(set) var receivedText: LocalDropTransfer?
     private(set) var systemTiles: [SystemShareTile] = []
+    private(set) var link: LinkAttempt?
+    private(set) var unlinkStep: UnlinkStep = .idle
+    private(set) var isLinked = UserDefaults.standard.bool(forKey: ShareShelfLogic.linkedKey) {
+        didSet { UserDefaults.standard.set(isLinked, forKey: ShareShelfLogic.linkedKey) }
+    }
 
     var shelfEnabled: Bool = UserDefaults.standard.object(forKey: ShareShelfLogic.shelfEnabledKey) as? Bool ?? true {
         didSet {
@@ -133,6 +157,8 @@ final class ShareShelfModel {
     @ObservationIgnored private var resultTask: Task<Void, Never>?
     @ObservationIgnored private var fallbackTask: Task<Void, Never>?
     @ObservationIgnored private var pendingKeyRequest = false
+    /// Gives up on a link or unlink that gets no answer, and ends a link when its code expires.
+    @ObservationIgnored private var linkTask: Task<Void, Never>?
     @ObservationIgnored private var dropArrived = false
     @ObservationIgnored private var keyPeersServed: Set<String> = []
     @ObservationIgnored private var screenBeforeIncoming: Screen = .closed
@@ -154,7 +180,7 @@ final class ShareShelfModel {
 
     /// A file drag reached the notch.
     func beginDrag(files urls: [URL]) {
-        guard shelfEnabled, !urls.isEmpty else { return }
+        guard shelfEnabled, !urls.isEmpty, link == nil else { return }
         isDragging = true
         dropArrived = false
         files = urls
@@ -192,13 +218,27 @@ final class ShareShelfModel {
     func close() {
         resultTask?.cancel()
         if screen == .key, batch == nil { leaveKey() }
+        let closingLink = screen == .link || screen == .linkRequest
+        if closingLink { endLink() }
+        if screen == .unlink { cancelUnlink() }
         isDragging = false
         show(.closed)
+        if closingLink { showQueued() }
         if batch == nil { files = [] }
         scheduleIdleShutdown()
     }
 
-    private func show(_ next: Screen) {
+    private func show(_ requested: Screen) {
+        var next = requested
+        // A live link is never hidden: offers, texts and results may cover it, and give it back afterwards.
+        // Its Approve question is not covered at all, so another button can't slide in under the pointer.
+        if let linkScreen {
+            if linkScreen == .linkRequest, screen != .incoming {
+                next = linkScreen
+            } else if [.closed, .picker, .wifi, .key, .receive].contains(next) {
+                next = linkScreen
+            }
+        }
         let wasOpen = screen != .closed
         if next != .closed, !wasOpen { prepareNotch?() }
         screen = next
@@ -335,6 +375,7 @@ final class ShareShelfModel {
     /// Makes this Mac visible to other LocalDrop devices for 10 minutes.
     func startReceiving() {
         ensureEngine()
+        claimActive()
         receiveUntil = Date().addingTimeInterval(ShareShelfLogic.receiveWindow)
         receiveTask?.cancel()
         receiveTask = Task { @MainActor [weak self] in
@@ -354,7 +395,18 @@ final class ShareShelfModel {
     }
 
     func showReceiveCard() {
-        if isReceiving { show(.receive) } else { startReceiving() }
+        if isReceiving {
+            claimActive()
+            show(.receive)
+        } else {
+            startReceiving()
+        }
+    }
+
+    /// Asks that files for this identity come to Vela rather than the linked browser. A starting engine registers
+    /// as the latest anyway, and older servers answer "Unknown command", which is fine to ignore.
+    private func claimActive() {
+        if engine == .connected { localDrop.command("active") }
     }
 
     func accept(_ offers: [LocalDropTransfer]) {
@@ -379,7 +431,9 @@ final class ShareShelfModel {
         guard screen == .incoming, pendingOffers.isEmpty else { return }
         let back = screenBeforeIncoming
         screenBeforeIncoming = .closed
-        if back == .receive, !isReceiving { show(.closed) } else { show(back) }
+        if back == .link || back == .linkRequest { show(linkScreen ?? .closed) }
+        else if back == .receive, !isReceiving { show(.closed) }
+        else { show(back) }
         scheduleIdleShutdown()
     }
 
@@ -399,6 +453,180 @@ final class ShareShelfModel {
     func revealShelfResult() {
         if let url = result?.revealURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         close()
+    }
+
+    // MARK: Link with my browser
+
+    var isLinking: Bool { link != nil }
+
+    private var linkScreen: Screen? {
+        guard let link else { return nil }
+        return link.request != nil && !link.approved ? .linkRequest : .link
+    }
+
+    /// The user pressed "Link with my browser".
+    func linkBrowser() {
+        if let linkScreen {
+            prepareNotch?()
+            show(linkScreen)
+            return
+        }
+        guard batch == nil, pendingOffers.isEmpty else { return }
+        cancelUnlink()
+        resultTask?.cancel()
+        ensureEngine()
+        link = LinkAttempt()
+        prepareNotch?()
+        show(.link)
+        failLink(after: 30, title: "LocalDrop didn't answer", detail: "Check your internet connection and try again.")
+        if engine == .connected { sendCreateLink() }
+    }
+
+    func copyLink() {
+        guard let url = link?.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
+
+    func approveLink() {
+        guard let attempt = link, let request = attempt.request, !attempt.approved else { return }
+        link?.approved = true
+        localDrop.command("approveLink", ["requestId": request.id]) { [weak self] ok, value in
+            if !ok { self?.linkCommandFailed(attempt.id, value) }
+        }
+        show(.link)
+        showQueued()
+    }
+
+    func declineLink() {
+        guard let request = link?.request, link?.approved == false else { return }
+        localDrop.command("declineLink", ["requestId": request.id])
+        let text = ShareShelfLogic.linkEndedText("declined")
+        finishLink(ShelfResult(ok: false, title: text.title, detail: text.detail))
+    }
+
+    private func sendCreateLink() {
+        guard let attempt = link, !attempt.sent else { return }
+        link?.sent = true
+        localDrop.command("createLink") { [weak self] ok, value in
+            if !ok { self?.linkCommandFailed(attempt.id, value) }
+        }
+    }
+
+    private func linkCreated(code: String, expiresAt: Date?) {
+        // Only the answer to the user's own press opens the browser, and only once.
+        guard let attempt = link, attempt.sent, attempt.code == nil else { return }
+        guard let url = ShareShelfLogic.browserLink(server: localDrop.server, code: code) else {
+            finishLink(ShelfResult(ok: false, title: "Couldn't link", detail: "LocalDrop sent a code Vela can't read."))
+            return
+        }
+        link?.code = code
+        link?.url = url
+        // The server's clock may differ from this Mac's, and a bad value must not keep the engine loaded for hours.
+        let lifetime = min(max(expiresAt?.timeIntervalSinceNow ?? 600, 60), 30 * 60)
+        let expired = ShareShelfLogic.linkEndedText("expired")
+        failLink(after: lifetime, title: expired.title, detail: expired.detail)
+        NSWorkspace.shared.open(url)
+    }
+
+    private func linkRequested(_ request: LocalDropLinkRequest) {
+        // One question per attempt: a second request can't swap what Approve applies to.
+        guard let attempt = link, attempt.code != nil, attempt.request == nil, !attempt.approved else { return }
+        link?.request = request
+        prepareNotch?()
+        if screen != .incoming { show(.linkRequest) }
+    }
+
+    /// Drops the pending link and, if the page may hold a live code, cancels it.
+    private func endLink(cancelOnPage: Bool = true) {
+        guard let attempt = link else { return }
+        linkTask?.cancel()
+        link = nil
+        if cancelOnPage, attempt.sent { localDrop.command("cancelLink") }
+        scheduleIdleShutdown()
+    }
+
+    private func finishLink(_ outcome: ShelfResult, cancelOnPage: Bool = true) {
+        guard link != nil else { return }
+        endLink(cancelOnPage: cancelOnPage)
+        showShelfResult(outcome, autoClose: 6)
+    }
+
+    private func failLink(after seconds: Double, title: String, detail: String) {
+        linkTask?.cancel()
+        linkTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.finishLink(ShelfResult(ok: false, title: title, detail: detail))
+        }
+    }
+
+    private func linkCommandFailed(_ id: UUID, _ value: Any?) {
+        guard link?.id == id else { return }
+        let message = value as? String
+        finishLink(ShelfResult(ok: false, title: "Couldn't link",
+                               detail: ShareShelfLogic.isUnknownCommand(message)
+                                   ? "This LocalDrop server doesn't support linking yet."
+                                   : ShareShelfLogic.shortLabel(message, max: 120, fallback: "LocalDrop couldn't link the browser.")))
+    }
+
+    /// Offers and texts that waited while the Approve question or the link screen was up.
+    private func showQueued() {
+        if !pendingOffers.isEmpty {
+            screenBeforeIncoming = screen
+            show(.incoming)
+        } else if receivedText != nil {
+            show(.text)
+        }
+    }
+
+    // MARK: Unlink
+
+    func askUnlink() {
+        guard link == nil, batch == nil, pendingOffers.isEmpty else { return }
+        resultTask?.cancel()
+        unlinkStep = .asking
+        prepareNotch?()
+        show(.unlink)
+    }
+
+    func confirmUnlink() {
+        guard unlinkStep == .asking else { return }
+        ensureEngine()
+        unlinkStep = .waiting
+        linkTask?.cancel()
+        linkTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            self?.finishUnlink(ShelfResult(ok: false, title: "Couldn't unlink", detail: "LocalDrop didn't answer. Try again."))
+        }
+        if engine == .connected { sendUnlink() }
+    }
+
+    private func sendUnlink() {
+        guard unlinkStep == .waiting else { return }
+        unlinkStep = .sent
+        localDrop.command("unlink") { [weak self] ok, value in
+            guard let self else { return }
+            if ok { self.isLinked = false }
+            let detail = ShareShelfLogic.isUnknownCommand(value as? String)
+                ? "This LocalDrop server doesn't support linking yet." : "LocalDrop couldn't unlink. Try again."
+            self.finishUnlink(ok ? ShelfResult(ok: true, title: "Unlinked", detail: "Your browser is its own device again.")
+                                 : ShelfResult(ok: false, title: "Couldn't unlink", detail: detail))
+        }
+    }
+
+    private func finishUnlink(_ outcome: ShelfResult) {
+        guard unlinkStep == .waiting || unlinkStep == .sent else { return }
+        cancelUnlink()
+        showShelfResult(outcome, autoClose: 5)
+        scheduleIdleShutdown()
+    }
+
+    private func cancelUnlink() {
+        guard unlinkStep != .idle else { return }
+        linkTask?.cancel()
+        unlinkStep = .idle
     }
 
     // MARK: Engine lifecycle
@@ -427,10 +655,13 @@ final class ShareShelfModel {
 
     private var canStopEngine: Bool {
         !alwaysReady && !isReceiving && batch == nil && activeIncoming.isEmpty && pendingOffers.isEmpty
+            && link == nil && unlinkStep != .waiting && unlinkStep != .sent && screen != .unlink
             && screen != .wifi && screen != .key && screen != .sending && screen != .incoming
     }
 
     private func stopEngine() {
+        endLink()
+        cancelUnlink()
         localDrop.stop()
         engine = .stopped
         peers = []
@@ -467,13 +698,20 @@ final class ShareShelfModel {
 
     private func handle(_ event: LocalDropEvent) {
         switch event {
-        case .ready(let name):
+        case .ready(let name, let linked):
             deviceName = name
+            isLinked = linked
         case .connection(let connected):
             engine = connected ? .connected : .offline
             if connected, pendingKeyRequest {
                 pendingKeyRequest = false
                 localDrop.command("createKey")
+            }
+            if connected {
+                sendCreateLink()
+                sendUnlink()
+            } else if link?.sent == true {
+                finishLink(ShelfResult(ok: false, title: "Connection lost", detail: "Nothing was linked. Try again."))
             }
         case .peers(let list):
             peers = list
@@ -488,6 +726,21 @@ final class ShareShelfModel {
         case .keyError(let message):
             keyError = message
             pairingKey = nil
+        case .linkCreated(let code, let expiresAt):
+            linkCreated(code: code, expiresAt: expiresAt)
+        case .linkRequest(let request):
+            linkRequested(request)
+        case .linkDone(let browser):
+            isLinked = true
+            finishLink(ShelfResult(ok: true, title: "Linked with \(browser)", detail: "Both now appear to others as one device."),
+                       cancelOnPage: false)
+        case .linkEnded(let reason):
+            if reason == "left" { isLinked = false }
+            let text = ShareShelfLogic.linkEndedText(reason)
+            finishLink(ShelfResult(ok: false, title: text.title, detail: text.detail), cancelOnPage: false)
+        case .linkError(let message):
+            finishLink(ShelfResult(ok: false, title: "Couldn't link", detail: message))
+            finishUnlink(ShelfResult(ok: false, title: "Couldn't unlink", detail: message))
         case .filesPicked(let requestId, let count):
             if count > 0, batch?.requestId == requestId { fallbackTask?.cancel() }
         case .sendError(let requestId, let message):
@@ -506,6 +759,8 @@ final class ShareShelfModel {
         case .loadFailed(let message):
             engine = .offline
             if batch != nil { failBatch(message) }
+            finishLink(ShelfResult(ok: false, title: "Couldn't link", detail: message))
+            finishUnlink(ShelfResult(ok: false, title: "Couldn't unlink", detail: message))
         }
         if engine != .stopped, screen == .closed, idleTask == nil, !alwaysReady { scheduleIdleShutdown() }
     }

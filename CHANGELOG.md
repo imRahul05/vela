@@ -11,6 +11,7 @@ are built from the matching section of this file.
 
 ### Added
 - **Notch Share Shelf & on-demand LocalDrop (`#37`, `0` WebKit processes when idle).** Drag any file from Finder up to the notch to drop onto **AirDrop**, **Messages**, **Mail**, **WhatsApp / Telegram** (if installed), **More…**, or **LocalDrop** (*Same Wi-Fi* or *Anywhere, with a key* + CoreImage QR code). Includes a 10-minute **Receive** button (`↓`) in the hub header, a **Share** section in the menu bar (`Share Shelf`, `Receive with LocalDrop`, `LocalDrop Always Ready`), automatic saving to `~/Downloads/LocalDrop` with safe non-overwriting filenames, and automatic 2-minute idle shutdown.
+- **Link with my browser.** One approval (compare a two-digit number) lets Vela and your browser share a single LocalDrop identity, so they show up as one device. Find it on the **Receive** card and in the menu bar's **Share** section, where you can also unlink. Needs a LocalDrop server that supports linking.
 
 ### Fixed
 - **Notch header layout on narrow widths.** Prevented the `"Vela"` title and the green version update chip from wrapping or cutting off when the notch is resized narrow (`ViewThatFits` collapses the update pill to a clean download icon when space is tight).

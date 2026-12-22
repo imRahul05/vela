@@ -545,6 +545,21 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         readyItem.state = shelf.alwaysReady ? .on : .off
         readyItem.toolTip = "Keeps LocalDrop loaded so files and texts can reach this Mac anytime. Uses more memory."
         menu.addItem(readyItem)
+
+        let linkItem = NSMenuItem(title: shelf.isLinked ? "Unlink My Browser…" : "Link with My Browser…",
+                                  action: #selector(toggleBrowserLink), keyEquivalent: "")
+        linkItem.target = self
+        linkItem.toolTip = shelf.isLinked
+            ? "Linked with your browser."
+            : "Makes your browser and this Mac show up as one LocalDrop device."
+        menu.addItem(linkItem)
+    }
+
+    @objc private func toggleBrowserLink() {
+        let shelf = ShareShelfModel.shared
+        // The code and the Approve question show in the notch, so it has to be visible.
+        if store.isNotchHidden { store.showNotch() }
+        if shelf.isLinked { shelf.askUnlink() } else { shelf.linkBrowser() }
     }
 
     @objc private func toggleShareShelf() {

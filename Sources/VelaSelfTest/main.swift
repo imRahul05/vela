@@ -2174,6 +2174,29 @@ private func runShareShelfTests(check: (String, Bool) -> Void) {
           ShareShelfLogic.countdownText(until: now.addingTimeInterval(598), now: now) == "9:58 left"
           && ShareShelfLogic.countdownText(until: now.addingTimeInterval(-5), now: now) == "0:00 left"
           && ShareShelfLogic.receiveWindow == 600 && ShareShelfLogic.idleShutdown == 120)
+    check("Link browser: link puts the code in the fragment (default, custom port, path and query dropped)",
+          ShareShelfLogic.browserLink(server: server, code: "123-456")?.absoluteString == server.absoluteString + "/#link=123-456"
+          && ShareShelfLogic.browserLink(server: URL(string: "http://localhost:3000")!, code: "000-001")?.absoluteString == "http://localhost:3000/#link=000-001"
+          && ShareShelfLogic.browserLink(server: URL(string: "https://drop.example.com/some/path?x=1#old")!, code: "123-456")?.absoluteString == "https://drop.example.com/#link=123-456"
+          && ShareShelfLogic.browserLink(server: server, code: "123-456&x=1") == nil)
+    check("Link browser: only 3 digits, dash, 3 ASCII digits is a code",
+          ShareShelfLogic.isLinkCode("482-913")
+          && ["", "abc-def", "48a-913", "482913", "482 913", "48-2913", "1234-567", "482-9130", " 482-913", "482-913 ",
+              "482-913\n", "482-913/x", "\u{0664}82-913", "\u{FF14}82-913", "482\u{2013}913"].allSatisfy { !ShareShelfLogic.isLinkCode($0) })
+    check("Link browser: check number is a whole number from 10 to 99",
+          ShareShelfLogic.linkCheckNumber(10) == 10 && ShareShelfLogic.linkCheckNumber(99) == 99
+          && ShareShelfLogic.linkCheckNumber(9) == nil && ShareShelfLogic.linkCheckNumber(100) == nil
+          && ShareShelfLogic.linkCheckNumber(42.5) == nil && ShareShelfLogic.linkCheckNumber("42") == nil
+          && ShareShelfLogic.linkCheckNumber(true) == nil && ShareShelfLogic.linkCheckNumber(nil) == nil)
+    check("Link browser: device labels are one capped line without control or direction characters",
+          ShareShelfLogic.shortLabel("Chrome\nApprove\u{202E}!", max: 40, fallback: "?") == "ChromeApprove!"
+          && ShareShelfLogic.shortLabel(String(repeating: "x", count: 300), max: 24, fallback: "?").count == 24
+          && ShareShelfLogic.shortLabel("  \n ", max: 24, fallback: "A browser") == "A browser"
+          && ShareShelfLogic.shortLabel(7, max: 24, fallback: "A browser") == "A browser")
+    check("Link browser: older servers are recognised, and every end reason has its own words",
+          ShareShelfLogic.isUnknownCommand("Error: Unknown command: createLink")
+          && !ShareShelfLogic.isUnknownCommand("Error: LocalDrop is not ready") && !ShareShelfLogic.isUnknownCommand(nil)
+          && Set(["declined", "cancelled", "expired", "left", "?"].map { ShareShelfLogic.linkEndedText($0).title }).count == 5)
     check("Share shelf: device initials",
           ShareShelfLogic.initials("Swift Falcon") == "SF" && ShareShelfLogic.initials("pixel") == "PI")
 }

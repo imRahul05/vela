@@ -22,9 +22,12 @@ struct ShareShelfView: View {
         case .key: return 236
         case .sending: return 112
         case .result: return 84
-        case .receive: return 150
+        case .receive: return 164
         case .incoming: return 140
         case .text: return 156
+        case .link: return 164
+        case .linkRequest: return 196
+        case .unlink: return 120
         }
     }
 
@@ -71,6 +74,9 @@ struct ShareShelfView: View {
         case .receive: receiveScreen
         case .incoming: incomingScreen
         case .text: textScreen
+        case .link: linkScreen
+        case .linkRequest: linkRequestScreen
+        case .unlink: unlinkScreen
         }
     }
 
@@ -286,6 +292,31 @@ struct ShareShelfView: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+            browserLinkRow
+        }
+    }
+
+    @ViewBuilder
+    private var browserLinkRow: some View {
+        if model.isLinked {
+            HStack {
+                Text("Linked with your browser").foregroundStyle(.secondary)
+                Spacer()
+                Button("Unlink") { model.askUnlink() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
+                    .accessibilityLabel("Unlink your browser")
+            }
+            .font(.system(size: 11, weight: .medium))
+        } else {
+            Button {
+                model.linkBrowser()
+            } label: {
+                Label("Link with my browser", systemImage: "globe").font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(accent)
+            .help("Makes your browser and this Mac show up as one LocalDrop device")
         }
     }
 
@@ -349,6 +380,96 @@ struct ShareShelfView: View {
                 Spacer()
                 Button("Dismiss") { model.dismissText() }.controlSize(.small)
                 Button("Copy") { model.copyReceivedText() }.buttonStyle(.borderedProminent).controlSize(.small)
+            }
+        }
+    }
+
+    // MARK: Link with my browser
+
+    private var linkScreen: some View {
+        let attempt = model.link
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: linkTitle).font(.system(size: 13, weight: .semibold))
+            if let code = attempt?.code, attempt?.approved == false {
+                Text(verbatim: code)
+                    .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+                    .accessibilityLabel("Link code \(code)")
+                Text("Using another browser? Copy the link and open it there.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(model.engine == .offline ? "Can't reach LocalDrop. Check your internet connection." : "One moment…")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 56)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                if attempt?.url != nil, attempt?.approved == false {
+                    Button("Copy link") { model.copyLink() }.controlSize(.small)
+                }
+                Spacer()
+                Button("Cancel") { model.close() }.controlSize(.small)
+            }
+        }
+    }
+
+    private var linkTitle: String {
+        if model.link?.approved == true { return "Linking…" }
+        return model.link?.code == nil ? "Getting a link code…" : "Finish in your browser"
+    }
+
+    @ViewBuilder
+    private var linkRequestScreen: some View {
+        if let request = model.link?.request {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "Link \(request.browser)?").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Text(verbatim: request.name)
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                        Text(verbatim: request.os)
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Text(verbatim: "\(request.check)")
+                        .font(.system(size: 40, weight: .bold, design: .monospaced))
+                        .accessibilityLabel("Check number \(request.check)")
+                }
+                Text("Approve only if your browser shows the same number.")
+                    .font(.system(size: 12, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("It will share this Mac's LocalDrop identity and trusted devices.")
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Button("Cancel") { model.close() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Decline") { model.declineLink() }.controlSize(.regular)
+                    Button("Approve") { model.approveLink() }.buttonStyle(.borderedProminent).controlSize(.regular)
+                }
+            }
+        }
+    }
+
+    private var unlinkScreen: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Unlink your browser?").font(.system(size: 13, weight: .semibold))
+            Text("It becomes a separate LocalDrop device again.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if model.unlinkStep != .asking {
+                    ProgressView().controlSize(.small).accessibilityLabel("Unlinking")
+                }
+                Spacer()
+                Button("Cancel") { model.close() }.controlSize(.small)
+                Button("Unlink") { model.confirmUnlink() }
+                    .controlSize(.small)
+                    .disabled(model.unlinkStep != .asking)
             }
         }
     }
