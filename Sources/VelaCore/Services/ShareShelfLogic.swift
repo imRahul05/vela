@@ -104,6 +104,56 @@ public enum ShareShelfLogic {
         }
     }
 
+    // MARK: Key session
+
+    /// After a transfer, with nothing left to send, a key session ends once it has been this quiet.
+    public static let keyQuietWindow: TimeInterval = 10 * 60
+
+    /// When a key session ends by itself. While files wait (or move) it lasts as long as the key,
+    /// because people open links late.
+    public static func keyDeadline(expires: Date, lastTransfer: Date?, queued: Int, busy: Bool) -> Date {
+        guard let lastTransfer, queued == 0, !busy else { return expires }
+        return min(expires, lastTransfer.addingTimeInterval(keyQuietWindow))
+    }
+
+    /// New files join the ones still waiting; nothing waiting is replaced.
+    public static func queued(_ waiting: [URL], adding files: [URL]) -> [URL] {
+        files.reduce(into: waiting) { list, url in
+            if !list.contains(where: { $0.standardizedFileURL == url.standardizedFileURL }) { list.append(url) }
+        }
+    }
+
+    /// Who gets the waiting files without being asked: the first device that isn't in `served`.
+    /// `connected` holds device identities, which survive a browser switching tabs.
+    public static func keyAutoTarget(connected: [String], served: Set<String>) -> String? {
+        connected.first { !served.contains($0) }
+    }
+
+    public enum KeyEnd: Equatable, Sendable {
+        case byUser, expired, quiet
+        /// The link no longer reaches this Mac.
+        case lost
+        /// No key could be made.
+        case failed
+    }
+
+    /// What to say when a key session ends; nil when there is nothing the user needs to know.
+    public static func keyEndedText(_ reason: KeyEnd, unsent: Int) -> (title: String, detail: String)? {
+        let nothing = "Nothing was sent."
+        switch reason {
+        case .byUser, .quiet: return nil
+        case .expired: return unsent > 0 ? ("The link expired", nothing) : nil
+        case .lost: return ("The link stopped working", unsent > 0 ? nothing : "Make a new key to share again.")
+        case .failed: return ("Couldn't make a link", "\(nothing) Check your connection and try again.")
+        }
+    }
+
+    /// The still mark beside the collapsed notch while a key session is live.
+    public static func keyIndicator(code: String?, progress: Double?, reconnecting: Bool) -> (symbol: String, text: String) {
+        if let progress { return ("arrow.up", "\(Int((min(max(progress, 0), 1) * 100).rounded()))%") }
+        return (reconnecting ? "wifi.slash" : "key.fill", code ?? "…")
+    }
+
     /// True when `scheme://host:port` of `url` is exactly the server's origin.
     public static func isSameOrigin(_ url: URL?, as server: URL) -> Bool {
         guard let url, let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return false }

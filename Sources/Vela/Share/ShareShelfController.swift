@@ -88,7 +88,7 @@ final class ShareShelfController {
 
     /// While the shelf is open: a click outside the notch, or Esc, closes it. A running transfer or an
     /// Accept/Decline question stays until it is answered, and so does linking: it is finished by clicking
-    /// in the browser.
+    /// in the browser. A key session only hides: its transfers carry on behind the notch's indicator.
     private func syncDismissMonitors(open: Bool) {
         refreshTransparency()
         if open {
@@ -117,7 +117,9 @@ final class ShareShelfController {
     private func dismissIfAllowed() {
         guard model.isOpen, !model.isDragging else { return }
         switch model.screen {
-        case .incoming, .sending, .link, .linkRequest:
+        case .incoming, .link, .linkRequest:
+            return
+        case .sending where model.batch?.isKey != true:
             return
         default:
             model.close()

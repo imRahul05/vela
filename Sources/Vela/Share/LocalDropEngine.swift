@@ -5,7 +5,7 @@ import WebKit
 
 /// One event from the LocalDrop page (see `src/lib/host-bridge.ts` in the LocalDrop repo).
 enum LocalDropEvent {
-    case ready(name: String, linked: Bool)
+    case ready(name: String, linked: Bool, keySessions: Bool)
     case connection(connected: Bool)
     case peers([LocalDropPeer])
     case keyCreated(key: String, link: String, expiresAt: Date)
@@ -34,6 +34,10 @@ struct LocalDropPeer: Identifiable, Equatable {
     let browser: String
     /// "lan" (same network as seen by the server) or "key" (joined our pairing key).
     let scope: String
+    let deviceId: String?
+
+    /// Stays the same when the device switches to another tab, unlike `id`.
+    var identity: String { deviceId ?? id }
 
     init?(_ raw: Any?) {
         guard let d = raw as? [String: Any], let id = d["id"] as? String, !id.isEmpty else { return nil }
@@ -43,6 +47,7 @@ struct LocalDropPeer: Identifiable, Equatable {
         self.os = d["os"] as? String ?? ""
         self.browser = d["browser"] as? String ?? ""
         self.scope = d["scope"] as? String ?? "lan"
+        self.deviceId = d["deviceId"] as? String
     }
 
     var subtitle: String {
@@ -264,7 +269,8 @@ final class LocalDropEngine: NSObject {
             return
         case "ready":
             onEvent?(.ready(name: (body["name"] as? String).map { String($0.prefix(40)) } ?? "This Mac",
-                            linked: body["linked"] as? Bool ?? false))
+                            linked: body["linked"] as? Bool ?? false,
+                            keySessions: body["keySessions"] as? Bool ?? false))
         case "connection":
             onEvent?(.connection(connected: (body["status"] as? String) == "connected"))
         case "peers":

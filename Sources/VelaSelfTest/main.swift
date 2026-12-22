@@ -2197,6 +2197,36 @@ private func runShareShelfTests(check: (String, Bool) -> Void) {
           ShareShelfLogic.isUnknownCommand("Error: Unknown command: createLink")
           && !ShareShelfLogic.isUnknownCommand("Error: LocalDrop is not ready") && !ShareShelfLogic.isUnknownCommand(nil)
           && Set(["declined", "cancelled", "expired", "left", "?"].map { ShareShelfLogic.linkEndedText($0).title }).count == 5)
+    let made = Date(timeIntervalSince1970: 0)
+    let expires = made.addingTimeInterval(1_800)
+    let sentAt = made.addingTimeInterval(100)
+    check("Key session: waits for the key to expire while files are queued or moving, or before any transfer",
+          ShareShelfLogic.keyDeadline(expires: expires, lastTransfer: sentAt, queued: 1, busy: false) == expires
+          && ShareShelfLogic.keyDeadline(expires: expires, lastTransfer: sentAt, queued: 0, busy: true) == expires
+          && ShareShelfLogic.keyDeadline(expires: expires, lastTransfer: nil, queued: 0, busy: false) == expires)
+    check("Key session: ends 10 quiet minutes after the last transfer, never after the key",
+          ShareShelfLogic.keyDeadline(expires: expires, lastTransfer: sentAt, queued: 0, busy: false) == sentAt.addingTimeInterval(600)
+          && ShareShelfLogic.keyDeadline(expires: expires, lastTransfer: made.addingTimeInterval(1_700), queued: 0, busy: false) == expires)
+    let one = URL(fileURLWithPath: "/tmp/a.pdf"), two = URL(fileURLWithPath: "/tmp/b.pdf")
+    check("Key session: new files are added to the waiting ones, without doubles",
+          ShareShelfLogic.queued([one], adding: [two, one]) == [one, two]
+          && ShareShelfLogic.queued([one], adding: []) == [one])
+    check("Key session: waiting files go by themselves only to a device not served and not there before",
+          ShareShelfLogic.keyAutoTarget(connected: ["a", "b"], served: ["a"]) == "b"
+          && ShareShelfLogic.keyAutoTarget(connected: ["a"], served: ["a"]) == nil
+          && ShareShelfLogic.keyAutoTarget(connected: [], served: []) == nil)
+    check("Key session: unsent files are never dropped without a word",
+          ShareShelfLogic.keyEndedText(.expired, unsent: 1)?.detail == "Nothing was sent."
+          && ShareShelfLogic.keyEndedText(.expired, unsent: 0) == nil
+          && ShareShelfLogic.keyEndedText(.quiet, unsent: 0) == nil
+          && ShareShelfLogic.keyEndedText(.byUser, unsent: 2) == nil
+          && ShareShelfLogic.keyEndedText(.lost, unsent: 1)?.detail == "Nothing was sent."
+          && ShareShelfLogic.keyEndedText(.lost, unsent: 0) != nil && ShareShelfLogic.keyEndedText(.failed, unsent: 1) != nil)
+    check("Key session: the notch shows the code, then the progress",
+          ShareShelfLogic.keyIndicator(code: "482-913", progress: nil, reconnecting: false) == ("key.fill", "482-913")
+          && ShareShelfLogic.keyIndicator(code: "482-913", progress: 0.42, reconnecting: false) == ("arrow.up", "42%")
+          && ShareShelfLogic.keyIndicator(code: "482-913", progress: nil, reconnecting: true) == ("wifi.slash", "482-913")
+          && ShareShelfLogic.keyIndicator(code: nil, progress: nil, reconnecting: false).text == "…")
     check("Share shelf: device initials",
           ShareShelfLogic.initials("Swift Falcon") == "SF" && ShareShelfLogic.initials("pixel") == "PI")
 }
