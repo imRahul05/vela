@@ -18,7 +18,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .sharing: ("Sharing", "square.and.arrow.up.fill", .cyan, "Send and receive files from the notch.")
         case .phone: ("Phone Companion", "iphone", .teal, "See your agents and get alerts on your phone.")
         case .keys: ("Shortcuts", "keyboard.fill", .secondary, "Everything you can do from the keyboard.")
-        case .privacy: ("Privacy and permissions", "hand.raised.fill", .indigo, "What macOS lets Vela use. Everything stays on this Mac.")
+        case .privacy: ("Privacy and permissions", "hand.raised.fill", .indigo, "What macOS lets Vela use on this Mac.")
         case .about: ("Updates and about", "info.circle.fill", .purple, "")
         }
     }
@@ -123,7 +123,7 @@ struct SettingsCatalog {
         case .alerts:
             return [
                 ("", [
-                    SettingsItem("Do Not Disturb", "Pauses alerts until you turn it off", .toggle(store.isDoNotDisturb, default: false), scene: .dnd),
+                    SettingsItem("Do Not Disturb", "Pauses alerts until you turn it off or quit Vela", .toggle(store.isDoNotDisturb, default: false), scene: .dnd),
                     SettingsItem("When an agent asks permission",
                                  self.store.approvalPromptStyle == .compact ? "Stays in the notch" : "Grows into a card with the details",
                                  .choice(store.approvalPromptStyle, default: .default, [(.compact, "Compact"), (.expanded, "Expanded")]), scene: .ask),

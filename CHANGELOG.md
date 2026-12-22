@@ -19,6 +19,9 @@ are built from the matching section of this file.
 - **The Setup & Permissions window is gone.** Settings replaces it and shows what macOS really allows.
 - `⌘W` closes the window in front.
 
+### Fixed
+- **Charging border, Active browser tab and Away detection are remembered** after Vela restarts.
+
 ### Removed
 - The sample alerts for Antigravity, Codex and a custom agent.
 

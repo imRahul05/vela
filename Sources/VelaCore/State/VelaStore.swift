@@ -122,10 +122,14 @@ public final class VelaStore {
     public var onboardingStep: Int = 0
     public private(set) var hasCompletedOnboardingTour: Bool = false
     public var awayModeEnabled: Bool = false {
-        didSet { updateIdleMonitoring() }
-    }
-    public var activeTabPeekEnabled: Bool = false {
         didSet {
+            UserDefaults.standard.set(awayModeEnabled, forKey: "vela.away.enabled")
+            updateIdleMonitoring()
+        }
+    }
+    public var activeTabPeekEnabled: Bool = UserDefaults.standard.bool(forKey: "vela.browsers.activeTabPeek") {
+        didSet {
+            UserDefaults.standard.set(activeTabPeekEnabled, forKey: "vela.browsers.activeTabPeek")
             if activeTabPeekEnabled {
                 refreshActiveTabsOnDemand()
             } else {
@@ -205,7 +209,9 @@ public final class VelaStore {
     public private(set) var isSendingPhoneTest: Bool = false
 
     // MARK: - Power / Charging State
-    public var chargingBorderEnabled: Bool = true
+    public var chargingBorderEnabled: Bool = UserDefaults.standard.object(forKey: "vela.charging.border") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(chargingBorderEnabled, forKey: "vela.charging.border") }
+    }
     public private(set) var powerState: PowerState = PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)
     public private(set) var isThunderBurstActive: Bool = false
     public private(set) var chargingSurgeCount: Int = 0
@@ -2888,6 +2894,7 @@ public final class VelaStore {
             self.hapticsEnabled = defaults.bool(forKey: "vela.haptics.enabled")
         }
         self.hoverAction = NotchHoverAction.load(from: defaults)
+        if defaults.bool(forKey: "vela.away.enabled") { self.awayModeEnabled = true }
         if defaults.object(forKey: "vela.header.deviceBatteries") != nil {
             self.showHeaderBatteries = defaults.bool(forKey: "vela.header.deviceBatteries")
         }
