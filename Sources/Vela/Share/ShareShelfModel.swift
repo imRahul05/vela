@@ -403,8 +403,8 @@ final class ShareShelfModel {
         }
     }
 
-    /// Asks that files for this identity come to Vela rather than the linked browser. A starting engine registers
-    /// as the latest anyway, and older servers answer "Unknown command", which is fine to ignore.
+    /// Asks that files for this identity come to Vela rather than the linked browser. Older servers answer
+    /// "Unknown command", which is fine to ignore.
     private func claimActive() {
         if engine == .connected { localDrop.command("active") }
     }
@@ -711,6 +711,8 @@ final class ShareShelfModel {
                 localDrop.command("createKey")
             }
             if connected {
+                // A page that loads while WebKit counts it as hidden registers behind its siblings.
+                if isReceiving { claimActive() }
                 sendCreateLink()
                 sendUnlink()
             } else if link?.sent == true {
