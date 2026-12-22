@@ -2,7 +2,7 @@ import SwiftUI
 import VelaCore
 
 enum NotchScene {
-    case hover, hub, peek, idle, charge, tab, music, ask, done, dnd, shelf
+    case hub, idle, charge, tab, music, ask, done, dnd, shelf
 }
 
 /// A still miniature of the notch showing what the last changed setting does.
@@ -12,11 +12,7 @@ struct NotchPreview: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shown: NotchScene {
-        switch scene {
-        case .hover: store.hoverAction == .expand ? .hub : store.hoverAction == .peek ? .peek : .idle
-        case .shelf where !ShareShelfModel.shared.shelfEnabled: .idle
-        default: scene
-        }
+        scene == .shelf && !ShareShelfModel.shared.shelfEnabled ? .idle : scene
     }
 
     private var size: CGSize {
@@ -24,7 +20,7 @@ struct NotchPreview: View {
         case .hub:
             CGSize(width: 370 + min(max(store.notchWidthOffset, -50), 120), height: 118 + min(max(store.notchHeightOffset, -10), 14))
         case .ask where store.approvalPromptStyle == .expanded: CGSize(width: 340, height: 138)
-        case .ask, .peek, .done, .tab: CGSize(width: 330, height: 26)
+        case .ask, .done, .tab: CGSize(width: 330, height: 26)
         case .shelf: CGSize(width: 350, height: 108)
         case .dnd: CGSize(width: 290, height: 26)
         case .charge: CGSize(width: 260, height: 26)
@@ -36,8 +32,6 @@ struct NotchPreview: View {
     private var caption: String {
         func onOff(_ on: Bool) -> String { on ? "on" : "off" }
         switch scene {
-        case .hover:
-            return "On hover: " + (store.hoverAction == .expand ? "Vela opens" : store.hoverAction == .peek ? "one line" : "nothing happens")
         case .hub:
             return "Size: \(store.activeNotchSizePreset?.displayName ?? "Custom"), batteries \(onOff(store.showHeaderBatteries))"
         case .idle: return "Shape: \(store.notchShapeStyle.displayName)"
@@ -48,7 +42,6 @@ struct NotchPreview: View {
         case .done: return "A finished task"
         case .dnd: return "Do Not Disturb is \(onOff(store.isDoNotDisturb))"
         case .shelf: return ShareShelfModel.shared.shelfEnabled ? "When you drag a file here" : "Share Shelf is off"
-        case .peek: return ""
         }
     }
 
@@ -61,8 +54,7 @@ struct NotchPreview: View {
         let morph = VelaMotion.morph(reduceMotion: reduceMotion)
 
         ZStack(alignment: .top) {
-            LinearGradient(colors: [Color(hex: "#2A59C4"), Color(hex: "#171A2C"), Color(hex: "#6D35AD")],
-                           startPoint: .bottomLeading, endPoint: .topTrailing)
+            PanelStyle.wallpaper
             content
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .background(.black, in: shape)
@@ -79,7 +71,7 @@ struct NotchPreview: View {
         .overlay(alignment: .bottomLeading) {
             Text(caption).font(.system(size: 11.5, weight: .medium)).capsuleChip(.black.opacity(0.5), h: 10, v: 3).padding(11)
         }
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 14, style: .continuous))
         .foregroundStyle(.white)
         .font(.system(size: 10.5, weight: .semibold))
         .animation(morph, value: size)
@@ -141,7 +133,6 @@ struct NotchPreview: View {
                 Spacer()
                 if store.nowPlayingWingLayout != .leftOnly { indicator }
             }
-        case .peek: status(.orange, "Claude Code", "Running tests")
         case .done: status(.green, "Claude Code", "All 24 tests passed")
         case .tab: status(.blue, "Safari", store.activeTabPeekEnabled ? "github.com" : "Hidden")
         case .dnd: status(store.isDoNotDisturb ? .red : .green, "", store.isDoNotDisturb ? "Alerts paused" : "Alerts on")

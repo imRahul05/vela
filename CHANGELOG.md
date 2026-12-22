@@ -14,7 +14,8 @@ are built from the matching section of this file.
 - **Test approval.** **Alerts and approvals** can send a sample permission request as well as a sample finished task.
 
 ### Changed
-- **The menu bar menu is short.** Open Vela, dictation, Lens, LocalDrop, Do Not Disturb, the notch, Settings, updates and Quit. Everything else moved to Settings.
+- **The menu bar menu is short, dark and has an icon on every row.** Open Vela, dictation, Lens, LocalDrop, Do Not Disturb, the notch, Settings, updates and Quit. Arrows, Return, Esc and the shown shortcuts work while it is open. Everything else moved to Settings.
+- **Menu and Settings share one dark look** that stays readable over a bright window.
 - **The menu bar icon is the Vela logo.**
 - **The Setup & Permissions window is gone.** Settings replaces it and shows what macOS really allows.
 - `⌘W` closes the window in front.

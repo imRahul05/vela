@@ -56,7 +56,7 @@ public final class GlobalHotKey {
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var handlers: [UInt32: () -> Void] = [:]
     private var shortcuts: [UInt32: Shortcut] = [:]
-    /// Set while our menu is open: it shows these keys itself, and they must not also fire globally.
+    /// Set while our menu panel is open: it shows these keys itself, and they must not also fire globally.
     public var isPaused = false {
         didSet {
             hotKeyRefs.values.forEach { UnregisterEventHotKey($0) }

@@ -12,6 +12,27 @@ public enum ElapsedFormat {
     }
 }
 
+/// Pure placement and keyboard rules of the menu bar panel.
+public enum MenuLayout {
+    /// Under the icon with left edges aligned, pushed back inside the screen.
+    public static func origin(anchor: CGRect, size: CGSize, screen: CGRect) -> CGPoint {
+        CGPoint(x: max(screen.minX + 8, min(anchor.minX, screen.maxX - size.width - 8)),
+                y: max(screen.minY + 8, min(anchor.minY, screen.maxY) - 4 - size.height))
+    }
+
+    /// Up and down wrap around; with nothing selected, down picks the first row and up the last.
+    public static func step(_ index: Int?, by delta: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        return ((index ?? (delta > 0 ? -1 : count)) + delta + count) % count
+    }
+
+    /// A key press written the way the menu shows shortcuts, such as ⌃⌥Space.
+    public static func shortcut(_ key: String, control: Bool, option: Bool, shift: Bool, command: Bool) -> String {
+        (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
+            + (key == " " ? "Space" : key.uppercased())
+    }
+}
+
 /// The line under "Vela" at the top of the menu bar menu.
 public enum MenuStatusLine {
     public static func text(doNotDisturb: Bool, working: Int, needsYou: Int, connected: Bool) -> String {

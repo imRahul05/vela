@@ -1006,6 +1006,20 @@ struct VelaSelfTest {
               && line(false, 0, 2, true) == "2 need you"
               && line(false, 0, 0, true) == "All quiet"
               && line(false, 0, 0, false) == "No agents connected")
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 870), menuSize = CGSize(width: 290, height: 350)
+        let at = { (x: CGFloat) in MenuLayout.origin(anchor: CGRect(x: x, y: 876, width: 24, height: 24), size: menuSize, screen: screen) }
+        check("Menu panel sits under its icon and stays on screen",
+              at(600) == CGPoint(x: 600, y: 516) && at(1430).x == 1142 && at(-40).x == 8)
+        check("Menu panel arrows wrap and start at either end",
+              MenuLayout.step(nil, by: 1, count: 4) == 0 && MenuLayout.step(nil, by: -1, count: 4) == 3
+              && MenuLayout.step(3, by: 1, count: 4) == 0 && MenuLayout.step(0, by: -1, count: 4) == 3
+              && MenuLayout.step(nil, by: 1, count: 0) == nil)
+        check("Menu panel reads key presses the way it shows them",
+              MenuLayout.shortcut(" ", control: true, option: true, shift: false, command: false) == "⌃⌥Space"
+              && MenuLayout.shortcut("d", control: false, option: true, shift: false, command: false) == "⌥D"
+              && MenuLayout.shortcut(",", control: true, option: true, shift: false, command: false) == "⌃⌥,"
+              && MenuLayout.shortcut("q", control: false, option: false, shift: false, command: true) == "⌘Q"
+              && MenuLayout.shortcut("s", control: true, option: false, shift: true, command: false) != "⌃S")
         let grouped = PluginCategory.grouped(BuiltInPluginTemplates.allTemplates)
         check("PluginCategory covers every built-in plugin with no 'other' leftovers",
               grouped.reduce(0) { $0 + $1.templates.count } == BuiltInPluginTemplates.allTemplates.count

@@ -8,29 +8,27 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case general, look, agents, plugins, alerts, sharing, phone, keys, privacy, about
     var id: Self { self }
 
-    private var info: (title: String, symbol: String, tint: Color, blurb: String) {
+    private var info: (title: String, art: IconTile.Art, blurb: String) {
         switch self {
-        case .general: ("General", "gearshape.fill", .gray, "How Vela opens and behaves.")
-        case .look: ("Notch and look", "macbook", .blue, "Shape, size and what shows in the notch.")
-        case .agents: ("Agents", "terminal.fill", .orange, "Which coding agents talk to Vela.")
-        case .plugins: ("Plugins", "puzzlepiece.extension.fill", .green, "Turn on only what you use. A plugin that is off does not run.")
-        case .alerts: ("Alerts and approvals", "bell.badge.fill", .red, "How Vela gets your attention.")
-        case .sharing: ("Sharing", "square.and.arrow.up.fill", .cyan, "Send and receive files from the notch.")
-        case .phone: ("Phone Companion", "iphone", .teal, "See your agents and get alerts on your phone.")
-        case .keys: ("Shortcuts", "keyboard.fill", .secondary, "Everything you can do from the keyboard.")
-        case .privacy: ("Privacy and permissions", "hand.raised.fill", .indigo, "What macOS lets Vela use on this Mac.")
-        case .about: ("Updates and about", "info.circle.fill", .purple, "")
+        case .general: ("General", .init("slider.horizontal.3", "#A0A0A8", "#6B6B72"), "How Vela opens and behaves.")
+        case .look: ("Notch and look", .init("display", "#6AB0FF", "#1F6AF0"), "Shape, size and what shows in the notch.")
+        case .agents: ("Agents", .init("terminal", "#F4A27E", "#D4643C"), "Which coding agents talk to Vela.")
+        case .plugins: ("Plugins", .init("plus", "#5BE08A", "#1FA257"), "Turn on only what you use. A plugin that is off does not run.")
+        case .alerts: ("Alerts and approvals", .init("bell", "#FF7A7A", "#E0303A"), "How Vela gets your attention.")
+        case .sharing: ("Sharing", .init("square.and.arrow.up", "#5CC8F2", "#1F86C4"), "Send and receive files from the notch.")
+        case .phone: ("Phone Companion", .init("iphone", "#5FE3B0", "#119A6E"), "See your agents and get alerts on your phone.")
+        case .keys: ("Shortcuts", .init("keyboard", "#9AA3B2", "#5A6272"), "Everything you can do from the keyboard.")
+        case .privacy: ("Privacy and permissions", .init("shield", "#6AB0FF", "#2F4FF0"), "What macOS lets Vela use on this Mac.")
+        case .about: ("Updates and about", .init("info.circle", "#B39BFF", "#7348EC"), "")
         }
     }
     var title: String { info.title }
-    var symbol: String { info.symbol }
-    var tint: Color { info.tint }
+    var art: IconTile.Art { info.art }
     var blurb: String { info.blurb }
 
     /// What the live preview shows before anything is changed; nil = no preview.
     var scene: NotchScene? {
         switch self {
-        case .general: .hover
         case .look: .hub
         case .alerts: .ask
         case .sharing: .shelf
@@ -45,7 +43,10 @@ struct SettingsItem: @MainActor Identifiable {
         case toggle(Binding<Bool>, default: Bool? = nil)
         /// Options are picked by index; -1 means none of them (a dragged notch size).
         case picker([String], Binding<Int>, default: Int?)
-        case button(String, () -> Void)
+        /// The same choice as `picker`, drawn as a picture of each notch shape.
+        case shapes([String], Binding<Int>, default: Int?)
+        /// `prominent` marks the main thing to do on the page.
+        case button(String, prominent: Bool = false, () -> Void)
         case keys(String)
         case status(String, ok: Bool = false)
 
@@ -64,6 +65,8 @@ struct SettingsItem: @MainActor Identifiable {
     let control: Control
     let scene: NotchScene?
     let enabled: Bool
+    var art: IconTile.Art?
+    var badge: (text: String, color: Color)?
     var id: String { title }
 
     init(_ title: String, _ subtitle: String = "", _ control: Control, scene: NotchScene? = nil, enabled: Bool = true) {
@@ -79,6 +82,7 @@ struct SettingsItem: @MainActor Identifiable {
         switch control {
         case let .toggle(value, fallback?) where value.wrappedValue != fallback: { value.wrappedValue = fallback }
         case let .picker(_, value, fallback?) where value.wrappedValue != fallback: { value.wrappedValue = fallback }
+        case let .shapes(_, value, fallback?) where value.wrappedValue != fallback: { value.wrappedValue = fallback }
         default: nil
         }
     }
@@ -167,7 +171,7 @@ struct SettingsCatalog {
             ("", [
                 SettingsItem("Start Vela at login", "", .toggle(Binding(get: { s.isLaunchAtLoginEnabled }, set: { s.setLaunchAtLogin($0) }))),
                 SettingsItem("When you hover the notch", hover,
-                             .choice(store.hoverAction, default: .default, [(.expand, "Expand"), (.peek, "Peek"), (.off, "Off")]), scene: .hover),
+                             .choice(store.hoverAction, default: .default, [(.expand, "Expand"), (.peek, "Peek"), (.off, "Off")])),
                 SettingsItem("Open or close Vela", "Works from any app", .keys(shortcutLabel)),
                 SettingsItem("Show on display", "Comes back by itself when a display reconnects", display)
             ]),
@@ -184,9 +188,12 @@ struct SettingsCatalog {
 
     private func look(_ store: Bindable<VelaStore>) -> [SettingsGroup] {
         let s = self.store
+        let shapes = SettingsItem.Control.choice(store.notchShapeStyle, default: .notch,
+                                                 [(.notch, "Notch"), (.square, "Square"), (.pill, "Floating pill")])
+        guard case let .picker(names, shape, fallback) = shapes else { return [] }
         var groups: [SettingsGroup] = [
-            ("", [
-                SettingsItem("Shape", "", .choice(store.notchShapeStyle, default: .notch, NotchShapeStyle.allCases.map { ($0, $0.displayName) }), scene: .idle),
+            ("Shape", [
+                SettingsItem("Shape", "", .shapes(names, shape, default: fallback), scene: .idle),
                 SettingsItem("Size when open", "You can also drag the bottom right corner",
                              .choice(Binding(get: { s.activeNotchSizePreset }, set: { if let p = $0 { s.applyNotchSizePreset(p) } }),
                                      default: .standard, NotchSizePreset.allCases.map { ($0, $0.displayName) }), scene: .hub)
@@ -211,10 +218,13 @@ struct SettingsCatalog {
 
     private func agents() -> [SettingsGroup] {
         let agents = store.integrationStatuses.map { agent in
-            SettingsItem(agent.displayName,
-                         agent.isConnected ? "Connected" : agent.isInstalled ? "Installed, not connected" : "Not installed yet",
-                         .toggle(Binding(get: { agent.isConnected }, set: { on in Task { await store.setIntegrationConnected(on, id: agent.id) } })),
-                         enabled: agent.isInstalled || agent.isConnected)
+            var item = SettingsItem(agent.displayName,
+                                    agent.isConnected ? "Sends its alerts to the notch" : agent.isInstalled ? "Installed, not connected" : "Not installed yet",
+                                    .toggle(Binding(get: { agent.isConnected }, set: { on in Task { await store.setIntegrationConnected(on, id: agent.id) } })),
+                                    enabled: agent.isInstalled || agent.isConnected)
+            item.art = .init(glyph: Text(agent.displayName.prefix(1)), agent.accentHex, agent.accentHex)
+            if agent.isConnected { item.badge = ("Connected", PanelStyle.ok) }
+            return item
         }
         return [
             ("", agents),
@@ -229,7 +239,10 @@ struct SettingsCatalog {
     private func plugins(_ bound: Bindable<VelaStore>) -> [SettingsGroup] {
         let visible = BuiltInPluginTemplates.visibleTemplates(showExperimental: store.showExperimentalPlugins,
                                                               installedIds: Set(store.installedPlugins.map(\.id)))
-        var groups: [SettingsGroup] = PluginCategory.grouped(visible).map { group in
+        var groups: [SettingsGroup] = [("", [
+            SettingsItem("Show experimental plugins", "Beta plugins may change or break", .toggle(bound.showExperimentalPlugins, default: false))
+        ])]
+        groups += PluginCategory.grouped(visible).map { group in
             (group.category.displayName, group.templates.map { plugin($0, $0.summary) })
         }
         var options: [SettingsItem] = []
@@ -252,15 +265,14 @@ struct SettingsCatalog {
                 })),
                 enabled: progress == nil))
         }
-        options.append(SettingsItem("Show experimental plugins", "Beta plugins may change or break", .toggle(bound.showExperimentalPlugins, default: false)))
         options.append(SettingsItem("Plugins folder", "", .button("Open folder…") { Task { open(folder: await store.pluginManager.directoryURL) } }))
         groups.append(("Options", options))
         return groups
     }
 
     private func plugin(_ template: VelaPluginManifest, _ subtitle: String) -> SettingsItem {
-        SettingsItem(template.isExperimental ? "\(template.name) (Beta)" : template.name, subtitle,
-                     .toggle(Binding(get: { store.isPluginInstalled(template.id) }, set: { on in
+        var item = SettingsItem(template.name, subtitle,
+                                .toggle(Binding(get: { store.isPluginInstalled(template.id) }, set: { on in
             Task {
                 guard on else { return await store.removePlugin(id: template.id) }
                 await store.installPlugin(template)
@@ -269,6 +281,9 @@ struct SettingsCatalog {
                 }
             }
         })))
+        item.art = .init(template.sfSymbol, "#8E8E96", "#55555C")
+        if template.isExperimental { item.badge = ("Beta", .yellow) }
+        return item
     }
 
     private func sharing(_ shelf: Bindable<ShareShelfModel>) -> [SettingsGroup] {
@@ -317,7 +332,7 @@ struct SettingsCatalog {
             let current = store.meetingPermissions.state(kind)
             let stale = kind == .systemAudio && current == .denied
             return SettingsItem(kind.title, stale ? "Blocked. An older Vela build may still hold this permission" : subtitle,
-                                current.isGranted ? .status("Allowed", ok: true) : .button(stale ? "Reset and ask again" : "Allow…") {
+                                current.isGranted ? .status("Allowed", ok: true) : .button(stale ? "Reset and ask again" : "Allow…", prominent: true) {
                 Task { stale ? await store.resetSystemAudioPermission() : await store.requestMeetingPermission(kind) }
             })
         }
@@ -331,7 +346,7 @@ struct SettingsCatalog {
                 SettingsItem("Accessibility", "Pastes dictated text for you",
                              UniversalDictationService.hasAccessibilityPermission
                                 ? .status("Allowed", ok: true)
-                                : .button("Allow…") { store.requestDictationAccessibility() }),
+                                : .button("Allow…", prominent: true) { store.requestDictationAccessibility() }),
                 permission(.systemAudio, "Hears the other people in a meeting"),
                 permission(.calendar, "Names your meeting notes"),
                 pane("Browser automation", "Only for the active browser tab", "Open Settings…", "com.apple.preference.security?Privacy_Automation"),
@@ -351,7 +366,8 @@ struct SettingsCatalog {
         return [
             ("", [
                 SettingsItem("Software update", store.updateStatusMessage ?? "Vela also checks by itself",
-                             .button(update.map { "Download v\($0.latestVersion)" } ?? (store.isCheckingUpdates ? "Checking…" : "Check now")) {
+                             .button(update.map { "Download v\($0.latestVersion)" } ?? (store.isCheckingUpdates ? "Checking…" : "Check now"),
+                                     prominent: update != nil) {
                                  if let update {
                                      NSWorkspace.shared.open(update.downloadURL)
                                  } else {
@@ -390,40 +406,111 @@ private struct SettingsRow: View {
     let changed: @MainActor () -> Void
 
     var body: some View {
-        LabeledContent {
+        if case let .shapes(names, value, _) = item.control {
+            shapes(names, value.onSet(changed))
+        } else {
             HStack(spacing: 10) {
-                if let reset = item.reset {
-                    Button("Reset \(item.title)", systemImage: "arrow.uturn.backward") { reset(); changed() }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("Back to default")
+                if let art = item.art { IconTile(art: art) }
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(item.title).font(.system(size: 13, weight: .medium))
+                        if let badge = item.badge, badge.text == "Beta" { pill(badge.text, badge.color) }
+                    }
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if let badge = item.badge, badge.text != "Beta" { pill(badge.text, badge.color) }
+                if let reset = item.reset { ResetButton(title: item.title) { reset(); changed() } }
                 control.disabled(!item.enabled)
             }
-        } label: {
-            Text(item.title)
-            if !item.subtitle.isEmpty { Text(item.subtitle) }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 46)
         }
     }
 
     @ViewBuilder private var control: some View {
         switch item.control {
         case let .toggle(value, _):
-            Toggle(item.title, isOn: value.onSet(changed)).toggleStyle(.switch).labelsHidden()
+            Toggle(item.title, isOn: value.onSet(changed)).toggleStyle(BlueSwitchStyle())
         case let .picker(options, value, _):
-            Picker(item.title, selection: value.onSet(changed)) {
-                ForEach(options.indices, id: \.self) { Text(options[$0]).tag($0) }
+            HStack(spacing: 0) {
+                ForEach(options.indices, id: \.self) { index in
+                    let selected = value.wrappedValue == index
+                    Button(options[index]) { value.wrappedValue = index; changed() }
+                        .buttonStyle(PillButtonStyle(fill: selected ? .white.opacity(0.2) : .clear, height: 24))
+                        .foregroundStyle(selected ? PanelStyle.text : PanelStyle.secondary)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .padding(2)
+            .background(PanelStyle.raised, in: .capsule)
             .fixedSize()
-        case let .button(title, action):
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(item.title)
+        case let .button(title, prominent, action):
             Button(title) { action(); changed() }
+                .buttonStyle(PillButtonStyle(fill: prominent ? PanelStyle.accent : PanelStyle.raised))
+                .accessibilityHint(item.title)
         case let .keys(keys):
-            Text(keys).font(.body.monospaced()).roundedFill(Color.primary.opacity(0.1), radius: 7, h: 9, v: 3)
+            pill(keys).monospaced()
         case let .status(text, ok):
-            Text(text).foregroundStyle(ok ? Color.green : Color.secondary)
+            pill(text, ok ? PanelStyle.ok : nil)
+        case .shapes:
+            EmptyView()
         }
+    }
+
+    private func pill(_ text: String, _ color: Color? = nil) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(color ?? PanelStyle.secondary)
+            .capsuleChip(color?.opacity(0.16) ?? PanelStyle.raised, h: 9, v: 3)
+    }
+
+    /// Picture cards in `NotchShapeStyle` order: notch, square, floating pill.
+    private func shapes(_ names: [String], _ value: Binding<Int>) -> some View {
+        HStack(spacing: 12) {
+            ForEach(names.indices, id: \.self) { index in
+                let selected = value.wrappedValue == index
+                let corner: CGFloat = [8, 3, 9][index]
+                Button { value.wrappedValue = index } label: {
+                    VStack(spacing: 8) {
+                        UnevenRoundedRectangle(topLeadingRadius: index == 2 ? corner : 0, bottomLeadingRadius: corner,
+                                               bottomTrailingRadius: corner, topTrailingRadius: index == 2 ? corner : 0, style: .continuous)
+                            .fill(.black)
+                            .frame(width: 70, height: 18)
+                            .padding(.top, index == 2 ? 8 : 0)
+                            .frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60, alignment: .top)
+                            .background(PanelStyle.wallpaper, in: .rect(cornerRadius: 9))
+                        Text(names[index]).font(.system(size: 12.5, weight: .medium))
+                    }
+                    .padding(12)
+                    .background(PanelStyle.raised, in: .rect(cornerRadius: 14))
+                    .overlay { if selected { RoundedRectangle(cornerRadius: 14).strokeBorder(PanelStyle.accent, lineWidth: 2) } }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(item.title): \(names[index])")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(14)
+    }
+}
+
+private struct ResetButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button("Reset \(title)", systemImage: "arrow.uturn.backward", action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .help("Back to default")
     }
 }
 
@@ -434,30 +521,52 @@ struct SettingsView: View {
     private var searching: Bool { !state.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsPage.allCases, selection: Binding(
-                get: { searching ? nil : state.page },
-                set: { if let page = $0 { state.open(page) } }
-            )) { page in
-                Label {
-                    Text(page.title)
-                } icon: {
-                    Image(systemName: page.symbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(page.tint.gradient, in: .rect(cornerRadius: 6))
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 225, ideal: 230, max: 280)
-            .frame(minWidth: 225)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
+        HStack(spacing: 0) {
+            sidebar
             detail
         }
-        .searchable(text: $state.query, placement: .sidebar, prompt: "Search")
+        .foregroundStyle(PanelStyle.text, PanelStyle.secondary)
+        .background(PanelBackground())
+        .ignoresSafeArea()
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Search", text: $state.query).textFieldStyle(.plain)
+            }
+            .frame(height: 30)
+            .capsuleChip(PanelStyle.raised, h: 10, v: 0)
+            .padding(.horizontal, 2)
+            .padding(.bottom, 8)
+            ForEach(SettingsPage.allCases) { page in
+                let selected = !searching && state.page == page
+                Button { state.open(page) } label: {
+                    HStack(spacing: 10) {
+                        IconTile(art: page.art, size: 24)
+                        Text(page.title).fontWeight(selected ? .semibold : .regular)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(selected ? PanelStyle.raised : .clear, in: .rect(cornerRadius: 10))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 13))
+        .padding(.top, 44)
+        .padding(.horizontal, 8)
+        .frame(width: 230)
+        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 19, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(PanelStyle.line, lineWidth: 0.5) }
+        .padding([.leading, .vertical], 8)
     }
 
     private var detail: some View {
@@ -467,34 +576,59 @@ struct SettingsView: View {
         let blurb = searching ? "Change a setting right here."
             : page == .about ? "Vela \(catalog.store.lifecycleService.currentAppVersion)" : page.blurb
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(searching ? "Results" : page.title).font(.title.bold())
-                Text(blurb).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 11) {
+                    IconTile(art: searching ? .init("magnifyingglass", "#9AA3B2", "#5A6272") : page.art, size: 30)
+                    Text(searching ? "Results" : page.title).font(.system(size: 22, weight: .bold))
+                }
+                Text(blurb).font(.system(size: 13)).foregroundStyle(.secondary)
                 if !searching, let scene = page.scene {
-                    NotchPreview(store: catalog.store, scene: state.scene ?? scene).padding(.top, 9)
+                    NotchPreview(store: catalog.store, scene: state.scene ?? scene).padding(.top, 6)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 32)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
             if searching && groups.isEmpty {
                 ContentUnavailableView.search(text: state.query)
             } else {
-                Form {
-                    ForEach(groups.indices, id: \.self) { index in
-                        let title = groups[index].title
-                        Section {
-                            ForEach(groups[index].items) { item in
-                                SettingsRow(item: item) { if let scene = item.scene { state.scene = scene } }
-                            }
-                        } header: {
-                            if !title.isEmpty { Text(title) }
-                        }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(groups.indices, id: \.self) { card(groups[$0]) }
                     }
+                    .padding(.horizontal, 32)
+                    .padding(.top, 1)
+                    .padding(.bottom, 26)
                 }
-                .formStyle(.grouped)
                 .id(searching ? nil : page)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func card(_ group: SettingsGroup) -> some View {
+        let changed: @MainActor (SettingsItem) -> Void = { if let scene = $0.scene { state.scene = scene } }
+        return VStack(alignment: .leading, spacing: 8) {
+            if !group.title.isEmpty {
+                HStack {
+                    Text(group.title).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    // The picture cards have no row of their own to hold the undo arrow.
+                    if let item = group.items.first(where: { if case .shapes = $0.control { true } else { false } }), let reset = item.reset {
+                        ResetButton(title: item.title) { reset(); changed(item) }
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+            VStack(spacing: 0) {
+                ForEach(group.items) { item in
+                    if item.id != group.items.first?.id { PanelStyle.line.frame(height: 0.5) }
+                    SettingsRow(item: item) { changed(item) }
+                }
+            }
+            .background(PanelStyle.card, in: .rect(cornerRadius: 14, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(PanelStyle.line, lineWidth: 0.5) }
+        }
     }
 
     /// Search is the same items filtered, each labelled with the page it lives on.
@@ -503,7 +637,10 @@ struct SettingsView: View {
         return SettingsPage.allCases.compactMap { page in
             let hits = catalog.groups(page).flatMap(\.items).filter { item in
                 var words = [page.title, item.title, item.subtitle]
-                if case let .picker(options, _, _) = item.control { words += options }
+                switch item.control {
+                case let .picker(options, _, _), let .shapes(options, _, _): words += options
+                default: break
+                }
                 return words.joined(separator: " ").localizedStandardContains(query)
             }
             return hits.isEmpty ? nil : (page.title, hits)
@@ -520,7 +657,8 @@ struct SettingsView: View {
 // MARK: - Window
 
 private final class SettingsWindow: NSWindow {
-    override func cancelOperation(_ sender: Any?) { close() }
+    var onCancel: () -> Void = {}
+    override func cancelOperation(_ sender: Any?) { onCancel() }
 }
 
 /// Built when asked for and released on close, so a closed Settings window costs nothing.
@@ -548,26 +686,36 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let host = NSHostingController(rootView: SettingsView(state: state, catalog: catalog))
-        host.sceneBridgingOptions = [.toolbars]
+        let host = NSHostingView(rootView: SettingsView(state: state, catalog: catalog))
         host.sizingOptions = []
-        let window = SettingsWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 650),
+                                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                    backing: .buffered, defer: false)
+        window.contentView = host
         window.title = "Vela Settings"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        // An empty unified toolbar insets the traffic lights into the sidebar.
+        window.toolbar = NSToolbar()
         window.toolbarStyle = .unified
+        window.isMovableByWindowBackground = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentMinSize = NSSize(width: 820, height: 540)
-        window.setContentSize(NSSize(width: 900, height: 640))
         window.isReleasedWhenClosed = false
         window.delegate = self
+        // Esc clears a search first, then closes.
+        window.onCancel = { [weak window, state] in
+            if state.query.isEmpty { window?.close() } else { state.query = "" }
+        }
         window.center()
         return window
     }
 
     func windowWillClose(_ notification: Notification) {
-        window?.contentViewController = nil
+        window?.contentView = nil
         window = nil
         if tourOnClose, !store.hasCompletedOnboardingTour { store.startOnboardingTour() }
         tourOnClose = false
