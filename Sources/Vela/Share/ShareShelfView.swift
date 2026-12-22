@@ -14,22 +14,25 @@ struct ShareShelfView: View {
     static let width: CGFloat = 420
     private static let cornerRadius: CGFloat = 24
 
-    static func height(for screen: ShareShelfModel.Screen) -> CGFloat {
-        switch screen {
+    static func height(for model: ShareShelfModel) -> CGFloat {
+        switch model.screen {
         case .closed: return 0
-        case .picker: return 236
+        case .picker: return model.keyPeer != nil && model.batch == nil ? 284 : 236
         case .wifi: return 244
         case .key: return 236
         case .sending: return 112
         case .result: return 84
-        case .receive: return 150
+        case .receive: return 164
         case .incoming: return 140
         case .text: return 156
+        case .link: return 164
+        case .linkRequest: return 196
+        case .unlink: return 120
         }
     }
 
     private var isOpen: Bool { model.screen != .closed }
-    private var height: CGFloat { Self.height(for: model.screen) }
+    private var height: CGFloat { Self.height(for: model) }
     private var accent: Color { Color(hex: "#6EA8FF") }
 
     var body: some View {
@@ -56,6 +59,7 @@ struct ShareShelfView: View {
                 return true
             }
             .animation(VelaMotion.morph(reduceMotion: reduceMotion), value: model.screen)
+            .animation(VelaMotion.morph(reduceMotion: reduceMotion), value: height)
             .environment(\.colorScheme, .dark)
     }
 
@@ -71,6 +75,9 @@ struct ShareShelfView: View {
         case .receive: receiveScreen
         case .incoming: incomingScreen
         case .text: textScreen
+        case .link: linkScreen
+        case .linkRequest: linkRequestScreen
+        case .unlink: unlinkScreen
         }
     }
 
@@ -91,6 +98,9 @@ struct ShareShelfView: View {
             }
 
             sectionLabel("LocalDrop · to any phone, tablet or browser")
+            if let peer = model.keyPeer, model.batch == nil {
+                PeerRow(peer: peer, note: "Joined with your key") { model.sendToKeyPeer() }
+            }
             HStack(spacing: 8) {
                 WideTile(symbol: "wifi", title: "Same Wi-Fi", subtitle: "Devices with LocalDrop open", isDragging: model.isDragging) {
                     model.chooseWiFi()
@@ -145,6 +155,7 @@ struct ShareShelfView: View {
     }
 
     private var wifiTitle: String {
+        if model.batch != nil { return "Still sending, wait for it to finish" }
         switch model.engine {
         case .stopped, .starting: return "Starting LocalDrop…"
         case .offline: return "LocalDrop is offline"
@@ -158,16 +169,21 @@ struct ShareShelfView: View {
 
     private var keyScreen: some View {
         VStack(alignment: .leading, spacing: 10) {
-            backHeader(title: "Anywhere, with a key")
+            backHeader(title: "Anywhere, with a key", file: model.keyQueue.first, backHelp: "Hide")
             if let key = model.pairingKey {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(verbatim: key.code)
                             .font(.system(size: 30, weight: .semibold, design: .monospaced))
                             .textSelection(.enabled)
-                        Text("Made for you, lasts 30 minutes")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        Text("Scan, type the key, or open the link on the other device. Sending starts once they accept.")
+                            .accessibilityLabel("Pairing key \(key.code)")
+                        Text(verbatim: keyStatus)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(model.isReconnecting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                            .lineLimit(1).truncationMode(.middle)
+                        Text(model.keyQueue.isEmpty
+                             ? "Drop a file on the notch to send more with this key."
+                             : "Scan, type the key, or open the link. Files go out once they accept, also with this card hidden.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Button {
@@ -184,6 +200,23 @@ struct ShareShelfView: View {
                         .frame(width: 108, height: 108)
                         .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                Spacer(minLength: 0)
+                HStack(spacing: 10) {
+                    if let peer = model.keyPeer, !model.keyQueue.isEmpty, model.batch == nil {
+                        Button { model.sendQueueToKeyPeer() } label: {
+                            Text(verbatim: "Send to \(peer.name)").lineLimit(1).truncationMode(.tail)
+                        }
+                        .controlSize(.small)
+                        .frame(maxWidth: 180, alignment: .leading)
+                    }
+                    Spacer(minLength: 0)
+                    Button("New key") { model.newKey() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .disabled(model.batch != nil)
+                    Button("End session") { model.endSession() }.controlSize(.small)
+                }
             } else if let error = model.keyError {
                 Text(verbatim: error).font(.system(size: 12)).foregroundStyle(.orange)
                 Button("Try again") { model.chooseKey() }.controlSize(.small)
@@ -198,12 +231,21 @@ struct ShareShelfView: View {
         }
     }
 
+    private var keyStatus: String {
+        if model.isReconnecting { return "Reconnecting… your link stays" }
+        let waiting = model.keyQueue
+        if waiting.count > 1 { return "\(waiting.count) files waiting" }
+        if let file = waiting.first { return "\(file.lastPathComponent) is waiting" }
+        if let peer = model.keyPeer { return "\(peer.name) is connected" }
+        return "Made for you, lasts 30 minutes"
+    }
+
     // MARK: Sending
 
     private var sendingScreen: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                FileBadge(url: model.files.first)
+                FileBadge(url: model.batch?.urls.first)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: sendingTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(verbatim: sendingSubtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
@@ -223,8 +265,9 @@ struct ShareShelfView: View {
     }
 
     private var sendingTitle: String {
-        let count = model.files.count
-        let name = model.files.first?.lastPathComponent ?? "Files"
+        let urls = model.batch?.urls ?? []
+        let count = urls.count
+        let name = urls.first?.lastPathComponent ?? "Files"
         return count > 1 ? "\(count) files" : name
     }
 
@@ -286,6 +329,31 @@ struct ShareShelfView: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+            browserLinkRow
+        }
+    }
+
+    @ViewBuilder
+    private var browserLinkRow: some View {
+        if model.isLinked {
+            HStack {
+                Text("Linked with your browser").foregroundStyle(.secondary)
+                Spacer()
+                Button("Unlink") { model.askUnlink() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
+                    .accessibilityLabel("Unlink your browser")
+            }
+            .font(.system(size: 11, weight: .medium))
+        } else {
+            Button {
+                model.linkBrowser()
+            } label: {
+                Label("Link with my browser", systemImage: "globe").font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(accent)
+            .help("Makes your browser and this Mac show up as one LocalDrop device")
         }
     }
 
@@ -353,6 +421,96 @@ struct ShareShelfView: View {
         }
     }
 
+    // MARK: Link with my browser
+
+    private var linkScreen: some View {
+        let attempt = model.link
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: linkTitle).font(.system(size: 13, weight: .semibold))
+            if let code = attempt?.code, attempt?.approved == false {
+                Text(verbatim: code)
+                    .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+                    .accessibilityLabel("Link code \(code)")
+                Text("Using another browser? Copy the link and open it there.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(model.engine == .offline ? "Can't reach LocalDrop. Check your internet connection." : "One moment…")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 56)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                if attempt?.url != nil, attempt?.approved == false {
+                    Button("Copy link") { model.copyLink() }.controlSize(.small)
+                }
+                Spacer()
+                Button("Cancel") { model.close() }.controlSize(.small)
+            }
+        }
+    }
+
+    private var linkTitle: String {
+        if model.link?.approved == true { return "Linking…" }
+        return model.link?.code == nil ? "Getting a link code…" : "Finish in your browser"
+    }
+
+    @ViewBuilder
+    private var linkRequestScreen: some View {
+        if let request = model.link?.request {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "Link \(request.browser)?").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Text(verbatim: request.name)
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                        Text(verbatim: request.os)
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Text(verbatim: "\(request.check)")
+                        .font(.system(size: 40, weight: .bold, design: .monospaced))
+                        .accessibilityLabel("Check number \(request.check)")
+                }
+                Text("Approve only if your browser shows the same number.")
+                    .font(.system(size: 12, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Devices that trust this Mac will trust that browser too.")
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Button("Cancel") { model.close() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Decline") { model.declineLink() }.controlSize(.regular)
+                    Button("Approve") { model.approveLink() }.buttonStyle(.borderedProminent).controlSize(.regular)
+                }
+            }
+        }
+    }
+
+    private var unlinkScreen: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Unlink your browser?").font(.system(size: 13, weight: .semibold))
+            Text("It becomes a separate LocalDrop device again.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if model.unlinkStep != .asking {
+                    ProgressView().controlSize(.small).accessibilityLabel("Unlinking")
+                }
+                Spacer()
+                Button("Cancel") { model.close() }.controlSize(.small)
+                Button("Unlink") { model.confirmUnlink() }
+                    .controlSize(.small)
+                    .disabled(model.unlinkStep != .asking)
+            }
+        }
+    }
+
     // MARK: Pieces
 
     private func fileHeader(trailing: String?) -> some View {
@@ -382,7 +540,7 @@ struct ShareShelfView: View {
         return ShareShelfLogic.byteText(total)
     }
 
-    private func backHeader(title: String) -> some View {
+    private func backHeader(title: String, file: URL? = nil, backHelp: String = "Back") -> some View {
         HStack(spacing: 8) {
             Button {
                 model.backToPicker()
@@ -392,10 +550,11 @@ struct ShareShelfView: View {
                     .background(Color.white.opacity(0.1), in: Circle())
             }
             .buttonStyle(.plain)
-            .help("Back")
+            .help(backHelp)
+            .accessibilityLabel(backHelp)
             Text(verbatim: title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 0)
-            FileBadge(url: model.files.first).scaleEffect(0.8)
+            FileBadge(url: file ?? model.files.first).scaleEffect(0.8)
         }
     }
 
@@ -490,6 +649,7 @@ private struct WideTile: View {
 
 private struct PeerRow: View {
     let peer: LocalDropPeer
+    var note: String?
     let action: () -> Void
     @State private var isTargeted = false
     @State private var isHovering = false
@@ -503,7 +663,7 @@ private struct PeerRow: View {
                     .background(Color(hex: "#6EA8FF").opacity(0.25), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: peer.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Text(verbatim: peer.subtitle).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(verbatim: note ?? peer.subtitle).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: peer.symbol).foregroundStyle(.secondary)

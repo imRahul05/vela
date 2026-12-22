@@ -5,13 +5,18 @@ import WebKit
 
 /// One event from the LocalDrop page (see `src/lib/host-bridge.ts` in the LocalDrop repo).
 enum LocalDropEvent {
-    case ready(name: String)
+    case ready(name: String, linked: Bool, keySessions: Bool)
     case connection(connected: Bool)
     case peers([LocalDropPeer])
     case keyCreated(key: String, link: String, expiresAt: Date)
     case keyJoined(key: String)
     case keyLeft
     case keyError(String)
+    case linkCreated(code: String, expiresAt: Date?)
+    case linkRequest(LocalDropLinkRequest)
+    case linkDone(browser: String)
+    case linkEnded(reason: String)
+    case linkError(String)
     case filesPicked(requestId: String, count: Int)
     case sendError(requestId: String?, message: String)
     case transfer(LocalDropTransfer)
@@ -29,6 +34,10 @@ struct LocalDropPeer: Identifiable, Equatable {
     let browser: String
     /// "lan" (same network as seen by the server) or "key" (joined our pairing key).
     let scope: String
+    let deviceId: String?
+
+    /// Stays the same when the device switches to another tab, unlike `id`.
+    var identity: String { deviceId ?? id }
 
     init?(_ raw: Any?) {
         guard let d = raw as? [String: Any], let id = d["id"] as? String, !id.isEmpty else { return nil }
@@ -38,6 +47,7 @@ struct LocalDropPeer: Identifiable, Equatable {
         self.os = d["os"] as? String ?? ""
         self.browser = d["browser"] as? String ?? ""
         self.scope = d["scope"] as? String ?? "lan"
+        self.deviceId = d["deviceId"] as? String
     }
 
     var subtitle: String {
@@ -50,6 +60,26 @@ struct LocalDropPeer: Identifiable, Equatable {
         case "tablet": return "ipad"
         default: return "laptopcomputer"
         }
+    }
+}
+
+/// A browser asking to share this Mac's LocalDrop identity.
+struct LocalDropLinkRequest: Equatable {
+    let id: String
+    let name: String
+    let os: String
+    let browser: String
+    /// The browser shows the same number; the user compares them.
+    let check: Int
+
+    init?(_ d: [String: Any]) {
+        guard let id = d["requestId"] as? String, !id.isEmpty, id.count <= 128,
+              let check = ShareShelfLogic.linkCheckNumber(d["check"]) else { return nil }
+        self.id = id
+        self.check = check
+        self.name = ShareShelfLogic.shortLabel(d["name"], max: 40, fallback: "Unnamed device")
+        self.os = ShareShelfLogic.shortLabel(d["os"], max: 24, fallback: "Unknown system")
+        self.browser = ShareShelfLogic.shortLabel(d["browser"], max: 24, fallback: "A browser")
     }
 }
 
@@ -174,7 +204,8 @@ final class LocalDropEngine: NSObject {
         ) { result in
             switch result {
             case .success(let value): completion?(true, value)
-            case .failure(let error): completion?(false, error.localizedDescription)
+            // `localizedDescription` only says "A JavaScript exception occurred"; the page's own message is in userInfo.
+            case .failure(let error): completion?(false, (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription)
             }
         }
     }
@@ -237,7 +268,9 @@ final class LocalDropEngine: NSObject {
             }
             return
         case "ready":
-            onEvent?(.ready(name: (body["name"] as? String).map { String($0.prefix(40)) } ?? "This Mac"))
+            onEvent?(.ready(name: (body["name"] as? String).map { String($0.prefix(40)) } ?? "This Mac",
+                            linked: body["linked"] as? Bool ?? false,
+                            keySessions: body["keySessions"] as? Bool ?? false))
         case "connection":
             onEvent?(.connection(connected: (body["status"] as? String) == "connected"))
         case "peers":
@@ -256,6 +289,17 @@ final class LocalDropEngine: NSObject {
             onEvent?(.keyLeft)
         case "key-error":
             onEvent?(.keyError(body["message"] as? String ?? "Pairing key error."))
+        case "link-created":
+            let expires = (body["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+            onEvent?(.linkCreated(code: body["code"] as? String ?? "", expiresAt: expires))
+        case "link-request":
+            if let request = LocalDropLinkRequest(body) { onEvent?(.linkRequest(request)) }
+        case "link-done":
+            onEvent?(.linkDone(browser: ShareShelfLogic.shortLabel(body["browser"], max: 24, fallback: "your browser")))
+        case "link-ended":
+            onEvent?(.linkEnded(reason: body["reason"] as? String ?? ""))
+        case "link-error":
+            onEvent?(.linkError(ShareShelfLogic.shortLabel(body["message"], max: 120, fallback: "LocalDrop couldn't link the browser.")))
         case "files-picked":
             onEvent?(.filesPicked(requestId: body["requestId"] as? String ?? "", count: (body["count"] as? NSNumber)?.intValue ?? 0))
         case "send-error":

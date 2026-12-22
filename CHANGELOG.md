@@ -7,7 +7,25 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
-## [1.10.8] - Unreleased
+## [1.10.9] - 2026-12-22
+
+### Added
+- **Link with my browser (`#39`).** Vela and your browser used to show up in LocalDrop as two devices. One approval (compare a two-digit number) now makes them one. Find it on the **Receive** card and in the menu bar's **Share** section, where you can also unlink. Press **Receive** when you want files to come to Vela instead of the linked browser.
+- **The pairing key in the collapsed notch.** While a key is open, the notch shows its code, then the progress while sending. Click it to reopen the card.
+- **Send more files with the same key.** A device that joined your key appears as a drop target in the Share Shelf. **New key** makes a fresh code and **End session** closes the key.
+
+### Changed
+- **A key now ends by itself** after 30 minutes, or 10 minutes after the last transfer when no files are waiting. Vela tells you if the link expired before anything was sent.
+- **Waiting files go by themselves only to a device that joins after you added them.** A device already on the key gets a **Send to** button instead, so a forwarded link doesn't collect later files.
+
+### Fixed
+- **Clicking away no longer cancels "Anywhere, with a key".** Pasting the link into WhatsApp or another app used to close the key and drop the file. Now the card only hides, and the file goes out when the other device opens the link and accepts.
+- **A second file no longer needs a new key.** Vela used to close the key after every transfer.
+- **A short connection drop no longer kills a shared link.** Vela reconnects to the same key.
+- **Files sent over Wi-Fi while a key is open arrive readable.** The other device could save an encrypted file it had no key for.
+- **Clearer messages when a LocalDrop send fails**, instead of "A JavaScript exception occurred".
+
+## [1.10.8] - 2026-12-21
 
 ### Added
 - **Notch Share Shelf & on-demand LocalDrop (`#37`, `0` WebKit processes when idle).** Drag any file from Finder up to the notch to drop onto **AirDrop**, **Messages**, **Mail**, **WhatsApp / Telegram** (if installed), **More…**, or **LocalDrop** (*Same Wi-Fi* or *Anywhere, with a key* + CoreImage QR code). Includes a 10-minute **Receive** button (`↓`) in the hub header, a **Share** section in the menu bar (`Share Shelf`, `Receive with LocalDrop`, `LocalDrop Always Ready`), automatic saving to `~/Downloads/LocalDrop` with safe non-overwriting filenames, and automatic 2-minute idle shutdown.

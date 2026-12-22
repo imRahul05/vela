@@ -22,6 +22,7 @@ struct NotchRootView: View {
     @State private var peekReady = false
     /// Pointer is over the music wings / bubble (opens the Now Playing card instead of the hub).
     @State private var isHoveringMusic = false
+    @State private var isHoveringKeySession = false
     /// When the notch last collapsed; hover events right after are ignored (see `HoverIntent.recollapseCooldown`).
     @State private var lastCollapse = Date.distantPast
     @State private var isHoveringAlert = false
@@ -61,6 +62,17 @@ struct NotchRootView: View {
         store.displayMode == .collapsed && store.dictationPhase.isActive
     }
 
+    // MARK: LocalDrop key session
+
+    /// The code while it waits, progress while it sends. Nil without a session, so nothing else moves.
+    private var keyIndicator: (symbol: String, text: String)? {
+        let shelf = ShareShelfModel.shared
+        guard shelf.hasKeySession else { return nil }
+        return ShareShelfLogic.keyIndicator(code: shelf.pairingKey?.code,
+                                            progress: shelf.batch == nil ? nil : shelf.batchProgress,
+                                            reconnecting: shelf.isReconnecting)
+    }
+
     // MARK: Now Playing (lowest-priority collapsed content)
 
     /// Anything that already owns the collapsed wings or the drop-downs; music yields to all of it.
@@ -72,6 +84,7 @@ struct NotchRootView: View {
         // The bubble lives outside the notch, so badges, timers and recordings never displace it.
         if isBubbleStyle { return store.dictationPhase.isActive || store.showsThunderBurst }
         return store.dictationPhase.isActive || store.showsThunderBurst || store.isRecordingMeeting || store.isFocusTimerRunning
+            || keyIndicator != nil
     }
 
     private var agentsVisibleInWings: Bool {
@@ -174,8 +187,11 @@ struct NotchRootView: View {
         peekReady && store.hoverAction == .peek && store.displayMode == .collapsed
             && !isHoveringMusic && !showsNowPlayingCard
             && !isShowingChargingDropDown && !isShowingDictationDropDown && !store.isRecordingMeeting
-            && peek != nil
+            && keyIndicator == nil && peek != nil
     }
+
+    /// Both wings together: room for the key symbol and "482-913" beside the camera.
+    private static let keyIndicatorWidth: CGFloat = 176
 
     private static let peekFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
@@ -289,7 +305,7 @@ struct NotchRootView: View {
             regions.append(NotchInteractiveRegion(
                 top: totalPanelHeight,
                 width: ShareShelfView.width + pad * 2,
-                height: shareShelfGap + ShareShelfView.height(for: shareShelf.screen) + pad
+                height: shareShelfGap + ShareShelfView.height(for: shareShelf) + pad
             ))
         }
         return regions
@@ -501,7 +517,10 @@ struct NotchRootView: View {
                     extraWing = 116
                 }
                 // Music sharing the right wing with agent badges needs at least art + indicator room.
-                return max(notchWidth + max(extraWing, showsMusicWings ? 120 : 0), 312)
+                return max(notchWidth + max(extraWing, showsMusicWings ? 120 : 0, keyIndicator == nil ? 0 : Self.keyIndicatorWidth), 312)
+            }
+            if keyIndicator != nil {
+                return max(notchWidth + Self.keyIndicatorWidth, 188)
             }
             if let mini = store.statsMiniText ?? store.eyeCareMiniText {
                 // Lowest priority: only reached when no agent status, hover label or music owns the wings.
@@ -820,6 +839,7 @@ struct NotchRootView: View {
             .animation(liveDragWidthDelta == 0 && liveDragHeightDelta == 0 ? morphSpring : nil, value: store.displayMode)
             .animation(liveDragWidthDelta == 0 && liveDragHeightDelta == 0 ? morphSpring : nil, value: store.selectedTab)
             .animation(morphSpring, value: store.events.count)
+            .animation(morphSpring, value: keyIndicator == nil)
             .animation(morphSpring, value: store.notchShapeStyle)
             .animation(morphSpring, value: store.activeInlineDrawer)
             .animation(morphSpring, value: store.isShowingOnboardingTour)
@@ -892,7 +912,7 @@ struct NotchRootView: View {
     // MARK: - Hover behaviour (Expand / Peek / Off)
 
     /// 0 = pointer away, 1 = on the notch, 2 = on the music wings / bubble. Changing it restarts the cancelable intent task.
-    private var hoverTaskKey: Int { isHoveringMusic ? 2 : (isHoveringCollapsed ? 1 : 0) }
+    private var hoverTaskKey: Int { isHoveringKeySession ? 3 : (isHoveringMusic ? 2 : (isHoveringCollapsed ? 1 : 0)) }
 
     private func setCollapsedHover(_ hovering: Bool) {
         // Ignore the re-entry right after a collapse (pointer parked on the notch after Esc), see `HoverIntent.recollapseCooldown`.
@@ -1028,6 +1048,22 @@ struct NotchRootView: View {
                             .lineLimit(1)
                             .padding(.trailing, 12)
                     }
+                } else if let key = keyIndicator, !isShowingChargingDropDown {
+                    HStack(spacing: 4) {
+                        Image(systemName: key.symbol).font(.system(size: 9, weight: .bold))
+                        Text(verbatim: key.text)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundStyle(Color(hex: "#6EA8FF"))
+                    .padding(.trailing, 12)
+                    .contentShape(Rectangle())
+                    // Hover-to-expand waits, so the click can reach it.
+                    .onHover { isHoveringKeySession = $0 }
+                    .onDisappear { isHoveringKeySession = false }
+                    .onTapGesture { ShareShelfModel.shared.openKeySession() }
+                    .velaA11y(label: "LocalDrop key session", hint: "Opens it", value: key.text, button: true, children: .ignore)
                 } else if store.isFocusTimerRunning {
                     HStack(spacing: 4) {
                         Image(systemName: store.isFocusBreakMode ? "cup.and.saucer.fill" : "timer")
