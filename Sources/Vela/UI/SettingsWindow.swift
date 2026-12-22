@@ -427,7 +427,7 @@ private struct SettingsRow: View {
                 control.disabled(!item.enabled)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.vertical, 11)
             .frame(minHeight: 46)
         }
     }

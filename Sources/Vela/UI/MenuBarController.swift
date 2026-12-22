@@ -192,7 +192,7 @@ public final class MenuBarController: NSObject, NSWindowDelegate {
         if let until = shelf.receiveUntil, until > Date() {
             entries.append(MenuEntry("Stop receiving", "stop.circle", note: ShareShelfLogic.countdownText(until: until), separated: true) { shelf.stopReceiving() })
         } else {
-            entries.append(MenuEntry("Receive with LocalDrop", "tray.and.arrow.down", note: "10 min", separated: true) { shelf.startReceiving() })
+            entries.append(MenuEntry("Receive with LocalDrop", "arrow.down.to.line", note: "10 min", separated: true) { shelf.startReceiving() })
         }
         entries.append(MenuEntry(store.isDoNotDisturb ? "Turn off Do Not Disturb" : "Turn on Do Not Disturb",
                                  store.isDoNotDisturb ? "bell" : "bell.slash") { [store] in store.isDoNotDisturb.toggle() })
@@ -201,9 +201,9 @@ public final class MenuBarController: NSObject, NSWindowDelegate {
 
         entries.append(MenuEntry("Settings…", "slider.horizontal.3", keys: "⌃⌥,", separated: true) { [settings] in settings.show() })
         if let info = store.updateInfo, info.isUpdateAvailable {
-            entries.append(MenuEntry("Download Vela v\(info.latestVersion)…", "arrow.down.circle") { NSWorkspace.shared.open(info.downloadURL) })
+            entries.append(MenuEntry("Download Vela v\(info.latestVersion)…", "arrow.down.to.line") { NSWorkspace.shared.open(info.downloadURL) })
         } else {
-            entries.append(MenuEntry("Check for updates…", "arrow.down.circle") { [store, settings] in
+            entries.append(MenuEntry("Check for updates…", "arrow.down.to.line") { [store, settings] in
                 settings.show(.about)
                 Task { await store.checkForUpdates(silent: false) }
             })
