@@ -62,11 +62,6 @@ public final class VelaStore {
     public var hubInteracted = false
     public var nowPlayingOpenedByHover = false
     private var alertSnooze = AlertSnooze()
-    public var botMotionEnabled: Bool = true {
-        didSet {
-            UserDefaults.standard.set(botMotionEnabled, forKey: "vela.notch.botMotionEnabled")
-        }
-    }
     /// Strictly opt-in: when true, Universal Voice Dictation runs a local Apple Intelligence polish pass before pasting.
     public var dictationAIPolishEnabled: Bool = false {
         didSet {
@@ -127,10 +122,14 @@ public final class VelaStore {
     public var onboardingStep: Int = 0
     public private(set) var hasCompletedOnboardingTour: Bool = false
     public var awayModeEnabled: Bool = false {
-        didSet { updateIdleMonitoring() }
-    }
-    public var activeTabPeekEnabled: Bool = false {
         didSet {
+            UserDefaults.standard.set(awayModeEnabled, forKey: "vela.away.enabled")
+            updateIdleMonitoring()
+        }
+    }
+    public var activeTabPeekEnabled: Bool = UserDefaults.standard.bool(forKey: "vela.browsers.activeTabPeek") {
+        didSet {
+            UserDefaults.standard.set(activeTabPeekEnabled, forKey: "vela.browsers.activeTabPeek")
             if activeTabPeekEnabled {
                 refreshActiveTabsOnDemand()
             } else {
@@ -210,7 +209,9 @@ public final class VelaStore {
     public private(set) var isSendingPhoneTest: Bool = false
 
     // MARK: - Power / Charging State
-    public var chargingBorderEnabled: Bool = true
+    public var chargingBorderEnabled: Bool = UserDefaults.standard.object(forKey: "vela.charging.border") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(chargingBorderEnabled, forKey: "vela.charging.border") }
+    }
     public private(set) var powerState: PowerState = PowerState(isPluggedIn: false, isCharging: false, batteryLevel: nil)
     public private(set) var isThunderBurstActive: Bool = false
     public private(set) var chargingSurgeCount: Int = 0
@@ -1729,12 +1730,6 @@ public final class VelaStore {
         UserDefaults.standard.bool(forKey: SpeakerNeuralModelCatalog.userDefaultsKey) && SpeakerNeuralModelCatalog.resolvedModelURL() != nil
     }
 
-    /// Menu title that states the cost up front (size comes from the pinned catalog).
-    public var betterSpeakerSeparationTitle: String {
-        if let p = speakerModelProgress { return "Downloading speaker model… \(Int(p * 100))%" }
-        return "Better speaker separation (downloads ~\(SpeakerNeuralModelCatalog.approximateMegabytes) MB, on-device)"
-    }
-
     /// Opt in (download, verify SHA-256, then use it) or opt out. Falls back to the built-in MFCC embedding on any failure.
     public func toggleBetterSpeakerSeparation() async {
         let key = SpeakerNeuralModelCatalog.userDefaultsKey
@@ -2895,13 +2890,11 @@ public final class VelaStore {
         if defaults.object(forKey: "vela.notch.heightOffset") != nil {
             self.notchHeightOffset = defaults.double(forKey: "vela.notch.heightOffset")
         }
-        if defaults.object(forKey: "vela.notch.botMotionEnabled") != nil {
-            self.botMotionEnabled = defaults.bool(forKey: "vela.notch.botMotionEnabled")
-        }
         if defaults.object(forKey: "vela.haptics.enabled") != nil {
             self.hapticsEnabled = defaults.bool(forKey: "vela.haptics.enabled")
         }
         self.hoverAction = NotchHoverAction.load(from: defaults)
+        if defaults.bool(forKey: "vela.away.enabled") { self.awayModeEnabled = true }
         if defaults.object(forKey: "vela.header.deviceBatteries") != nil {
             self.showHeaderBatteries = defaults.bool(forKey: "vela.header.deviceBatteries")
         }
@@ -3345,8 +3338,19 @@ public final class VelaStore {
         }
     }
 
-    public func sendDemoAlert() {
-        let demo = AgentEvent(
+    /// A sample event on the real notch: a finished task, or a permission request with Allow and Deny.
+    public func sendDemoAlert(approval: Bool = false) {
+        let demo = approval ? AgentEvent(
+            sessionId: "demo-\(UUID().uuidString.prefix(6))",
+            adapterId: "claude-code",
+            sourceName: "Claude Code",
+            status: .needsAttention,
+            title: "Demo: Run npm test?",
+            message: "Claude Code wants to run a command",
+            commandPreview: "npm test",
+            priority: .urgent,
+            approvalId: UUID()
+        ) : AgentEvent(
             sessionId: "demo-\(UUID().uuidString.prefix(6))",
             adapterId: "claude-code",
             sourceName: "Claude Code",

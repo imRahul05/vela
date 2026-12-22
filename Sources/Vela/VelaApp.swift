@@ -8,7 +8,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
     private var store: VelaStore!
     private var displayManager: DisplayManager!
     private var notchController: NotchWindowController!
-    private var setupController: SetupWindowController!
+    private var settingsController: SettingsWindowController!
     private var cleanerController: CleanerWindowController!
     private var phoneController: PhoneCompanionWindowController!
     private var lensController: LensWindowController!
@@ -64,11 +64,9 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         syncDictationHotKey(store.isDictationPluginInstalled)
 
         let shortcutLabel = hotKey.currentShortcut.displayLabel
-        let setupController = SetupWindowController(store: store)
         let cleanerController = CleanerWindowController(store: store)
         let phoneController = PhoneCompanionWindowController(store: store)
         let lensController = LensWindowController(store: store)
-        self.setupController = setupController
         self.cleanerController = cleanerController
         self.phoneController = phoneController
         self.lensController = lensController
@@ -93,8 +91,15 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         }
         store.onLensPluginStateChanged = syncLensHotKeys
         syncLensHotKeys(store.isLensPluginInstalled)
-        hotKey.register(id: 3, shortcut: .controlOptionComma) { [weak setupController] in
-            setupController?.show()
+        let settingsController = SettingsWindowController(
+            store: store,
+            displayManager: displayManager,
+            shortcutLabel: shortcutLabel,
+            openPhone: { [weak phoneController] push in phoneController?.show(push: push) }
+        )
+        self.settingsController = settingsController
+        hotKey.register(id: 3, shortcut: .controlOptionComma) { [weak settingsController] in
+            settingsController?.show()
         }
 
         self.notchController = NotchWindowController(
@@ -105,13 +110,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
                 cleanerController?.show()
             }
         )
-        self.menuBarController = MenuBarController(
-            store: store,
-            displayManager: displayManager,
-            setupController: setupController,
-            phoneController: phoneController,
-            shortcutLabel: shortcutLabel
-        )
+        self.menuBarController = MenuBarController(store: store, settings: settingsController, hotKey: hotKey)
 
         self.server = LocalEventServer(
             port: 7878,
@@ -143,7 +142,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         let setupKey = "vela.hasShownSetup"
         if !UserDefaults.standard.bool(forKey: setupKey) {
             UserDefaults.standard.set(true, forKey: setupKey)
-            setupController.show()
+            settingsController.show(.agents, firstRun: true)
         }
     }
 
@@ -181,6 +180,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         editMenu.addItem(withTitle: "Start Dictation…", action: Selector(("startDictation:")), keyEquivalent: "")
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)

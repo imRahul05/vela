@@ -24,7 +24,7 @@ public final class GlobalHotKey {
             displayLabel: "⌥Space"
         )
 
-        /// Setup & Permissions: Control + Option + Comma (works even when Vela isn't the active app)
+        /// Settings: Control + Option + Comma (works even when Vela isn't the active app)
         public static let controlOptionComma = Shortcut(
             keyCode: UInt32(kVK_ANSI_Comma),
             modifiers: UInt32(controlKey | optionKey),
@@ -55,6 +55,15 @@ public final class GlobalHotKey {
 
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var handlers: [UInt32: () -> Void] = [:]
+    private var shortcuts: [UInt32: Shortcut] = [:]
+    /// Set while our menu panel is open: it shows these keys itself, and they must not also fire globally.
+    public var isPaused = false {
+        didSet {
+            hotKeyRefs.values.forEach { UnregisterEventHotKey($0) }
+            hotKeyRefs.removeAll()
+            if !isPaused { shortcuts.forEach { bind(id: $0, shortcut: $1) } }
+        }
+    }
     private var eventHandlerRef: EventHandlerRef?
     public private(set) var currentShortcut: Shortcut = .controlOptionSpace
 
@@ -71,7 +80,11 @@ public final class GlobalHotKey {
         unregister(id: id)
         ensureEventHandlerInstalled()
         handlers[id] = onTrigger
+        shortcuts[id] = shortcut
+        if !isPaused { bind(id: id, shortcut: shortcut) }
+    }
 
+    private func bind(id: UInt32, shortcut: Shortcut) {
         let hotKeyID = EventHotKeyID(signature: OSType(0x56454C41), id: id) // 'VELA'
         var ref: EventHotKeyRef?
         RegisterEventHotKey(
@@ -92,6 +105,7 @@ public final class GlobalHotKey {
             UnregisterEventHotKey(ref)
         }
         handlers.removeValue(forKey: id)
+        shortcuts.removeValue(forKey: id)
     }
 
     public func unregister() {
@@ -100,6 +114,7 @@ public final class GlobalHotKey {
         }
         hotKeyRefs.removeAll()
         handlers.removeAll()
+        shortcuts.removeAll()
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
             eventHandlerRef = nil

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Grouping used by the menu bar Plugins submenu and the notch "+" drawer.
+/// Grouping used by the Settings Plugins page and the notch "+" drawer.
 public enum PluginCategory: String, Sendable, CaseIterable, Identifiable {
     case productivity, media, system, developer, other
 
