@@ -9,8 +9,8 @@ APP_BUNDLE="$BUILD_DIR/Vela.app"
 echo "Building Vela ($CONFIG)..."
 cd "$ROOT_DIR"
 if [ "$CONFIG" = "release" ]; then
-  swift build -c release -Xswiftc -Osize -Xlinker -dead_strip
-  BIN_DIR="$(swift build -c release -Xswiftc -Osize -Xlinker -dead_strip --show-bin-path)"
+  swift build -c release -Xswiftc -Osize -Xlinker -dead_strip -Xlinker -no_exported_symbols
+  BIN_DIR="$(swift build -c release -Xswiftc -Osize -Xlinker -dead_strip -Xlinker -no_exported_symbols --show-bin-path)"
 else
   swift build -c "$CONFIG"
   BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"

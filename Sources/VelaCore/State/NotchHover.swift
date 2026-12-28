@@ -28,15 +28,31 @@ public enum NotchHoverAction: String, Sendable, CaseIterable, Identifiable {
     }
 }
 
+/// Turns pointer positions into "hovering the collapsed notch". A pointer that was already there when the notch closed
+/// (Esc, a click, an alert that timed out) doesn't count until it has left once; one that comes back counts at once.
+public struct HoverGate: Equatable, Sendable {
+    private var wasCollapsed = true
+    private var isParked = false
+
+    public init() {}
+
+    /// Also true right after a collapse, until the first look at where the pointer is.
+    public var holdsBack: Bool { isParked || !wasCollapsed }
+
+    public mutating func update(isCollapsed: Bool, pointerOnNotch: Bool) -> Bool {
+        if isCollapsed && !wasCollapsed { isParked = pointerOnNotch }
+        wasCollapsed = isCollapsed
+        if !pointerOnNotch { isParked = false }
+        return isCollapsed && pointerOnNotch && !isParked
+    }
+}
+
 /// Pure decisions behind hover-to-open, kept free of UI so they can be tested.
 public enum HoverIntent {
     /// Pointer must rest this long before the hub opens (a cursor passing to the menu bar never triggers it).
     public static let expandDelay: Double = 0.2
     /// Pointer must stay away this long before a hover-opened hub / card closes again.
     public static let collapseGrace: Double = 0.4
-    /// Hover events arriving this soon after a collapse are ignored so Esc with the pointer parked on the notch doesn't reopen it.
-    public static let recollapseCooldown: Double = 0.6
-
     public static func shouldExpand(
         action: NotchHoverAction,
         isCollapsed: Bool,

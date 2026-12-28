@@ -18,12 +18,6 @@ public final class GlobalHotKey {
             displayLabel: "⌃⌥Space"
         )
 
-        public static let optionSpace = Shortcut(
-            keyCode: UInt32(kVK_Space),
-            modifiers: UInt32(optionKey),
-            displayLabel: "⌥Space"
-        )
-
         /// Settings: Control + Option + Comma (works even when Vela isn't the active app)
         public static let controlOptionComma = Shortcut(
             keyCode: UInt32(kVK_ANSI_Comma),

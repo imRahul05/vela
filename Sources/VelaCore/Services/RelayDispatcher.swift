@@ -75,11 +75,10 @@ public struct TelegramRelay: AlertRelay {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let icon = event.status == .done ? "✅" : (event.status == .needsAttention ? "⚠️" : "🔔")
-        let text = "\(icon) *\(event.sourceName)* — \(event.title)\n\(event.message)"
+        let text = "\(icon) \(event.sourceName) — \(event.title)\n\(event.message)"
         let payload: [String: String] = [
             "chat_id": chatId,
-            "text": text,
-            "parse_mode": "Markdown"
+            "text": text // plain: Telegram refuses the whole message when Markdown doesn't parse, e.g. "my_project"
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         do {

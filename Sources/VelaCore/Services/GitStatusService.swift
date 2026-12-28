@@ -97,9 +97,10 @@ public final class GitStatusService: Sendable {
         return candidates.first { fm.isExecutableFile(atPath: $0) }
     }
 
-    public func fetchOpenPRs(limit: Int = 6) async -> [GitPRSummary] {
+    /// Nil when `gh` failed (offline, signed out), so callers can tell that from "no open PRs".
+    public func fetchOpenPRs(limit: Int = 6) async -> [GitPRSummary]? {
         guard let ghPath = Self.locateGHBinary() else { return [] }
-        let basePRs: [GitPRSummary] = await Task.detached(priority: .utility) {
+        let found: [GitPRSummary]? = await Task.detached(priority: .utility) {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ghPath)
             proc.arguments = [
@@ -116,12 +117,13 @@ public final class GitStatusService: Sendable {
                 try proc.run()
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
-                guard proc.terminationStatus == 0 else { return [] }
+                guard proc.terminationStatus == 0 else { return nil }
                 return Self.parseSearchPRsJSON(data)
             } catch {
-                return []
+                return nil
             }
         }.value
+        guard let basePRs = found else { return nil }
 
         // Enrich top 4 PRs in parallel with exact MERGED/OPEN state + live CI statusCheckRollup
         guard !basePRs.isEmpty else { return [] }

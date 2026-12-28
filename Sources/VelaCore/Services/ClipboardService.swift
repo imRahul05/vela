@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import Vision
 
 public enum ClipboardItemKind: String, Codable, Sendable, Equatable {
@@ -14,7 +16,10 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable {
     public let kind: ClipboardItemKind
     public var text: String?
     public var ocrText: String?
-    public let thumbnailData: Data?
+    /// Small PNG for the list. The full image is in `imageFile`; entries saved before 1.10.10 hold the full image here.
+    public var thumbnailData: Data?
+    /// File name inside `ClipboardService.imagesFolder`.
+    public var imageFile: String?
     public let fileURLs: [URL]?
     public let sourceAppName: String?
     public let sourceAppBundleId: String?
@@ -27,6 +32,7 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable {
         text: String? = nil,
         ocrText: String? = nil,
         thumbnailData: Data? = nil,
+        imageFile: String? = nil,
         fileURLs: [URL]? = nil,
         sourceAppName: String? = nil,
         sourceAppBundleId: String? = nil,
@@ -38,6 +44,7 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable {
         self.text = text
         self.ocrText = ocrText
         self.thumbnailData = thumbnailData
+        self.imageFile = imageFile
         self.fileURLs = fileURLs
         self.sourceAppName = sourceAppName
         self.sourceAppBundleId = sourceAppBundleId
@@ -94,13 +101,100 @@ public final class ClipboardService {
     public nonisolated static func savePersistedItems(_ items: [ClipboardItem], to url: URL = defaultStorageURL) {
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(Array(items.prefix(60))) {
+        if let data = try? JSONEncoder().encode(items) { // the caller caps unpinned items; pinned ones always stay
             try? data.write(to: url, options: .atomic)
         }
     }
 
     public nonisolated static func clearPersistedItems(at url: URL = defaultStorageURL) {
         try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: imagesFolder(for: url))
+    }
+
+    // MARK: Images on disk
+
+    public nonisolated static func imagesFolder(for url: URL = defaultStorageURL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent("clipboard-images", isDirectory: true)
+    }
+
+    /// All file work happens here, in order, so a save can never overtake the image it refers to.
+    private nonisolated static let diskQueue = DispatchQueue(label: "com.local.vela.clipboard", qos: .utility)
+    private nonisolated static let thumbnailPixels = 128
+
+    /// Loads the history, and once moves full images that older versions kept inside the JSON into their own files.
+    public nonisolated static func loadHistory(from url: URL = defaultStorageURL) -> [ClipboardItem] {
+        var items = loadPersistedItems(from: url)
+        var moved = false
+        for i in items.indices where items[i].kind == .image && items[i].imageFile == nil {
+            guard let full = items[i].thumbnailData, full.count > 32_768, let small = thumbnail(of: full) else { continue }
+            let name = "\(items[i].id.uuidString).png"
+            guard writeImage(full, name: name, storage: url) else { continue }
+            items[i].thumbnailData = small
+            items[i].imageFile = name
+            moved = true
+        }
+        if moved { savePersistedItems(items, to: url) }
+        return items
+    }
+
+    private nonisolated static func writeImage(_ data: Data, name: String, storage: URL = defaultStorageURL) -> Bool {
+        let folder = imagesFolder(for: storage)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return (try? data.write(to: folder.appendingPathComponent(name), options: .atomic)) != nil
+    }
+
+    /// Deletes image files whose item is gone.
+    private nonisolated static func pruneImages(keeping items: [ClipboardItem]) {
+        let keep = Set(items.compactMap(\.imageFile))
+        let folder = imagesFolder()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !keep.contains(name) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    private nonisolated static func thumbnail(of data: Data) -> Data? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: thumbnailPixels
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+
+    private var pendingSave: [ClipboardItem]?
+    private var saveTask: Task<Void, Never>?
+
+    /// Saves shortly after the last change, off the main thread. `stop()` writes whatever is still waiting.
+    public func save(_ items: [ClipboardItem]) {
+        pendingSave = items
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            self?.writePendingSave()
+        }
+    }
+
+    /// Drops a save that would bring a cleared history back.
+    public func discardPendingSave() {
+        saveTask?.cancel()
+        pendingSave = nil
+        Self.diskQueue.sync {}
+    }
+
+    private func writePendingSave() {
+        saveTask?.cancel()
+        guard let items = pendingSave else { return }
+        pendingSave = nil
+        Self.diskQueue.async {
+            Self.savePersistedItems(items)
+            Self.pruneImages(keeping: items)
+        }
     }
 
     public nonisolated static let sensitivePasteboardTypes: Set<String> = [
@@ -176,6 +270,8 @@ public final class ClipboardService {
         timer = nil
         onNewItem = nil
         onOCRReady = nil
+        writePendingSave()
+        Self.diskQueue.sync {} // called on quit: wait until it is on disk
     }
 
     public nonisolated static func shouldIgnore(pasteboardTypeNames: [String], sourceBundleId: String?) -> Bool {
@@ -204,7 +300,7 @@ public final class ClipboardService {
         case .image:
             if asPlainText, let ocr = item.ocrText, !ocr.isEmpty {
                 pb.setString(ocr, forType: .string)
-            } else if let data = item.thumbnailData {
+            } else if let data = item.imageFile.flatMap({ try? Data(contentsOf: Self.imagesFolder().appendingPathComponent($0)) }) ?? item.thumbnailData {
                 pb.setData(data, forType: .png)
             }
         case .file:
@@ -281,17 +377,22 @@ public final class ClipboardService {
         }
 
         // 3. Copied Image / Screenshot + background Apple Vision OCR
-        if let image = NSImage(pasteboard: pb),
-           let pngData = Self.compressedPNGData(from: image) {
+        // Screenshots and browsers offer PNG already: no need to decode and compress it again.
+        if let pngData = pb.data(forType: .png) ?? NSImage(pasteboard: pb).flatMap({ Self.compressedPNGData(from: $0) }) {
+            let itemId = UUID()
+            let small = Self.thumbnail(of: pngData)
+            let fileName = "\(itemId.uuidString).png"
             let item = ClipboardItem(
+                id: itemId,
                 kind: .image,
-                thumbnailData: pngData,
+                thumbnailData: small ?? pngData,
+                imageFile: small == nil ? nil : fileName,
                 sourceAppName: sourceName,
                 sourceAppBundleId: sourceBundleId
             )
+            if small != nil { Self.diskQueue.async { _ = Self.writeImage(pngData, name: fileName) } }
             onNewItem?(item)
 
-            let itemId = item.id
             Task.detached(priority: .utility) {
                 if let recognized = Self.runVisionOCR(on: pngData), !recognized.isEmpty {
                     await MainActor.run { [weak self] in

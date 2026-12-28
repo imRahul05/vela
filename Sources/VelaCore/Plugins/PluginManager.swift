@@ -1,7 +1,6 @@
 import Foundation
 
 /// Manages optional Vela plugins stored in `~/Library/Application Support/Vela/plugins/`.
-/// Supports local template installation now AND direct GitHub raw manifest installation (`install(from: URL)`).
 public actor PluginManager {
     private let pluginsDirectory: URL
     private var manifests: [String: VelaPluginManifest] = [:]
@@ -23,10 +22,6 @@ public actor PluginManager {
         manifests.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    public func plugin(id: String) -> VelaPluginManifest? {
-        manifests[id]
-    }
-
     public func isInstalled(id: String) -> Bool {
         manifests[id] != nil
     }
@@ -44,18 +39,6 @@ public actor PluginManager {
         return installedPlugins()
     }
 
-    /// Future GitHub pull hook: downloads and validates a `VelaPluginManifest` JSON directly from GitHub.
-    @discardableResult
-    public func install(from remoteURL: URL) async throws -> VelaPluginManifest {
-        let (data, response) = try await URLSession.shared.data(from: remoteURL)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
-        }
-        let manifest = try JSONDecoder().decode(VelaPluginManifest.self, from: data)
-        _ = try install(manifest)
-        return manifest
-    }
-
     /// Cleanly removes a plugin from disk.
     @discardableResult
     public func uninstall(id: String) throws -> [VelaPluginManifest] {
@@ -64,11 +47,6 @@ public actor PluginManager {
             try FileManager.default.removeItem(at: fileURL)
         }
         manifests.removeValue(forKey: id)
-        return installedPlugins()
-    }
-
-    public func reload() -> [VelaPluginManifest] {
-        manifests = Self.loadFromDisk(directory: pluginsDirectory)
         return installedPlugins()
     }
 

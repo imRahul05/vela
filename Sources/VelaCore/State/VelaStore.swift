@@ -61,6 +61,16 @@ public final class VelaStore {
     public var hubOpenedByHover = false
     public var hubInteracted = false
     public var nowPlayingOpenedByHover = false
+    /// Pointer rests on the collapsed notch, as seen by the window (see `HoverGate`).
+    public private(set) var isPointerOnNotch = false
+    @ObservationIgnored private var hoverGate = HoverGate()
+    /// True when a hover must not reopen what was just closed under the pointer.
+    public var isHoverParked: Bool { hoverGate.holdsBack }
+
+    public func updateNotchHover(pointerOnNotch: Bool) {
+        let hovering = hoverGate.update(isCollapsed: displayMode == .collapsed && !isNotchHidden, pointerOnNotch: pointerOnNotch)
+        if hovering != isPointerOnNotch { isPointerOnNotch = hovering }
+    }
     private var alertSnooze = AlertSnooze()
     /// Strictly opt-in: when true, Universal Voice Dictation runs a local Apple Intelligence polish pass before pasting.
     public var dictationAIPolishEnabled: Bool = false {
@@ -225,7 +235,9 @@ public final class VelaStore {
     public private(set) var updateInstallProgressMessage: String?
     public private(set) var dismissedUpdateVersion: String?
     public private(set) var isCheckingUpdates: Bool = false
-    public private(set) var isDisplayAsleep: Bool = false
+    public private(set) var isDisplayAsleep: Bool = false {
+        didSet { if isDisplayAsleep != oldValue { syncEyeCare() } }
+    }
     public private(set) var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     public private(set) var listeningPorts: [ListeningPort] = []
     public private(set) var isScanningPorts: Bool = false
@@ -297,7 +309,9 @@ public final class VelaStore {
 
     // MARK: - Meeting Transcriber Plugin State (0% CPU until installed)
     public private(set) var detectedMeeting: DetectedMeeting?
-    public private(set) var isRecordingMeeting: Bool = false
+    public private(set) var isRecordingMeeting: Bool = false {
+        didSet { if isRecordingMeeting != oldValue { syncEyeCare() } }
+    }
     public private(set) var meetingStartedAt: Date?
     public private(set) var meetingSegments: [MeetingTranscriptSegment] = []
     public private(set) var liveYouTranscript: String = ""
@@ -645,6 +659,11 @@ public final class VelaStore {
                         self.lensAudioLevel = level
                     }
                 )
+                // Closed while the microphone was starting (or while macOS asked for permission): switch it off again.
+                guard self.lensIsVisible else {
+                    await self.dictationService.cancel()
+                    return
+                }
                 self.lensIsListening = true
             } catch {
                 self.lensIsListening = false
@@ -660,6 +679,7 @@ public final class VelaStore {
         lensSilenceTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_250_000_000)
             guard !Task.isCancelled else { return }
+            self?.lensSilenceTask = nil // or finishing would cancel the very task it runs in
             await self?.finishLensVoiceAndSearch()
         }
     }
@@ -760,14 +780,24 @@ public final class VelaStore {
     }
 
     // MARK: - Universal On-Device Voice Dictation (⌥D)
+    @ObservationIgnored private var isStartingDictation = false
+    @ObservationIgnored private var isFinishingDictation = false
 
     public func toggleUniversalDictation() {
         dictationResetTask?.cancel()
 
         if case .listening = dictationPhase {
+            guard !isFinishingDictation else { return } // a second press would paste the text twice
+            isFinishingDictation = true
             Task { [weak self] in
                 await self?.finishUniversalDictation()
+                self?.isFinishingDictation = false
             }
+            return
+        }
+
+        if isStartingDictation {
+            cancelUniversalDictation()
             return
         }
 
@@ -785,6 +815,7 @@ public final class VelaStore {
 
         dictationLiveText = ""
         dictationAudioLevel = 0
+        isStartingDictation = true
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -796,8 +827,14 @@ public final class VelaStore {
                         self?.dictationAudioLevel = level
                     }
                 )
+                guard self.isStartingDictation else { // cancelled while the microphone was starting
+                    await self.dictationService.cancel()
+                    return
+                }
+                self.isStartingDictation = false
                 self.dictationPhase = .listening(engine: engine)
             } catch {
+                self.isStartingDictation = false
                 self.dictationPhase = .error(error.localizedDescription)
                 self.scheduleDictationReset(afterSeconds: 3.2)
             }
@@ -806,6 +843,7 @@ public final class VelaStore {
 
     public func cancelUniversalDictation() {
         dictationResetTask?.cancel()
+        isStartingDictation = false
         Task { [weak self] in
             await self?.dictationService.cancel()
             await MainActor.run { [weak self] in
@@ -988,8 +1026,10 @@ public final class VelaStore {
         guard isGitPluginInstalled, !isLoadingPullRequests else { return }
         isLoadingPullRequests = true
         let fetched = await gitStatusService.fetchOpenPRs()
-        openPullRequests = fetched
         isLoadingPullRequests = false
+        // Offline, or `gh` failed: keep what is shown, or every known CI failure would alert again after a wake.
+        guard let fetched else { return }
+        openPullRequests = fetched
         await evaluatePullRequestCIAlerts(for: fetched)
     }
 
@@ -1039,21 +1079,17 @@ public final class VelaStore {
             scratchpadNotes.removeAll()
         }
         if isPortsPluginInstalled {
-            await refreshListeningPorts()
+            Task { await refreshListeningPorts() }
         } else {
             listeningPorts.removeAll()
         }
         gitPollTask?.cancel()
         gitPollTask = nil
         if isGitPluginInstalled {
-            await refreshOpenPullRequests()
             gitPollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    let sleepNs: UInt64 = (self?.isLowPowerMode == true) ? 180_000_000_000 : 90_000_000_000
-                    try? await Task.sleep(nanoseconds: sleepNs)
-                    guard !Task.isCancelled else { break }
-                    if self?.isDisplayAsleep == true { continue }
-                    await self?.refreshOpenPullRequests()
+                    if self?.isDisplayAsleep != true { await self?.refreshOpenPullRequests() }
+                    try? await Task.sleep(for: .seconds(self?.isLowPowerMode == true ? 180 : 90), tolerance: .seconds(15))
                 }
             }
         } else {
@@ -1661,7 +1697,9 @@ public final class VelaStore {
     }
 
     public func stopMeetingAndSaveToNotes() async {
-        guard isRecordingMeeting else { return }
+        guard isRecordingMeeting, !isFinishingMeeting else { return }
+        isFinishingMeeting = true // a second click would save a second note
+        defer { isFinishingMeeting = false }
         meetingStatusMessage = "Finishing transcription…"
         await meetingService.finishRecordingGracefully()
         isRecordingMeeting = false
@@ -1681,7 +1719,21 @@ public final class VelaStore {
         liveMeetingTranscript = ""
 
         finalizeSpeakerLabels()
+        await exportMeetingToNotes()
+    }
 
+    @ObservationIgnored private var isFinishingMeeting = false
+
+    /// Lines from a recording that Vela could not finish (it quit or crashed), not saved anywhere yet.
+    public var hasUnsavedMeeting: Bool { !isRecordingMeeting && !isSummarizingMeeting && !meetingSegments.isEmpty }
+
+    /// The way out for a transcript recovered after a crash.
+    public func saveMeetingToNotes() async {
+        guard hasUnsavedMeeting else { return }
+        await exportMeetingToNotes()
+    }
+
+    private func exportMeetingToNotes() async {
         let meetingApp = detectedMeeting?.appName ?? "Meeting"
         let started = meetingStartedAt ?? Date()
         meetingStartedAt = nil
@@ -1915,6 +1967,7 @@ public final class VelaStore {
                 if selectedTab == .clean { selectedTab = .activity }
             } else if id == BuiltInPluginTemplates.clipboardPluginId {
                 clipboardItems.removeAll()
+                clipboardService.discardPendingSave()
                 ClipboardService.clearPersistedItems()
                 clipboardSearchQuery = ""
                 clipboardPinnedOnly = false
@@ -2186,23 +2239,23 @@ public final class VelaStore {
     public func togglePinClipboardItem(_ item: ClipboardItem) {
         guard let idx = clipboardItems.firstIndex(where: { $0.id == item.id }) else { return }
         clipboardItems[idx].isPinned.toggle()
-        ClipboardService.savePersistedItems(clipboardItems)
+        clipboardService.save(clipboardItems)
     }
 
     public func deleteClipboardItem(_ item: ClipboardItem) {
         clipboardItems.removeAll { $0.id == item.id }
-        ClipboardService.savePersistedItems(clipboardItems)
+        clipboardService.save(clipboardItems)
     }
 
     public func clearUnpinnedClipboardItems() {
         clipboardItems.removeAll { !$0.isPinned }
-        ClipboardService.savePersistedItems(clipboardItems)
+        clipboardService.save(clipboardItems)
     }
 
     private func syncClipboardWatcher() {
         if isClipboardPluginInstalled {
             if clipboardItems.isEmpty {
-                clipboardItems = ClipboardService.loadPersistedItems()
+                clipboardItems = ClipboardService.loadHistory()
             }
             clipboardService.start(
                 onNewItem: { [weak self] newItem in
@@ -2211,7 +2264,7 @@ public final class VelaStore {
                 onOCRReady: { [weak self] itemId, ocrText in
                     guard let self, let idx = self.clipboardItems.firstIndex(where: { $0.id == itemId }) else { return }
                     self.clipboardItems[idx].ocrText = ocrText
-                    ClipboardService.savePersistedItems(self.clipboardItems)
+                    self.clipboardService.save(self.clipboardItems)
                 }
             )
         } else {
@@ -2238,7 +2291,7 @@ public final class VelaStore {
            let lastUnpinnedIdx = clipboardItems.lastIndex(where: { !$0.isPinned }) {
             clipboardItems.remove(at: lastUnpinnedIdx)
         }
-        ClipboardService.savePersistedItems(clipboardItems)
+        clipboardService.save(clipboardItems)
     }
 
     public var allInspectableCategories: [CleanerScanItem] {
@@ -2281,26 +2334,6 @@ public final class VelaStore {
             selectedCleanerEntryURLs.remove(entry.url)
         } else {
             selectedCleanerEntryURLs.insert(entry.url)
-        }
-    }
-
-    public func toggleCleanerPlugin() async {
-        if isCleanerPluginInstalled {
-            if let updated = try? await pluginManager.uninstall(id: BuiltInPluginTemplates.cleanerPluginId) {
-                installedPlugins = updated
-                cleanerResults.removeAll()
-                selectedCleanerEntryURLs.removeAll()
-                cleanerSummary = nil
-                lastCleanReport = nil
-                if selectedTab == .clean {
-                    selectedTab = .activity
-                }
-            }
-        } else {
-            if let updated = try? await pluginManager.install(BuiltInPluginTemplates.cleanerManifest) {
-                installedPlugins = updated
-                refreshVelaFootprint()
-            }
         }
     }
 
@@ -2480,10 +2513,6 @@ public final class VelaStore {
 
     // MARK: - Event Handling
     public func ingest(event incoming: AgentEvent) async {
-        // Assign a monotonic per-session sequence before any await to prevent stale out-of-order overwrites
-        let nextSeq = (sessionIngestSeq[incoming.sessionId] ?? 0) + 1
-        sessionIngestSeq[incoming.sessionId] = nextSeq
-
         // Handle subagent lifecycle cleanly without inflating user chat counts or firing premature "Finished" alerts
         if incoming.isSubagent && incoming.suppressAlert {
             if let rootKey = incoming.parentSessionId {
@@ -2511,6 +2540,11 @@ public final class VelaStore {
             guard HeartbeatPolicy.shouldApply(kind, existing: sessions[incoming.sessionId]) else { return }
         }
 
+        // Assign a monotonic per-session sequence before any await to prevent stale out-of-order overwrites
+        // (after the heartbeat check: an ignored heartbeat must not make a real event look stale).
+        let nextSeq = (sessionIngestSeq[incoming.sessionId] ?? 0) + 1
+        sessionIngestSeq[incoming.sessionId] = nextSeq
+
         // Cancel any pending debounced `.done` when fresh work or input arrives for this session
         if incoming.status == .working || incoming.status == .needsAttention || incoming.status == .error {
             pendingDoneTasks[incoming.sessionId]?.cancel()
@@ -2529,7 +2563,8 @@ public final class VelaStore {
         }
 
         var finalEvent = incoming
-        if !incoming.sessionId.hasPrefix("handoff:"),
+        // An approval shows the agent's own words, at once: never a model's paraphrase of a command.
+        if incoming.approvalId == nil, !incoming.sessionId.hasPrefix("handoff:"),
            let summary = await aiService.summarizeIfNeeded(event: incoming) {
             let priority = AlertPriority(rawValue: summary.priority.lowercased()) ?? incoming.priority
             finalEvent = incoming.withAISummary(
@@ -2539,8 +2574,9 @@ public final class VelaStore {
             )
         }
 
-        // Drop stale event if a newer event for this session arrived while we were awaiting
-        guard sessionIngestSeq[incoming.sessionId] == nextSeq else { return }
+        // Drop stale event if a newer event for this session arrived while we were awaiting.
+        // Never an approval: the agent is blocked until someone answers it.
+        guard incoming.approvalId != nil || sessionIngestSeq[incoming.sessionId] == nextSeq else { return }
 
         // Preserve original startedAt timestamp while a session remains running
         // (an approval pause inside the same turn keeps the original start too)
@@ -2593,9 +2629,10 @@ public final class VelaStore {
             }
         }
         // Update per-chat session state (tracks multiple concurrent chats cleanly)
+        let isOwnNotice = finalEvent.status == .needsAttention && finalEvent.sessionId.hasPrefix("vela-")
         if finalEvent.status == .idle {
             sessions.removeValue(forKey: finalEvent.sessionId)
-        } else {
+        } else if !isOwnNotice { // Vela's own reminders (eye break, stats, meeting) are not an agent waiting for input
             sessions[finalEvent.sessionId] = finalEvent
         }
 
@@ -2636,7 +2673,8 @@ public final class VelaStore {
             && finalEvent.status != .idle
             && (!onlyForwardPhoneWhenAway || isAway)
         if shouldForwardToPhone {
-            await relayDispatcher.forwardIfConfigured(event: finalEvent)
+            // Not awaited: a slow push must not hold up the hook that is waiting for this event.
+            Task { [relayDispatcher, finalEvent] in await relayDispatcher.forwardIfConfigured(event: finalEvent) }
         }
     }
 
@@ -2861,7 +2899,7 @@ public final class VelaStore {
             return
         }
         if displayMode == .expandedHub {
-            displayMode = .collapsed
+            collapse()
         } else {
             displayMode = .expandedHub
             if selectedTab == .browsers && activeTabPeekEnabled {
@@ -2873,6 +2911,8 @@ public final class VelaStore {
     public func collapse() {
         autoDismissTask?.cancel()
         activeInlineDrawer = .none
+        // An alert that was opened has been seen. Left in place it kept the notch on "Input", "Err" or "Done".
+        if activeAlert?.approvalId == nil { activeAlert = nil }
         displayMode = .collapsed
     }
 

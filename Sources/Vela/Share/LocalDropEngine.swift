@@ -108,9 +108,9 @@ struct LocalDropTransfer: Identifiable, Equatable {
         self.isText = (d["itemKind"] as? String) == "text"
         self.isIncoming = (d["direction"] as? String) == "receive"
         self.fileName = ShareShelfLogic.sanitizedFileName(d["fileName"] as? String ?? "file")
-        self.fileSize = (d["fileSize"] as? NSNumber)?.int64Value ?? 0
-        self.bytesTransferred = (d["bytesTransferred"] as? NSNumber)?.int64Value ?? 0
-        self.speedBps = (d["speedBps"] as? NSNumber)?.doubleValue ?? 0
+        self.fileSize = Int64(ShareShelfLogic.byteCount(d["fileSize"]))
+        self.bytesTransferred = Int64(ShareShelfLogic.byteCount(d["bytesTransferred"]))
+        self.speedBps = ShareShelfLogic.byteCount(d["speedBps"])
         self.status = status
         // Peer text is untrusted: cap its length; the UI shows it verbatim, never as Markdown or a link.
         self.text = (d["textContent"] as? String).map { String($0.prefix(4_000)) }
@@ -136,6 +136,8 @@ final class LocalDropEngine: NSObject {
     private var activity: NSObjectProtocol?
 
     var isRunning: Bool { webView != nil }
+    /// A received file is still being copied to Downloads.
+    var isSaving: Bool { !downloadNames.isEmpty }
 
     init(server: URL) {
         self.server = server
@@ -346,12 +348,13 @@ extension LocalDropEngine: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
-        if navigationAction.shouldPerformDownload {
-            decisionHandler(.download)
-            return
-        }
         let url = navigationAction.request.url
         let scheme = url?.scheme?.lowercased() ?? ""
+        if navigationAction.shouldPerformDownload {
+            // Received files are blobs the page made. Nothing is ever downloaded from an address.
+            decisionHandler(scheme == "blob" ? .download : .cancel)
+            return
+        }
         // Stay on the LocalDrop origin; blob/about/data are the page's own in-memory documents.
         if ShareShelfLogic.isSameOrigin(url, as: server) || scheme == "blob" || scheme == "about" || scheme == "data" {
             decisionHandler(.allow)
@@ -365,7 +368,14 @@ extension LocalDropEngine: WKNavigationDelegate {
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
     ) {
-        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+        // A server that is down answers with a page of its own. That is a failed load, or the notch waits for ever.
+        if navigationResponse.isForMainFrame, let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode, status >= 400 {
+            decisionHandler(.cancel)
+            onEvent?(.loadFailed("LocalDrop's server isn't answering properly (error \(status)). Try again in a minute."))
+            return
+        }
+        let isBlob = navigationResponse.response.url?.scheme?.lowercased() == "blob"
+        decisionHandler(navigationResponse.canShowMIMEType ? .allow : (isBlob ? .download : .cancel))
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -377,6 +387,9 @@ extension LocalDropEngine: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // Not failures: a navigation that turned into a download or that we cancelled (102), or one replaced by another.
+        let code = error as NSError
+        if code.domain == "WebKitErrorDomain" && code.code == 102 || code.code == NSURLErrorCancelled { return }
         onEvent?(.loadFailed(error.localizedDescription))
     }
 
@@ -425,8 +438,9 @@ extension LocalDropEngine: WKDownloadDelegate {
             completionHandler(nil)
             return
         }
+        let underway = Set(downloadNames.values.map(\.url.path)) // two files with one name can arrive together
         let destination = ShareShelfLogic.uniqueDestination(for: suggestedFilename, in: folder) {
-            FileManager.default.fileExists(atPath: $0.path)
+            underway.contains($0.path) || FileManager.default.fileExists(atPath: $0.path)
         }
         downloadNames[ObjectIdentifier(download)] = (name: destination.lastPathComponent, url: destination)
         completionHandler(destination)
@@ -434,6 +448,14 @@ extension LocalDropEngine: WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let entry = downloadNames.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        // Someone else's file: macOS should ask before it runs an app that came this way.
+        var url = entry.url
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Vela",
+                                       kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String]
+        try? url.setResourceValues(values)
+        // The page still holds its own copy on disk. Older LocalDrop servers don't know this command; that's fine.
+        if let blob = download.originalRequest?.url?.absoluteString { command("releaseSaved", ["url": blob]) }
         onEvent?(.saved(fileName: entry.name, url: entry.url))
     }
 

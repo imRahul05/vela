@@ -158,14 +158,26 @@ public final class UniversalDictationService {
         guard !trimmed.isEmpty else { return false }
 
         let pasteboard = NSPasteboard.general
-        let previousString = pasteboard.string(forType: .string)
-
-        pasteboard.clearContents()
-        pasteboard.setString(trimmed, forType: .string)
-
         guard Self.hasAccessibilityPermission else {
+            pasteboard.clearContents()
+            pasteboard.setString(trimmed, forType: .string)
             return false
         }
+
+        // Keep everything that was copied (an image or a file as well as text) and put it back afterwards.
+        // Both writes are marked transient, so clipboard managers, Vela's own included, skip them.
+        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        let previous: [NSPasteboardItem] = (pasteboard.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(trimmed, forType: .string)
+        pasteboard.setData(Data(), forType: transient)
+        let ownChange = pasteboard.changeCount
 
         // Synthesize native ⌘V into the focused app without stealing focus
         guard let source = CGEventSource(stateID: .hidSystemState),
@@ -179,12 +191,13 @@ public final class UniversalDictationService {
         vUp.post(tap: .cgAnnotatedSessionEventTap)
 
         // Restore the user's previous clipboard contents cleanly after the target app reads pasteboard
-        if let previousString, previousString != trimmed {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-                if pasteboard.string(forType: .string) == trimmed {
-                    pasteboard.clearContents()
-                    pasteboard.setString(previousString, forType: .string)
-                }
+        if !previous.isEmpty {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(280))
+                guard pasteboard.changeCount == ownChange else { return } // something else was copied meanwhile
+                pasteboard.clearContents()
+                previous.first?.setData(Data(), forType: transient)
+                pasteboard.writeObjects(previous)
             }
         }
         return true

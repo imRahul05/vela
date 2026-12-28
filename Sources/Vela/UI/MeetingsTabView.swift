@@ -79,6 +79,17 @@ struct MeetingsTabView: View {
                     .buttonStyle(.plain)
                 }
             } else {
+                if store.hasUnsavedMeeting {
+                    Button {
+                        Task { await store.saveMeetingToNotes() }
+                    } label: {
+                        Text("Save to Apple Notes")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#34D399"))
+                            .capsuleChip(Color(hex: "#34D399").opacity(0.16), h: 10, v: 5)
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button {
                     Task { await store.startMeetingRecording() }
                 } label: {

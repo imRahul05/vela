@@ -17,7 +17,7 @@ struct ShareShelfView: View {
     static func height(for model: ShareShelfModel) -> CGFloat {
         switch model.screen {
         case .closed: return 0
-        case .picker: return model.keyPeer != nil && model.batch == nil ? 284 : 236
+        case .picker: return 236 + 48 * CGFloat(pickerPeers(model).count)
         case .wifi: return 244
         case .key: return 236
         case .sending: return 112
@@ -29,6 +29,11 @@ struct ShareShelfView: View {
         case .linkRequest: return 196
         case .unlink: return 120
         }
+    }
+
+    /// One row per device on our key. A third one and up is on the "Same Wi-Fi" list.
+    private static func pickerPeers(_ model: ShareShelfModel) -> ArraySlice<LocalDropPeer> {
+        model.batch == nil ? model.keyPeers.prefix(2) : []
     }
 
     private var isOpen: Bool { model.screen != .closed }
@@ -98,8 +103,8 @@ struct ShareShelfView: View {
             }
 
             sectionLabel("LocalDrop · to any phone, tablet or browser")
-            if let peer = model.keyPeer, model.batch == nil {
-                PeerRow(peer: peer, note: "Joined with your key") { model.sendToKeyPeer() }
+            ForEach(Self.pickerPeers(model)) { peer in
+                PeerRow(peer: peer, note: "Joined with your key") { model.sendToKeyPeer(peer) }
             }
             HStack(spacing: 8) {
                 WideTile(symbol: "wifi", title: "Same Wi-Fi", subtitle: "Devices with LocalDrop open", isDragging: model.isDragging) {
@@ -119,7 +124,7 @@ struct ShareShelfView: View {
     private var wifiScreen: some View {
         VStack(alignment: .leading, spacing: 10) {
             backHeader(title: wifiTitle)
-            if model.lanPeers.isEmpty {
+            if model.nearbyPeers.isEmpty {
                 VStack(spacing: 6) {
                     if model.engine == .offline {
                         Image(systemName: "wifi.exclamationmark").font(.system(size: 20)).foregroundStyle(.orange)
@@ -136,8 +141,8 @@ struct ShareShelfView: View {
             } else {
                 ScrollView {
                     VStack(spacing: 6) {
-                        ForEach(model.lanPeers) { peer in
-                            PeerRow(peer: peer) { model.send(to: peer) }
+                        ForEach(model.nearbyPeers) { peer in
+                            PeerRow(peer: peer, note: peer.scope == "key" ? "Joined with your key" : nil) { model.send(to: peer) }
                         }
                     }
                 }
@@ -160,7 +165,7 @@ struct ShareShelfView: View {
         case .stopped, .starting: return "Starting LocalDrop…"
         case .offline: return "LocalDrop is offline"
         case .connected:
-            let n = model.lanPeers.count
+            let n = model.nearbyPeers.count
             return n == 0 ? "Looking on this Wi-Fi…" : (n == 1 ? "1 device nearby" : "\(n) devices nearby")
         }
     }
@@ -202,9 +207,19 @@ struct ShareShelfView: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
-                    if let peer = model.keyPeer, !model.keyQueue.isEmpty, model.batch == nil {
-                        Button { model.sendQueueToKeyPeer() } label: {
-                            Text(verbatim: "Send to \(peer.name)").lineLimit(1).truncationMode(.tail)
+                    if let peer = model.keyPeers.first, !model.keyQueue.isEmpty, model.batch == nil {
+                        Group {
+                            if model.keyPeers.count == 1 {
+                                Button { model.sendQueue(to: peer) } label: {
+                                    Text(verbatim: "Send to \(peer.name)").lineLimit(1).truncationMode(.tail)
+                                }
+                            } else {
+                                Menu("Send to…") {
+                                    ForEach(model.keyPeers) { peer in
+                                        Button { model.sendQueue(to: peer) } label: { Text(verbatim: peer.name) }
+                                    }
+                                }
+                            }
                         }
                         .controlSize(.small)
                         .frame(maxWidth: 180, alignment: .leading)
@@ -236,7 +251,9 @@ struct ShareShelfView: View {
         let waiting = model.keyQueue
         if waiting.count > 1 { return "\(waiting.count) files waiting" }
         if let file = waiting.first { return "\(file.lastPathComponent) is waiting" }
-        if let peer = model.keyPeer { return "\(peer.name) is connected" }
+        let joined = model.keyPeers
+        if joined.count > 1 { return "\(joined.count) devices are connected" }
+        if let peer = joined.first { return "\(peer.name) is connected" }
         return "Made for you, lasts 30 minutes"
     }
 

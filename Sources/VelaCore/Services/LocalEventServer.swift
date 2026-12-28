@@ -51,6 +51,21 @@ public struct ParsedHTTPRequest: Sendable, Equatable {
         let body = bodyStart < rawData.endIndex ? Data(rawData[bodyStart...]) : Data()
         return ParsedHTTPRequest(method: method, path: path, headers: headers, body: body)
     }
+
+    /// True once the blank line has arrived and the body is as long as Content-Length says.
+    public static func isComplete(_ data: Data) -> Bool {
+        guard data.range(of: Data("\r\n\r\n".utf8)) != nil, let request = parse(from: data) else { return false }
+        return request.body.count >= (request.headers["content-length"].flatMap { Int($0) } ?? 0)
+    }
+
+    /// Hooks and `vela-notify` talk to 127.0.0.1 directly. A web page always gives itself away: by an `Origin` or
+    /// `Sec-Fetch-Site` header, or (DNS rebinding) by a Host that isn't this Mac.
+    public func isFromThisMac(port: UInt16) -> Bool {
+        if headers["origin"] != nil { return false }
+        if let site = headers["sec-fetch-site"], site != "none" { return false }
+        guard let host = headers["host"]?.lowercased() else { return true }
+        return ["127.0.0.1", "localhost", "127.0.0.1:\(port)", "localhost:\(port)"].contains(host)
+    }
 }
 
 public struct HTTPResponsePayload: Sendable {
@@ -89,7 +104,6 @@ public enum ApprovalDecision: String, Codable, Sendable {
 /// Coordinates async 1-click Allow/Deny decisions between the Notch UI and a waiting CLI hook (`POST /approval`).
 public actor PendingApprovalBroker {
     private var waiters: [UUID: CheckedContinuation<ApprovalDecision, Never>] = [:]
-    private var expiredIds: [UUID] = []
 
     public init() {}
 
@@ -124,13 +138,8 @@ public actor PendingApprovalBroker {
     }
 
     private func expire(id: UUID) {
-        guard resolve(id: id, decision: .fallback) else { return }
-        expiredIds.append(id)
-        if expiredIds.count > 64 { expiredIds.removeFirst(expiredIds.count - 64) }
+        resolve(id: id, decision: .fallback)
     }
-
-    /// True when the broker gave up on this request before any decision arrived.
-    public func wasExpired(id: UUID) -> Bool { expiredIds.contains(id) }
 }
 
 /// Zero-dependency, event-driven localhost HTTP server using Apple's Network.framework.
@@ -186,6 +195,17 @@ public final class LocalEventServer: @unchecked Sendable {
         nwListener.newConnectionHandler = { [weak self] connection in
             self?.handleConnection(connection)
         }
+        // "Address in use" is reported here, not by `start()`: without a retry every agent goes silent until relaunch.
+        nwListener.stateUpdateHandler = { [weak self, weak nwListener] state in
+            guard case .failed(let error) = state, let self, let failed = nwListener else { return }
+            NSLog("Vela: 127.0.0.1:\(self.port) is not available (\(error)); trying again in 5 s")
+            failed.cancel()
+            self.queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, self.listener === failed else { return } // stopped meanwhile
+                self.listener = nil
+                try? self.start()
+            }
+        }
         nwListener.start(queue: queue)
         self.listener = nwListener
     }
@@ -216,7 +236,7 @@ public final class LocalEventServer: @unchecked Sendable {
                 return
             }
 
-            if self.isRequestComplete(updated) || isComplete {
+            if ParsedHTTPRequest.isComplete(updated) || isComplete {
                 Task {
                     let response = await self.route(rawData: updated)
                     connection.send(content: response.serialized(), completion: .contentProcessed { _ in
@@ -231,18 +251,13 @@ public final class LocalEventServer: @unchecked Sendable {
         }
     }
 
-    private func isRequestComplete(_ data: Data) -> Bool {
-        guard let parsed = ParsedHTTPRequest.parse(from: data) else { return false }
-        if let contentLengthStr = parsed.headers["content-length"],
-           let expectedLength = Int(contentLengthStr) {
-            return parsed.body.count >= expectedLength
-        }
-        return true
-    }
-
     private func route(rawData: Data) async -> HTTPResponsePayload {
         guard let request = ParsedHTTPRequest.parse(from: rawData) else {
             return HTTPResponsePayload(statusCode: 400, statusText: "Bad Request", jsonObject: ["error": "Malformed HTTP request"])
+        }
+
+        guard request.isFromThisMac(port: port) else {
+            return HTTPResponsePayload(statusCode: 403, statusText: "Forbidden", jsonObject: ["error": "Local tools only"])
         }
 
         switch (request.method, request.path) {
@@ -286,10 +301,10 @@ public final class LocalEventServer: @unchecked Sendable {
                 let rawEvent = try await registry.normalizeEvent(rawData: request.body, headerAdapterId: headerAdapter)
                 let approvalId = UUID()
                 let event = rawEvent.withApprovalId(approvalId)
+                // Listen first: the prompt is on screen before `onEvent` returns, and a quick Allow must find a waiter.
+                async let decision = approvalBroker.waitForDecision(id: approvalId, timeoutSeconds: ApprovalAlertGuard.pendingWindow)
                 await onEvent(event)
-
-                let decision = await approvalBroker.waitForDecision(id: approvalId, timeoutSeconds: ApprovalAlertGuard.pendingWindow)
-                return Self.approvalResponse(for: decision, adapterId: event.adapterId)
+                return Self.approvalResponse(for: await decision, adapterId: event.adapterId)
             } catch {
                 return HTTPResponsePayload(statusCode: 200, statusText: "OK", jsonObject: [String: String]())
             }

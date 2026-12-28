@@ -153,7 +153,9 @@ final class ShareShelfModel {
 
     var batchSpeed: Double { batchTransfers.filter { $0.status == .transferring }.reduce(0) { $0 + $1.speedBps } }
 
-    var lanPeers: [LocalDropPeer] { peers.filter { $0.scope == "lan" } }
+    /// Devices for the "Same Wi-Fi" list. One that also joined our key is reported as "key" only, so it is listed too:
+    /// it used to vanish from here the moment it was paired.
+    var nearbyPeers: [LocalDropPeer] { peers.filter { $0.scope == "lan" } + keyPeers }
 
     // MARK: Wiring (set by NotchWindowController / ShareShelfController)
 
@@ -184,6 +186,10 @@ final class ShareShelfModel {
     /// Shown once the card is free, so a result never replaces a drag or a question.
     @ObservationIgnored private var queuedResult: ShelfResult?
     @ObservationIgnored private var screenBeforeIncoming: Screen = .closed
+    /// The page failed to load or its process died. It never comes back by itself.
+    @ObservationIgnored private var pageIsDead = false
+    @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var reloadAttempts = 0
 
     private init() {
         localDrop = LocalDropEngine(server: ShareShelfLogic.resolvedServer(UserDefaults.standard.string(forKey: ShareShelfLogic.serverDefaultsKey)))
@@ -335,6 +341,10 @@ final class ShareShelfModel {
 
     func send(to peer: LocalDropPeer) {
         guard !files.isEmpty, batch == nil else { return }
+        if peer.scope == "key" {
+            sendToKeyPeer(peer)
+            return
+        }
         var note = ""
         // An older page would encrypt this with our key, and the other device has no key.
         if hasKeySession, !pageKeepsKeys {
@@ -345,16 +355,10 @@ final class ShareShelfModel {
     }
 
     /// The picker's one-drop tile: these files, straight to the device holding our key.
-    func sendToKeyPeer() {
-        guard let peer = keyPeer, !files.isEmpty, batch == nil else { return }
+    func sendToKeyPeer(_ peer: LocalDropPeer) {
+        guard !files.isEmpty, batch == nil else { return }
         keyServed.insert(peer.identity)
         startBatch(files, to: peer, isKey: true, present: true)
-    }
-
-    /// The key card's button: the waiting files, to a device that already had some.
-    func sendQueueToKeyPeer() {
-        guard let peer = keyPeer else { return }
-        sendQueue(to: peer)
     }
 
     func cancelBatch() {
@@ -401,12 +405,27 @@ final class ShareShelfModel {
 
     private func failBatch(_ message: String) {
         guard let batch else { return }
+        let items = batchTransfers
         fallbackTask?.cancel()
         self.batch = nil
         if files == batch.urls { files = [] }
         localDrop.setBusy(!activeIncoming.isEmpty)
-        report(ShelfResult(ok: false, title: "Not sent", detail: message), autoClose: 6)
+        report(ShelfResult(ok: false, title: "Not sent", detail: message + requeue(batch, items)), autoClose: 6)
         afterTransfer()
+    }
+
+    /// A key transfer that broke off (the other device locked, closed the page or lost its connection): what didn't
+    /// arrive waits for the link again. Without this the link stayed open with nothing left to give.
+    private func requeue(_ batch: Batch, _ items: [LocalDropTransfer]) -> String {
+        guard batch.isKey, hasKeySession else { return "" }
+        let arrived = Set(items.filter { $0.status == .completed }.map(\.fileName))
+        let unsent = batch.urls.filter { !arrived.contains(ShareShelfLogic.sanitizedFileName($0.lastPathComponent)) }
+        guard !unsent.isEmpty else { return "" }
+        keyQueue = ShareShelfLogic.queued(unsent, adding: keyQueue)
+        // Gone: it gets them by itself when it comes back. Still there: the key card has a button, so a transfer that
+        // cannot work isn't tried for ever.
+        if let identity = batch.identity, !peers.contains(where: { $0.identity == identity }) { keyServed.remove(identity) }
+        return " The link still works, and the files are waiting."
     }
 
     private func finishBatch(cancelled: Bool = false) {
@@ -427,7 +446,7 @@ final class ShareShelfModel {
         } else if declined {
             report(ShelfResult(ok: false, title: "\(batch.peerName) declined", detail: sent > 0 ? "\(sent) of \(items.count) files went through." : batch.note), autoClose: 4)
         } else {
-            report(ShelfResult(ok: false, title: "Not sent", detail: failed?.errorMessage ?? "The transfer stopped."), autoClose: 6)
+            report(ShelfResult(ok: false, title: "Not sent", detail: (failed?.errorMessage ?? "The transfer stopped.") + (failed == nil ? "" : requeue(batch, items))), autoClose: 6)
         }
         afterTransfer()
     }
@@ -713,10 +732,28 @@ final class ShareShelfModel {
     private func ensureEngine() {
         idleTask?.cancel()
         idleTask = nil
+        reloadTask?.cancel()
+        if pageIsDead { localDrop.stop() }
+        pageIsDead = false
         if !localDrop.isRunning {
             engine = .starting
             peers = []
             localDrop.start(server: serverURL)
+        }
+    }
+
+    /// Tries again by itself while something is waiting for LocalDrop: after 5 s, 10 s, 20 s … up to 5 minutes.
+    /// Pressing Receive or picking a LocalDrop tile tries again at once.
+    private func reloadLater() {
+        pageIsDead = true
+        reloadTask?.cancel()
+        let delay = min(300, 5 * pow(2, Double(min(reloadAttempts, 6))))
+        reloadAttempts += 1
+        reloadTask = Task { @MainActor [weak self] in
+            self?.localDrop.stop() // here, not inside WebKit's own callback
+            try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(delay / 5))
+            guard !Task.isCancelled, let self else { return }
+            if self.alwaysReady || self.isReceiving || self.screen == .wifi || self.screen == .key { self.ensureEngine() }
         }
     }
 
@@ -735,7 +772,7 @@ final class ShareShelfModel {
     private var canStopEngine: Bool {
         !alwaysReady && !isReceiving && batch == nil && activeIncoming.isEmpty && pendingOffers.isEmpty
             && link == nil && unlinkStep != .waiting && unlinkStep != .sent && screen != .unlink
-            && !hasKeySession
+            && !hasKeySession && !localDrop.isSaving
             && screen != .wifi && screen != .key && screen != .sending && screen != .incoming
     }
 
@@ -754,10 +791,10 @@ final class ShareShelfModel {
 
     var hasKeySession: Bool { pairingKey != nil || isMakingKey }
 
-    /// The device that joined with our key, when one is connected.
-    var keyPeer: LocalDropPeer? {
-        guard pairingKey != nil, !isReconnecting else { return nil }
-        return peers.first { $0.scope == "key" }
+    /// The devices that joined with our key and are connected.
+    var keyPeers: [LocalDropPeer] {
+        guard pairingKey != nil, !isReconnecting else { return [] }
+        return peers.filter { $0.scope == "key" }
     }
 
     /// The key card with a session, or the progress of what is going out.
@@ -811,13 +848,14 @@ final class ShareShelfModel {
 
     private func sendQueueToNewcomer() {
         guard batch == nil, !keyQueue.isEmpty, pairingKey != nil, !isReconnecting else { return }
-        let joined = peers.filter { $0.scope == "key" }
+        let joined = keyPeers
         guard let target = ShareShelfLogic.keyAutoTarget(connected: joined.map(\.identity), served: keyServed),
               let peer = joined.first(where: { $0.identity == target }) else { return }
         sendQueue(to: peer)
     }
 
-    private func sendQueue(to peer: LocalDropPeer) {
+    /// The waiting files, to one device on the key.
+    func sendQueue(to peer: LocalDropPeer) {
         guard batch == nil, !keyQueue.isEmpty else { return }
         let urls = keyQueue.filter { FileManager.default.fileExists(atPath: $0.path) }
         keyQueue = []
@@ -831,14 +869,14 @@ final class ShareShelfModel {
     }
 
     private var departedBatch: Batch? {
-        guard let batch, batch.isKey, pairingKey != nil, !isReconnecting,
+        guard let batch, engine == .connected, !isReconnecting,
               !peers.contains(where: { $0.identity == batch.identity }) else { return nil }
         return batch
     }
 
-    /// A transfer to a device that left can never finish, and would hold up the session. The bytes go
+    /// A transfer to a device that left can never finish, and would block every later one. The bytes go
     /// directly between the two, so it only counts as dead once nothing has moved for a while.
-    private func watchForDepartedKeyPeer() {
+    private func watchForDepartedPeer() {
         guard let batch = departedBatch else {
             departedTask?.cancel()
             departedTask = nil
@@ -852,7 +890,7 @@ final class ShareShelfModel {
             self.departedTask = nil
             guard self.departedBatch?.requestId == batch.requestId else { return }
             if self.batchTransfers.reduce(Int64(0), { $0 + $1.bytesTransferred }) != moved {
-                self.watchForDepartedKeyPeer()
+                self.watchForDepartedPeer()
             } else {
                 for item in self.batchTransfers where !item.isFinished { self.localDrop.command("cancel", ["transferId": item.id]) }
                 self.failBatch("\(batch.peerName) left before it finished.")
@@ -962,6 +1000,7 @@ final class ShareShelfModel {
         case .connection(let connected):
             engine = connected ? .connected : .offline
             if connected {
+                reloadAttempts = 0
                 if pendingKeyRequest {
                     pendingKeyRequest = false
                     localDrop.command("createKey")
@@ -991,7 +1030,7 @@ final class ShareShelfModel {
             }
         case .peers(let list):
             peers = list
-            watchForDepartedKeyPeer()
+            watchForDepartedPeer()
             sendQueueToNewcomer()
         case .keyCreated(let key, let link, let expires):
             keyCreated(code: key, link: link, expires: expires)
@@ -1052,6 +1091,9 @@ final class ShareShelfModel {
             if batch != nil { failBatch(message) }
             finishLink(ShelfResult(ok: false, title: "Couldn't link", detail: message))
             finishUnlink(ShelfResult(ok: false, title: "Couldn't unlink", detail: message))
+            peers = []
+            transfers = [:]
+            reloadLater()
         }
         if engine != .stopped, screen == .closed, idleTask == nil, !alwaysReady { scheduleIdleShutdown() }
     }

@@ -16,16 +16,6 @@ public enum AgentStatus: String, Codable, Sendable, CaseIterable {
         case .error: return "Error"
         }
     }
-
-    public var priorityRank: Int {
-        switch self {
-        case .needsAttention: return 4
-        case .error: return 3
-        case .done: return 2
-        case .working: return 1
-        case .idle: return 0
-        }
-    }
 }
 
 public enum AlertPriority: String, Codable, Sendable {
@@ -43,8 +33,14 @@ public struct TokenUsage: Codable, Sendable, Equatable {
     public init(inputTokens: Int? = nil, outputTokens: Int? = nil, totalTokens: Int? = nil, costUSD: Double? = nil) {
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
-        self.totalTokens = totalTokens ?? ((inputTokens != nil || outputTokens != nil) ? (inputTokens ?? 0) + (outputTokens ?? 0) : nil)
+        self.totalTokens = totalTokens ?? ((inputTokens != nil || outputTokens != nil) ? Self.sum(inputTokens ?? 0, outputTokens ?? 0) : nil)
         self.costUSD = costUSD
+    }
+
+    /// Counts come from whatever posts to the local port: an absurd one must not trap.
+    private static func sum(_ a: Int, _ b: Int) -> Int? {
+        let (value, overflow) = a.addingReportingOverflow(b)
+        return overflow ? nil : value
     }
 
     public var formattedBadge: String? {

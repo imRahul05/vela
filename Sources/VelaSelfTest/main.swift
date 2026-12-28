@@ -1901,7 +1901,7 @@ struct VelaSelfTest {
         // ===== end v1.10.4 tests =====
 
         runMeetingAudioV1105Tests(check: check)
-        runShareShelfTests(check: check)
+        runShareShelfTests(check: check); runReviewFixTests(check: check)
 
         print("\nResults: \(passed) passed, \(failed) failed.")
         if failed > 0 {
@@ -2253,4 +2253,67 @@ private func runShareShelfTests(check: (String, Bool) -> Void) {
           && ShareShelfLogic.keyIndicator(code: nil, progress: nil, reconnecting: false).text == "…")
     check("Share shelf: device initials",
           ShareShelfLogic.initials("Swift Falcon") == "SF" && ShareShelfLogic.initials("pixel") == "PI")
+}
+
+// ===== Fixes from the 28 December review: one check per bug, each failed before its fix =====
+private func runReviewFixTests(check: (String, Bool) -> Void) {
+    // Hover
+    var gate = HoverGate()
+    let first = gate.update(isCollapsed: true, pointerOnNotch: true)
+    _ = gate.update(isCollapsed: false, pointerOnNotch: true)
+    let parkedAfterEsc = !gate.update(isCollapsed: true, pointerOnNotch: true) && gate.holdsBack
+    _ = gate.update(isCollapsed: true, pointerOnNotch: false)
+    let backAtOnce = gate.update(isCollapsed: true, pointerOnNotch: true)
+    check("Hover: a pointer that comes back right after a close opens the notch; one that never left does not",
+          first && parkedAfterEsc && backAtOnce)
+    var waiting = HoverGate()
+    _ = waiting.update(isCollapsed: false, pointerOnNotch: false)
+    check("Hover: nothing reopens between a close and the first look at the pointer", waiting.holdsBack)
+
+    // Received names and numbers
+    check("Share shelf: hidden, long and joined names stay valid",
+          ShareShelfLogic.sanitizedFileName(" .zshrc") == "zshrc"
+          && ShareShelfLogic.sanitizedFileName(String(repeating: "😀", count: 170) + ".pdf").utf8.count <= 200
+          && ShareShelfLogic.sanitizedFileName(String(repeating: "😀", count: 170) + ".pdf").hasSuffix(".pdf")
+          && ShareShelfLogic.sanitizedFileName("👨\u{200D}👩\u{200D}👧 trip.jpg") == "👨\u{200D}👩\u{200D}👧 trip.jpg"
+          && ShareShelfLogic.sanitizedFileName("a\u{0000}b\u{202E}c.txt") == "a_b_c.txt")
+    let huge = Int64(ShareShelfLogic.byteCount(NSNumber(value: 6e18)))
+    check("Share shelf: made-up sizes can be added up without stopping the app",
+          huge &+ huge > 0 && !huge.addingReportingOverflow(huge).overflow
+          && ShareShelfLogic.byteCount(NSNumber(value: Double.infinity)) == 0
+          && ShareShelfLogic.byteCount(NSNumber(value: -5)) == 0 && ShareShelfLogic.byteCount("5") == 0
+          && ShareShelfLogic.byteCount(NSNumber(value: 1_234)) == 1_234)
+    check("Share shelf: a local server typed without http:// works",
+          ShareShelfLogic.normalizedServer("localhost:3000")?.absoluteString == "http://localhost:3000")
+    check("Token counts from outside cannot overflow",
+          TokenUsage(inputTokens: .max, outputTokens: 1).totalTokens == nil && TokenUsage(inputTokens: 2, outputTokens: 3).totalTokens == 5)
+
+    // Local server
+    func request(_ headers: String) -> ParsedHTTPRequest? {
+        ParsedHTTPRequest.parse(from: Data("POST /event HTTP/1.1\r\n\(headers)\r\n{}".utf8))
+    }
+    check("Local server: hooks get in, web pages don't",
+          request("Host: 127.0.0.1:7878\r\n")?.isFromThisMac(port: 7878) == true
+          && request("Host: localhost:7878\r\n")?.isFromThisMac(port: 7878) == true
+          && request("Host: 127.0.0.1:7878\r\nOrigin: https://evil.example\r\n")?.isFromThisMac(port: 7878) == false
+          && request("Host: 127.0.0.1:7878\r\nSec-Fetch-Site: cross-site\r\n")?.isFromThisMac(port: 7878) == false
+          && request("Host: rebind.example:7878\r\n")?.isFromThisMac(port: 7878) == false)
+    let split = "POST /api/approval HTTP/1.1\r\nContent-Length: 2\r\n\r\n"
+    check("HTTP: a request whose body or headers are still on the way is not complete",
+          !ParsedHTTPRequest.isComplete(Data("POST /event HTTP/1.1\r\nContent-Le".utf8))
+          && !ParsedHTTPRequest.isComplete(Data(split.utf8)) && ParsedHTTPRequest.isComplete(Data((split + "{}").utf8)))
+
+    // Agents' own config files
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("vela-selftest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let codexToml = home.appendingPathComponent(".codex/config.toml"), geminiHooks = home.appendingPathComponent(".gemini/config/hooks.json")
+    let ownNotify = "model = \"o3\"\nnotify = [\"say\", \"done\"]\n", ownHooks = "{ // mine\n \"my-hook\": {} }"
+    for (url, text) in [(codexToml, ownNotify), (geminiHooks, ownHooks)] {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+    try? CodexIntegration(homeDirectory: home).connect()
+    try? AntigravityIntegration(homeDirectory: home).connect()
+    check("Codex: the user's own notify command is left alone", (try? String(contentsOf: codexToml, encoding: .utf8)) == ownNotify)
+    check("Antigravity: a hooks.json with a comment is left alone", (try? String(contentsOf: geminiHooks, encoding: .utf8)) == ownHooks)
 }

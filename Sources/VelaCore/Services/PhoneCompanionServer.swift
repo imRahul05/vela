@@ -184,13 +184,23 @@ public final class PhoneCompanionServer: @unchecked Sendable {
 
     private func handleConnection(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 32_768) { [weak self] data, _, _, error in
-            guard let self, error == nil, let data else {
+        receive(on: connection, buffer: Data())
+    }
+
+    /// Phones often send headers and body separately, so read until the request is whole.
+    private func receive(on connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 32_768) { [weak self] data, _, ended, error in
+            let request = buffer + (data ?? Data())
+            guard let self, error == nil, request.count <= 32_768 else {
                 connection.cancel()
                 return
             }
+            guard ParsedHTTPRequest.isComplete(request) else {
+                if ended { connection.cancel() } else { self.receive(on: connection, buffer: request) }
+                return
+            }
             Task {
-                let response = await self.buildResponse(rawData: data)
+                let response = await self.buildResponse(rawData: request)
                 connection.send(content: response, completion: .contentProcessed { _ in
                     connection.cancel()
                 })
@@ -333,7 +343,7 @@ public final class PhoneCompanionServer: @unchecked Sendable {
                 refresh();
               } catch(e) { showToast('Failed to reach Mac'); }
             }
-            function esc(s) { return String(s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+            function esc(s) { return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
             async function refresh() {
               try {
                 const res = await fetch('/api/state?token=' + encodeURIComponent(TOKEN));
@@ -359,11 +369,13 @@ public final class PhoneCompanionServer: @unchecked Sendable {
 
                 const cEl = document.getElementById('clips');
                 if (d.clipboard && d.clipboard.length) {
-                  cEl.innerHTML = d.clipboard.map(c => `
-                    <div class="card clip" onclick='copyText(${JSON.stringify(c.text)})'>
+                  cEl.innerHTML = d.clipboard.map((c, i) => `
+                    <div class="card clip" data-clip="${i}">
                       <div class="row"><span class="src">${esc(c.source)}</span><span class="src">Tap to copy</span></div>
                       <div class="msg" style="color:#e2e8f0">${esc(c.text.slice(0, 140))}</div>
                     </div>`).join('');
+                  // Copied text never goes into the markup: it could be anything, a script included.
+                  cEl.querySelectorAll('[data-clip]').forEach(el => { el.onclick = () => copyText(d.clipboard[el.dataset.clip].text); });
                 }
               } catch (e) {
                 document.getElementById('meta').textContent = 'Mac unreachable';

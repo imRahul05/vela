@@ -31,6 +31,9 @@ public final class NotchWindowController {
 
     private let panelSize = NotchRootView.panelSize
     private var interactiveRegions: [NotchInteractiveRegion] = []
+    /// Moves outside this box can't change anything, so they are dropped first thing.
+    private var hotZone: NSRect = .zero
+    private var wasInHotZone = false
     private var mouseMoveGlobalMonitor: Any?
     private var mouseMoveLocalMonitor: Any?
     /// Hover-opened hub: first click/key inside marks it "interacted" so it stops auto-collapsing.
@@ -135,6 +138,7 @@ public final class NotchWindowController {
         panel.setFrame(NSRect(x: originX, y: originY, width: width, height: panelSize.height), display: true)
         panel.contentView?.frame = NSRect(origin: .zero, size: CGSize(width: width, height: panelSize.height))
         hostingView.frame = NSRect(origin: .zero, size: CGSize(width: width, height: panelSize.height))
+        updateHotZone()
         updateMouseTransparency()
     }
 
@@ -143,7 +147,12 @@ public final class NotchWindowController {
     private func setInteractiveRegions(_ regions: [NotchInteractiveRegion]) {
         guard regions != interactiveRegions else { return }
         interactiveRegions = regions
+        updateHotZone()
         updateMouseTransparency()
+    }
+
+    private func updateHotZone() {
+        hotZone = interactiveScreenRects().reduce(NSRect.null) { $0.union($1) }.insetBy(dx: -24, dy: -24)
     }
 
     /// Visible regions in screen coordinates (AppKit, bottom-left origin).
@@ -154,35 +163,55 @@ public final class NotchWindowController {
         }
     }
 
+    /// `NSMouseInRect`, not `contains`: a pointer pushed against the top of the screen has y == maxY, which `contains`
+    /// counts as outside. That is how most people reach the notch.
     private func isPointInteractive(_ point: NSPoint) -> Bool {
-        interactiveScreenRects().contains { $0.contains(point) }
+        interactiveScreenRects().contains { NSMouseInRect(point, $0, false) }
     }
 
     /// The panel only receives mouse events while the cursor is over the notch / card; elsewhere clicks fall through.
     /// Never flips while a button is held so an in-progress click or drag (e.g. hub resize) is not interrupted.
     private func updateMouseTransparency() {
         guard NSEvent.pressedMouseButtons == 0 else { return }
-        let ignore = !isPointInteractive(NSEvent.mouseLocation)
+        let point = NSEvent.mouseLocation
+        let ignore = !isPointInteractive(point)
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
+        // The panel was click-through until now, so SwiftUI hears nothing until the pointer moves again. Tell it directly:
+        // a pointer that shoots onto the notch and stops still opens it. The first region is the notch itself.
+        store.updateNotchHover(pointerOnNotch: interactiveScreenRects().first.map { NSMouseInRect(point, $0, false) } ?? false)
     }
 
     private func installMouseTransparencyMonitors() {
+        guard mouseMoveGlobalMonitor == nil else { return }
         // Global monitor sees moves over other apps (panel is click-through there); local sees moves over the panel.
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp]
         mouseMoveGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            let type = event.type
-            Task { @MainActor [weak self] in
-                self?.updateMouseTransparency()
-                self?.evaluateHoverAutoClose()
-                self?.shareShelfController?.handle(type)
-            }
+            self?.pointerChanged(event.type)
         }
         mouseMoveLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            self?.updateMouseTransparency()
-            self?.evaluateHoverAutoClose()
-            self?.shareShelfController?.handle(event.type)
+            self?.pointerChanged(event.type)
             return event
         }
+    }
+
+    /// Nothing to click, hover or drop on while the notch is hidden, so the pointer is not watched at all.
+    private func removeMouseTransparencyMonitors() {
+        if let m = mouseMoveGlobalMonitor { NSEvent.removeMonitor(m); mouseMoveGlobalMonitor = nil }
+        if let m = mouseMoveLocalMonitor { NSEvent.removeMonitor(m); mouseMoveLocalMonitor = nil }
+        store.updateNotchHover(pointerOnNotch: false)
+    }
+
+    /// Called for every pointer move on the Mac: the common case, a pointer that is nowhere near, must cost next to nothing.
+    private func pointerChanged(_ type: NSEvent.EventType) {
+        if type == .mouseMoved {
+            let near = NSMouseInRect(NSEvent.mouseLocation, hotZone, false)
+            defer { wasInHotZone = near }
+            guard near || wasInHotZone || store.hubOpenedByHover || store.nowPlayingOpenedByHover
+                || ShareShelfModel.shared.isDragging else { return }
+        }
+        updateMouseTransparency()
+        evaluateHoverAutoClose()
+        shareShelfController?.handle(type)
     }
 
     // MARK: Hover-opened hub / Now Playing card: close when the pointer leaves
@@ -259,6 +288,7 @@ public final class NotchWindowController {
             _ = store.hubInteracted
             _ = store.isNotchHidden
             _ = store.isNowPlayingCardOpen
+            _ = store.activeAlert?.approvalId // an approval can replace a toast without a mode change
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncWindowFocusMode()
@@ -292,14 +322,16 @@ public final class NotchWindowController {
     }
 
     private func syncWindowFocusMode() {
-        defer { syncNowPlayingDismissMonitors(); syncHoverInteractionMonitor() }
+        defer { syncNowPlayingDismissMonitors(); syncHoverInteractionMonitor(); updateMouseTransparency() }
         if store.isNotchHidden {
             panel.allowsKeyFocus = false
             panel.orderOut(nil)
             removeOutsideClickMonitor()
             removeApprovalKeyMonitor()
+            removeMouseTransparencyMonitors()
             return
         }
+        installMouseTransparencyMonitors()
 
         switch store.displayMode {
         case .expandedHub:
@@ -378,6 +410,8 @@ public final class NotchWindowController {
             }
         }
         escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Keys typed in Settings, Lens or another Vela window are theirs.
+            guard let self, event.window === self.panel else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             // Escape -> collapse hub
@@ -439,7 +473,7 @@ public final class NotchWindowController {
             // Bare ← / → arrow keys -> previous / next tab (only when NOT typing in a text field)
             let noPrimaryModifiers = flags.intersection([.command, .option, .control, .shift]).isEmpty
             if noPrimaryModifiers && (event.keyCode == 123 || event.keyCode == 124) {
-                let isEditingText = (self?.panel.firstResponder is NSTextView)
+                let isEditingText = (self.panel.firstResponder is NSTextView)
                 if !isEditingText {
                     let goNext = (event.keyCode == 124)
                     Task { @MainActor [weak self] in
@@ -458,7 +492,7 @@ public final class NotchWindowController {
 
         // Two-finger horizontal trackpad swipe inside expanded Notch switches tabs (1 swipe = 1 tab)
         swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self else { return event }
+            guard let self, event.window === self.panel else { return event }
             if event.phase == .began {
                 self.swipeAccumulatedX = 0
                 self.swipeTriggeredInGesture = false
