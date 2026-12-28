@@ -1143,11 +1143,6 @@ public final class AgentHandoffService: Sendable {
 
                 do {
                     try process.run()
-                    if let payload = stdinPayload, let stdinPipe {
-                        let data = Data(payload.utf8)
-                        stdinPipe.fileHandleForWriting.write(data)
-                        try? stdinPipe.fileHandleForWriting.close()
-                    }
                 } catch {
                     finish(-1)
                     return
@@ -1157,6 +1152,15 @@ public final class AgentHandoffService: Sendable {
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds) {
                     Task { await registry.terminate(id: runId) }
                     finish(-2)
+                }
+
+                // After the watchdog, because a CLI that never reads would block this write.
+                if let payload = stdinPayload, let stdinPipe {
+                    let input = stdinPipe.fileHandleForWriting
+                    // A CLI that has already exited must not take Vela down with SIGPIPE.
+                    _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    try? input.write(contentsOf: Data(payload.utf8))
+                    try? input.close()
                 }
             }
         } onCancel: {

@@ -50,7 +50,8 @@ public final class PortWatcherService: Sendable {
         await Task.detached(priority: .utility) {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-            proc.arguments = ["-nP", "-iTCP", "-sTCP:LISTEN"]
+            // +c 0: whole process names. By default lsof cuts them at 9 characters and the ignore list never matches.
+            proc.arguments = ["+c", "0", "-nP", "-iTCP", "-sTCP:LISTEN"]
             let pipe = Pipe()
             proc.standardOutput = pipe
             proc.standardError = FileHandle.nullDevice

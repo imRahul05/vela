@@ -47,7 +47,6 @@ public final class SpeakerAudioFeatures {
     deinit { vDSP_destroy_fftsetup(fftSetup) }
 
     private static func hzToMel(_ hz: Double) -> Double { 1127 * log(1 + hz / 700) }
-    private static func melToHz(_ mel: Double) -> Double { 700 * (exp(mel / 1127) - 1) }
 
     private func buildFilters() {
         let bins = config.fftSize / 2

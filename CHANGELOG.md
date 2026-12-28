@@ -19,9 +19,28 @@ are built from the matching section of this file.
 - **The menu bar icon is the Vela logo.**
 - **The Setup & Permissions window is gone.** Settings replaces it and shows what macOS really allows.
 - `⌘W` closes the window in front.
+- **Hovering anywhere on the notch shows what is playing** when only music is there. A click still opens the hub.
+- **Every device on your key can be picked**, not only the first one that joined, and it also stays in the **Same Wi-Fi** list.
+- **A recovered meeting transcript can be saved** to Apple Notes from the Meetings tab.
+- **Lighter.** Copied images are kept as files with a small preview instead of inside one large history file, Vela does almost nothing while the pointer moves elsewhere, and the app icon file is 409 KB smaller.
 
 ### Fixed
 - **Charging border, Active browser tab and Away detection are remembered** after Vela restarts.
+- **LocalDrop starts again by itself** after its page failed to load or stopped, for example after a start without internet. Before, sharing stayed dead until Vela was relaunched.
+- **A transfer over a key that breaks off keeps its files** and sends them again when the device is back.
+- **The notch opens when the pointer rests against the top edge of the screen**, and when it comes back soon after the notch closed.
+- **An answered or opened alert no longer leaves the notch on "Input", "Err" or "Done".**
+- **Approvals are never lost or reworded.** They can't be dropped behind a newer event, and the command is shown as the agent sent it.
+- **Setting up Codex or Antigravity leaves your own settings alone** when their file can't be read or already has a notify command.
+- **Dictation puts back copied images and files**, not only text, and a second press no longer pastes twice.
+- **Pinned clipboard items are never dropped** when the history is full.
+- Eye Care pauses when the display sleeps and during a meeting recording, and carries on after.
+- Pull requests stay listed when GitHub can't be reached.
+
+### Security
+- Vela's local event server ignores requests from web pages.
+- The phone companion shows copied text only as text.
+- Files that arrive through LocalDrop are marked as downloaded, so macOS checks an app before it runs.
 
 ### Removed
 - The sample alerts for Antigravity, Codex and a custom agent.

@@ -101,15 +101,15 @@ public protocol AgentAdapter: Sendable {
 
 public extension AgentAdapter {
     func parseStatus(_ raw: String?) -> AgentStatus {
-        guard let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
-            return .done
-        }
+        guard let raw else { return .done }
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
         switch normalized {
         case "working", "running", "in_progress", "started", "busy":
             return .working
-        case "needs_attention", "needs_input", "permission", "permission_request", "waiting", "approval":
+        case "needs_attention", "needsattention", "needs_input", "permission", "permission_request", "waiting", "approval":
             return .needsAttention
-        case "error", "failed", "failure":
+        case "error", "errored", "failed", "failure", "crashed", "exception":
             return .error
         case "idle", "clear":
             return .idle

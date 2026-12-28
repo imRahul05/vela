@@ -132,7 +132,7 @@ jobs:
       # Same configuration and flags as build-app.sh, so VelaCore is compiled once and reused
       - name: Run VelaCore self-tests (release build, reuses compiled modules)
         if: steps.meta.outputs.should_release == 'true'
-        run: swift run -c release -Xswiftc -Osize -Xlinker -dead_strip VelaSelfTest
+        run: swift run -c release -Xswiftc -Osize -Xlinker -dead_strip -Xlinker -no_exported_symbols VelaSelfTest
 
       - name: Generate SHA-256 checksum
         if: steps.meta.outputs.should_release == 'true'

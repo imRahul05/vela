@@ -23,8 +23,6 @@ struct NotchRootView: View {
     /// Pointer is over the music wings / bubble (opens the Now Playing card instead of the hub).
     @State private var isHoveringMusic = false
     @State private var isHoveringKeySession = false
-    /// When the notch last collapsed; hover events right after are ignored (see `HoverIntent.recollapseCooldown`).
-    @State private var lastCollapse = Date.distantPast
     @State private var isHoveringAlert = false
     /// Compact approval style: the user tapped the pill to read the full request (keeps `.compactAlert` mode so ⌘↩ / ⌘⌫ still work).
     @State private var approvalDetailsOpen = false
@@ -157,7 +155,6 @@ struct NotchRootView: View {
     }
 
     private var nowPlayingCardGap: CGFloat { 8 }
-    private var nowPlayingCardMargin: CGFloat { 16 }
 
     private var nowPlayingCardHeight: CGFloat {
         NowPlayingCardView.height(for: store)
@@ -357,10 +354,6 @@ struct NotchRootView: View {
 
     private var collapsedOverflowAgents: Int {
         collapsedAgentSummary.overflowAgents
-    }
-
-    private var isMultiAgentLive: Bool {
-        collapsedLiveBots.count > 1 || (collapsedLiveBots.first?.count ?? 1) > 1
     }
 
     /// Expanded width guarantees generous left & right wings on either side of the physical camera notch
@@ -879,7 +872,6 @@ struct NotchRootView: View {
             isHoveringCollapsed = false
             isHoveringMusic = false
             if mode != .expandedHub { store.hubOpenedByHover = false; store.hubInteracted = false }
-            if mode == .collapsed { lastCollapse = Date() }
         }
         .onChange(of: store.isNowPlayingCardOpen) { _, open in
             if !open { store.nowPlayingOpenedByHover = false }
@@ -903,6 +895,8 @@ struct NotchRootView: View {
         }
         // One hover owner for both states, so swapping wings ↔ peek never reports a spurious exit.
         .onHover { setCollapsedHover($0) }
+        // The window sees the pointer first, and also when it stops right on the notch.
+        .onChange(of: store.isPointerOnNotch) { _, inside in setCollapsedHover(inside) }
         .task(id: hoverTaskKey) {
             // Armed only while hovering: no timer exists when the pointer is away.
             await runHoverIntent()
@@ -912,15 +906,26 @@ struct NotchRootView: View {
     // MARK: - Hover behaviour (Expand / Peek / Off)
 
     /// 0 = pointer away, 1 = on the notch, 2 = on the music wings / bubble. Changing it restarts the cancelable intent task.
-    private var hoverTaskKey: Int { isHoveringKeySession ? 3 : (isHoveringMusic ? 2 : (isHoveringCollapsed ? 1 : 0)) }
+    /// The charging and dictation drop-downs hold it at 0, so a pointer that waits them out still opens the notch.
+    private var hoverTaskKey: Int {
+        if isShowingChargingDropDown || isShowingDictationDropDown { return 0 }
+        if isHoveringKeySession { return 3 }
+        if isHoveringMusic || (isHoveringCollapsed && musicOwnsNotch) { return 2 }
+        return isHoveringCollapsed ? 1 : 0
+    }
+
+    /// Only music is showing: hovering anywhere on the notch, the camera included, shows what is playing. A click still
+    /// opens the hub. With agent badges beside it, just the music half does.
+    private var musicOwnsNotch: Bool {
+        store.hoverAction == .expand && showsMusicWings && !agentsVisibleInWings
+    }
 
     private func setCollapsedHover(_ hovering: Bool) {
-        // Ignore the re-entry right after a collapse (pointer parked on the notch after Esc), see `HoverIntent.recollapseCooldown`.
-        isHoveringCollapsed = hovering && Date().timeIntervalSince(lastCollapse) > HoverIntent.recollapseCooldown
+        isHoveringCollapsed = hovering && !store.isHoverParked
     }
 
     private func setMusicHover(_ hovering: Bool) {
-        isHoveringMusic = hovering && Date().timeIntervalSince(lastCollapse) > HoverIntent.recollapseCooldown
+        isHoveringMusic = hovering && !store.isHoverParked
     }
 
     private func runHoverIntent() async {
@@ -990,7 +995,7 @@ struct NotchRootView: View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
                 if store.isRecordingMeeting {
-                    MeetingRecWaveView(audioLevel: max(store.meetingAudioLevel, store.meetingRemoteAudioLevel))
+                    MeetingLevelView(store: store)
                         .contentShape(Capsule())
                         .onTapGesture {
                             userExpand(tab: .meetings)
@@ -1069,7 +1074,7 @@ struct NotchRootView: View {
                         Image(systemName: store.isFocusBreakMode ? "cup.and.saucer.fill" : "timer")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
-                        Text(store.formattedFocusRemaining)
+                        FocusClockText(store: store)
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(store.isFocusBreakMode ? Color(hex: "#34D399") : Color(hex: "#FBBF24"))
                             .lineLimit(1)
@@ -1820,4 +1825,16 @@ struct NotchContentFade: ViewModifier {
             .scaleEffect(1 - 0.04 * amount, anchor: .top)
             .blur(radius: 4 * amount)
     }
+}
+
+// Values that change many times a second are read in their own small views, so only these redraw and not the whole notch.
+
+private struct MeetingLevelView: View {
+    let store: VelaStore
+    var body: some View { MeetingRecWaveView(audioLevel: max(store.meetingAudioLevel, store.meetingRemoteAudioLevel)) }
+}
+
+private struct FocusClockText: View {
+    let store: VelaStore
+    var body: some View { Text(store.formattedFocusRemaining) }
 }

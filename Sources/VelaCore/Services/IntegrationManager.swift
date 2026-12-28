@@ -47,6 +47,8 @@ extension AgentIntegration {
 public enum IntegrationError: Error, Equatable {
     /// The existing config could not be parsed; Vela leaves the user's file untouched.
     case unreadableConfig(String)
+    /// The tool already runs a command of the user's in the one slot Vela would need.
+    case slotTaken(String)
 }
 
 /// Non-destructive, idempotent integration for Claude Code CLI (`~/.claude/settings.json`).
@@ -267,9 +269,12 @@ public struct AntigravityIntegration: AgentIntegration {
     public func connect() throws {
         try FileManager.default.createDirectory(at: geminiConfigDir, withIntermediateDirectories: true)
 
+        // Never overwrite a file we cannot parse (a comment is enough): that would destroy the user's hooks.
         var root: [String: Any] = [:]
-        if let existingData = try? Data(contentsOf: configFileURL),
-           let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] {
+        if let existingData = try? Data(contentsOf: configFileURL), !existingData.isEmpty {
+            guard let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+                throw IntegrationError.unreadableConfig(configFileURL.path)
+            }
             root = parsed
         }
 
@@ -344,6 +349,18 @@ public struct CodexIntegration: AgentIntegration {
         let fm = FileManager.default
         try fm.createDirectory(at: codexDirURL, withIntermediateDirectories: true)
 
+        var existing = ""
+        if fm.fileExists(atPath: configFileURL.path) {
+            guard let text = try? String(contentsOf: configFileURL, encoding: .utf8) else {
+                throw IntegrationError.unreadableConfig(configFileURL.path)
+            }
+            existing = text
+        }
+        // Codex has one `notify` command, and TOML forbids a second key: Codex would refuse the whole file.
+        if !existing.contains(Self.marker), Self.hasTopLevelNotify(existing) {
+            throw IntegrationError.slotTaken(configFileURL.path)
+        }
+
         // Codex invokes `notify` passing the JSON payload as $1
         let script = """
         #!/usr/bin/env bash
@@ -360,7 +377,6 @@ public struct CodexIntegration: AgentIntegration {
         try script.write(to: helperScriptURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperScriptURL.path)
 
-        var existing = (try? String(contentsOf: configFileURL, encoding: .utf8)) ?? ""
         if !existing.contains(Self.marker) {
             let notifyLine = "notify = [\"bash\", \"\(helperScriptURL.path)\"] # \(Self.marker)\n"
             if !existing.isEmpty && !existing.hasSuffix("\n") {
@@ -370,6 +386,12 @@ public struct CodexIntegration: AgentIntegration {
             existing = notifyLine + existing
             try existing.write(to: configFileURL, atomically: true, encoding: .utf8)
         }
+    }
+
+    private static func hasTopLevelNotify(_ toml: String) -> Bool {
+        toml.components(separatedBy: "\n")
+            .prefix { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("[") }
+            .contains { $0.range(of: #"^\s*("notify"|'notify'|notify)\s*="#, options: .regularExpression) != nil }
     }
 
     public func disconnect() throws {

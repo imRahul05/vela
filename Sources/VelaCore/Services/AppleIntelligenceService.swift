@@ -486,12 +486,6 @@ public actor AppleIntelligenceService {
         let intentLabel: String?
     }
 
-    private struct RawFileTagPayload: Decodable {
-        let category: String?
-        let summary: String?
-        let tags: [String]?
-    }
-
     /// Translates a natural-language search query (e.g. "yesterday's invoice", "that nextjs dashboard project")
     /// into structured keywords, semantic synonyms, file kinds, and date filters using on-device Apple Intelligence.
     public func parseNaturalSearchQuery(_ query: String) async -> LensParsedQuery {
@@ -553,63 +547,6 @@ public actor AppleIntelligenceService {
                 extensionFilter: fallback.extensionFilter,
                 dateFilter: dateFilter,
                 intentLabel: (intent?.isEmpty == false) ? intent! : fallback.intentLabel
-            )
-        } catch {
-            return fallback
-        }
-    }
-
-    /// Generates a compact 1-line semantic summary, category, and searchable tags for an indexed screenshot or PDF
-    /// using on-device Apple Intelligence (with a fast deterministic fallback).
-    public func tagIndexedFile(
-        fileName: String,
-        extractedText: String,
-        visualLabels: [String]
-    ) async -> LensFileSemanticTag {
-        let fallback = Self.deterministicTagFile(
-            fileName: fileName,
-            extractedText: extractedText,
-            visualLabels: visualLabels
-        )
-        let clipped = String(extractedText.prefix(1600)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isAvailable, (!clipped.isEmpty || !visualLabels.isEmpty) else {
-            return fallback
-        }
-
-        let session = LanguageModelSession(
-            instructions: """
-            You index screenshots and documents on-device for natural-language search.
-            Respond ONLY with valid JSON (no markdown fences):
-            {"category":"invoice|receipt|code|error|chat|design|document|note|photo|other","summary":"<one crisp sentence under 16 words describing vendor, topic, or content>","tags":["<4-7 lowercase searchable keywords>"]}
-            Ground everything strictly in the provided text and visual labels.
-            """
-        )
-
-        let prompt = """
-        Filename: \(fileName)
-        Visual labels: \(visualLabels.prefix(6).joined(separator: ", "))
-        Extracted text:
-        \(clipped.isEmpty ? "(none)" : clipped)
-        """
-
-        do {
-            let response = try await session.respond(to: prompt)
-            guard let data = Self.extractJSONObjectData(from: response.content),
-                  let parsed = try? JSONDecoder().decode(RawFileTagPayload.self, from: data) else {
-                return fallback
-            }
-            let category = parsed.category?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let summary = parsed.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
-            var tags = (parsed.tags ?? [])
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { $0.count >= 2 }
-            for t in fallback.tags where !tags.contains(t) {
-                tags.append(t)
-            }
-            return LensFileSemanticTag(
-                category: (category?.isEmpty == false) ? category! : fallback.category,
-                summary: (summary?.isEmpty == false) ? summary! : fallback.summary,
-                tags: Array(tags.prefix(10))
             )
         } catch {
             return fallback

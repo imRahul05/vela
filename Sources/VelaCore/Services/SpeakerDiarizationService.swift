@@ -1,11 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
 
-public enum DiarizationMode: String, Decodable, Sendable, CaseIterable {
-    case acoustic = "Acoustic (0 KB)"
-    case neuralModel = "Neural CoreML (opt-in)"
-}
-
 /// Which speaker a finished remote turn belongs to, plus the utterance handle used by the end-of-meeting re-clustering.
 public struct SpeakerTag: Sendable, Equatable {
     public let label: String
@@ -84,8 +79,6 @@ public final class SpeakerDiarizationService: @unchecked Sendable {
         }
     }
 
-    public var activeBackend: SpeakerBackend { queue.sync { backend } }
-
     /// Test/harness hook: replace clustering parameters before a run.
     public func configure(_ params: SpeakerClusterer.Params) {
         queue.sync { clusterer = SpeakerClusterer(params: params) }
@@ -101,11 +94,6 @@ public final class SpeakerDiarizationService: @unchecked Sendable {
         )
         guard !mono.isEmpty else { return }
         queue.async { [self] in appendSamples(mono) }
-    }
-
-    /// Test/harness hook: feed 16 kHz mono samples directly.
-    public func ingestSamples(_ samples: [Float]) {
-        queue.async { [self] in appendSamples(samples) }
     }
 
     private func appendSamples(_ samples: [Float]) {

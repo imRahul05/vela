@@ -23,9 +23,6 @@ enum VelaMotion {
     static func slide(_ reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top))
     }
-
-    /// For code paths without a SwiftUI environment.
-    static var systemReduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }
 
 /// Trackpad haptics for user-initiated notch actions only (never for incoming events).
@@ -36,8 +33,6 @@ enum VelaHaptics {
     static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true
     }
-
-    static func setEnabled(_ on: Bool) { UserDefaults.standard.set(on, forKey: defaultsKey) }
 
     static func expandCollapse() { play(.levelChange) }
     static func tabSwitch() { play(.alignment) }

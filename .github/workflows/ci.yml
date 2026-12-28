@@ -72,4 +72,4 @@ jobs:
 
       # Same configuration and flags as build-app.sh, so VelaCore is compiled once and reused
       - name: Run VelaCore self-tests (release build, reuses compiled modules)
-        run: swift run -c release -Xswiftc -Osize -Xlinker -dead_strip VelaSelfTest
+        run: swift run -c release -Xswiftc -Osize -Xlinker -dead_strip -Xlinker -no_exported_symbols VelaSelfTest

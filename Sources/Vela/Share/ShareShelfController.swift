@@ -53,7 +53,7 @@ final class ShareShelfController {
     private func handleDragged() {
         guard model.shelfEnabled, !model.isDragging, !model.isLinking, !isNotchHidden(), let panel else { return }
         let zone = ShareShelfLogic.dragZone(screenFrame: panel.frame, notchWidth: 200)
-        guard zone.contains(NSEvent.mouseLocation) else { return }
+        guard NSMouseInRect(NSEvent.mouseLocation, zone, false) else { return } // the screen's top edge counts
 
         if dragFiles == nil {
             let pasteboard = NSPasteboard(name: .drag)

@@ -22,7 +22,10 @@ public enum ShareShelfLogic {
     /// Only https servers, or plain http on this Mac for local development. Returns the origin URL (no path, query or fragment).
     public static func normalizedServer(_ raw: String?) -> URL? {
         guard var text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        if !text.contains("://") { text = "https://" + text }
+        if !text.contains("://") {
+            let isLocal = text.hasPrefix("localhost") || text.hasPrefix("127.0.0.1")
+            text = (isLocal ? "http://" : "https://") + text
+        }
         guard let comps = URLComponents(string: text),
               let scheme = comps.scheme?.lowercased(),
               let host = comps.host?.lowercased(), !host.isEmpty,
@@ -175,17 +178,28 @@ public enum ShareShelfLogic {
         url.port ?? defaultPort(for: url.scheme ?? "https")
     }
 
+    /// Sizes and speeds come from other people's devices: a made-up one must not overflow a sum and stop the app.
+    public static func byteCount(_ raw: Any?) -> Double {
+        guard let value = (raw as? NSNumber)?.doubleValue, value.isFinite else { return 0 }
+        return min(max(value, 0), 1_125_899_906_842_624) // 1 PB
+    }
+
     /// File names come from other people's devices: keep only a safe last path component.
     public static func sanitizedFileName(_ raw: String) -> String {
         var name = (raw as NSString).lastPathComponent
         let banned = CharacterSet(charactersIn: "/:\\\u{0}").union(.controlCharacters).union(.newlines)
-        name = String(name.unicodeScalars.map { banned.contains($0) ? "_" : Character($0) })
-        while name.hasPrefix(".") { name.removeFirst() }
+        let joiners: ClosedRange<Unicode.Scalar> = "\u{200C}"..."\u{200D}" // inside family emoji and Persian words
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: name.unicodeScalars.map { banned.contains($0) && !joiners.contains($0) ? "_" : $0 })
+        name = String(scalars)
+        while let first = name.first, first == "." || first.isWhitespace { name.removeFirst() }
         name = name.trimmingCharacters(in: .whitespaces)
-        if name.count > 180 {
-            let ext = (name as NSString).pathExtension
-            let stem = String((name as NSString).deletingPathExtension.prefix(160))
-            name = ext.isEmpty ? stem : "\(stem).\(ext.prefix(16))"
+        // Disks count bytes, not characters (255 at most), and " 2" may still be added.
+        if name.utf8.count > 180 {
+            let ext = String((name as NSString).pathExtension.prefix(16))
+            var stem = (name as NSString).deletingPathExtension
+            while stem.utf8.count > 160 - min(ext.utf8.count, 64) { stem.removeLast() }
+            name = ext.isEmpty ? stem : "\(stem).\(ext)"
         }
         return name.isEmpty ? "LocalDrop file" : name
     }
