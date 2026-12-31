@@ -12,6 +12,8 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
     private var cleanerController: CleanerWindowController!
     private var phoneController: PhoneCompanionWindowController!
     private var lensController: LensWindowController!
+    private var trackpadService: TrackpadControlService!
+    private var trackpadHUD: TrackpadHUDWindowController!
     private var menuBarController: MenuBarController!
     private var hotKey: GlobalHotKey!
     private var server: LocalEventServer!
@@ -91,10 +93,29 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         }
         store.onLensPluginStateChanged = syncLensHotKeys
         syncLensHotKeys(store.isLensPluginInstalled)
+
+        let trackpadService = TrackpadControlService()
+        let trackpadHUD = TrackpadHUDWindowController(service: trackpadService)
+        self.trackpadService = trackpadService
+        self.trackpadHUD = trackpadHUD
+        trackpadService.onToggleVelaHub = { [weak store] in store?.toggleHub() }
+        trackpadService.onArmedChanged = { [weak trackpadHUD] armed in trackpadHUD?.syncVisibility(armed: armed) }
+        let syncTrackpadPlugin: (Bool) -> Void = { [weak trackpadService] enabled in
+            guard let trackpadService else { return }
+            if enabled {
+                trackpadService.start()
+            } else {
+                trackpadService.stop()
+            }
+        }
+        store.onTrackpadPluginStateChanged = syncTrackpadPlugin
+        syncTrackpadPlugin(store.isTrackpadPluginInstalled)
+
         let settingsController = SettingsWindowController(
             store: store,
             displayManager: displayManager,
             shortcutLabel: shortcutLabel,
+            trackpadService: trackpadService,
             openPhone: { [weak phoneController] push in phoneController?.show(push: push) }
         )
         self.settingsController = settingsController
@@ -157,6 +178,7 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         store?.cancelAllHandoffs()
         store?.stopPhoneCompanionServer()
         store?.dismissLens()
+        trackpadService?.stop()
     }
 
     private func installAppIcon() {

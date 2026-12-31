@@ -93,12 +93,25 @@ struct ShareShelfView: View {
             fileHeader(trailing: model.isDragging ? "Drop it on where it should go" : nil)
 
             sectionLabel("From your Mac's share menu")
-            HStack(spacing: 8) {
-                ForEach(model.systemTiles) { tile in
-                    SystemTileView(tile: tile, isDragging: model.isDragging) {
-                        if tile.kind == .more { model.showMoreSharing(anchor: moreAnchor.view) } else { model.share(with: tile) }
+            if model.systemTiles.count > 6 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(model.systemTiles) { tile in
+                            SystemTileView(tile: tile, isDragging: model.isDragging, fixedWidth: 62) {
+                                if tile.kind == .more { model.showMoreSharing(anchor: moreAnchor.view) } else { model.share(with: tile) }
+                            }
+                            .background { if tile.kind == .more { AnchorView(box: moreAnchor) } }
+                        }
                     }
-                    .background { if tile.kind == .more { AnchorView(box: moreAnchor) } }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(model.systemTiles) { tile in
+                        SystemTileView(tile: tile, isDragging: model.isDragging, fixedWidth: nil) {
+                            if tile.kind == .more { model.showMoreSharing(anchor: moreAnchor.view) } else { model.share(with: tile) }
+                        }
+                        .background { if tile.kind == .more { AnchorView(box: moreAnchor) } }
+                    }
                 }
             }
 
@@ -588,6 +601,7 @@ struct ShareShelfView: View {
 private struct SystemTileView: View {
     let tile: SystemShareTile
     let isDragging: Bool
+    var fixedWidth: CGFloat? = nil
     let action: () -> Void
     @State private var isTargeted = false
     @State private var isHovering = false
@@ -605,7 +619,7 @@ private struct SystemTileView: View {
                 .frame(width: 30, height: 30)
                 Text(verbatim: tile.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: 62)
+            .frame(minWidth: fixedWidth, maxWidth: fixedWidth ?? .infinity, minHeight: 62)
             .background(Color.white.opacity(isTargeted ? 0.22 : (isHovering ? 0.12 : 0.06)),
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)

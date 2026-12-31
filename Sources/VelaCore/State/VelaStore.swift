@@ -107,6 +107,7 @@ public final class VelaStore {
     public private(set) var dictationAudioLevel: Double = 0
     public var onDictationPluginStateChanged: ((Bool) -> Void)?
     public var onLensPluginStateChanged: ((Bool) -> Void)?
+    public var onTrackpadPluginStateChanged: ((Bool) -> Void)?
     public var onLensVisibilityChanged: ((Bool) -> Void)?
 
     // MARK: - Vela Lens (Spotlight-Style Natural-Language File & Screenshot Search)
@@ -172,6 +173,7 @@ public final class VelaStore {
         didSet {
             onDictationPluginStateChanged?(isDictationPluginInstalled)
             onLensPluginStateChanged?(isLensPluginInstalled)
+            onTrackpadPluginStateChanged?(isTrackpadPluginInstalled)
         }
     }
     public private(set) var diskSpace: DiskSpaceSummary?
@@ -541,6 +543,10 @@ public final class VelaStore {
 
     public var isLensPluginInstalled: Bool {
         installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.lensPluginId })
+    }
+
+    public var isTrackpadPluginInstalled: Bool {
+        installedPlugins.contains(where: { $0.id == BuiltInPluginTemplates.trackpadPluginId })
     }
 
     // MARK: - Vela Lens (⌃S Natural-Language File & Screenshot Search + ⌘S Voice)

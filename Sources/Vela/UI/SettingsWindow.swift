@@ -114,6 +114,7 @@ struct SettingsCatalog {
     let displays: DisplayManager
     let state: SettingsState
     let shortcutLabel: String
+    let trackpadService: TrackpadControlService
     let openPhone: (_ push: Bool) -> Void
 
     func groups(_ page: SettingsPage) -> [SettingsGroup] {
@@ -265,6 +266,37 @@ struct SettingsCatalog {
                 })),
                 enabled: progress == nil))
         }
+        if store.isTrackpadPluginInstalled {
+            let tp = Bindable(trackpadService)
+            options.append(SettingsItem(
+                "Trackpad hold key",
+                "Hold this key to turn your trackpad into sliders, buttons and drawn shapes",
+                .choice(tp.triggerKey, default: .rightOption, TrackpadControlLogic.TriggerKey.allCases.map { ($0, $0.displayName) })
+            ))
+            options.append(SettingsItem(
+                "Show Trackpad HUD",
+                "Displays live edge sliders, buttons and drawn strokes while the key is held",
+                .toggle(tp.hudEnabled, default: true)
+            ))
+            trackpadService.refreshAccessibility()
+            if trackpadService.accessibilityGranted {
+                if !trackpadService.isRunning { trackpadService.start() }
+                options.append(SettingsItem(
+                    "Trackpad Accessibility",
+                    TrackpadControlLogic.builtInGestureSummary,
+                    .status("Allowed", ok: true)
+                ))
+            } else {
+                options.append(SettingsItem(
+                    "Trackpad Accessibility",
+                    "Enable Vela in Privacy & Security → Device Control and Data Access (Accessibility)",
+                    .button("Grant…", prominent: true) {
+                        trackpadService.requestAccessibilityPermission()
+                        state.revision += 1
+                    }
+                ))
+            }
+        }
         options.append(SettingsItem("Plugins folder", "", .button("Open folder…") { Task { open(folder: await store.pluginManager.directoryURL) } }))
         groups.append(("Options", options))
         return groups
@@ -278,6 +310,12 @@ struct SettingsCatalog {
                 await store.installPlugin(template)
                 if template.id == BuiltInPluginTemplates.diarizationPluginId, !store.isMeetingsPluginInstalled {
                     await store.installPlugin(BuiltInPluginTemplates.meetingsManifest)
+                }
+                if template.id == BuiltInPluginTemplates.trackpadPluginId {
+                    trackpadService.refreshAccessibility()
+                    if !trackpadService.accessibilityGranted {
+                        trackpadService.requestAccessibilityPermission()
+                    }
                 }
             }
         })))
@@ -343,10 +381,13 @@ struct SettingsCatalog {
             ("", [
                 permission(.microphone, "Dictation and meetings"),
                 permission(.speech, "Turns speech into text"),
-                SettingsItem("Accessibility", "Pastes dictated text for you",
+                SettingsItem("Accessibility", "Pastes dictated text & powers Trackpad Control (Device Control and Data Access)",
                              UniversalDictationService.hasAccessibilityPermission
                                 ? .status("Allowed", ok: true)
-                                : .button("Allow…", prominent: true) { store.requestDictationAccessibility() }),
+                                : .button("Allow…", prominent: true) {
+                                    store.requestDictationAccessibility()
+                                    open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                                }),
                 permission(.systemAudio, "Hears the other people in a meeting"),
                 permission(.calendar, "Names your meeting notes"),
                 pane("Browser automation", "Only for the active browser tab", "Open Settings…", "com.apple.preference.security?Privacy_Automation"),
@@ -649,6 +690,7 @@ struct SettingsView: View {
 
     private func refresh() {
         catalog.store.meetingPermissions.refresh()
+        catalog.trackpadService.refreshAccessibility()
         state.revision += 1
         Task { await catalog.store.refreshIntegrations() }
     }
@@ -670,9 +712,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var tourOnClose = false
 
-    init(store: VelaStore, displayManager: DisplayManager, shortcutLabel: String, openPhone: @escaping (_ push: Bool) -> Void) {
+    init(store: VelaStore, displayManager: DisplayManager, shortcutLabel: String, trackpadService: TrackpadControlService, openPhone: @escaping (_ push: Bool) -> Void) {
         self.store = store
-        self.catalog = SettingsCatalog(store: store, displays: displayManager, state: state, shortcutLabel: shortcutLabel, openPhone: openPhone)
+        self.catalog = SettingsCatalog(store: store, displays: displayManager, state: state, shortcutLabel: shortcutLabel, trackpadService: trackpadService, openPhone: openPhone)
     }
 
     /// `firstRun` starts the quick start tour once the window is closed.

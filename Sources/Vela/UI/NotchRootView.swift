@@ -871,6 +871,7 @@ struct NotchRootView: View {
             // The collapsed view unmounts while open, so its hover callbacks may never report an exit.
             isHoveringCollapsed = false
             isHoveringMusic = false
+            isHoveringKeySession = false
             if mode != .expandedHub { store.hubOpenedByHover = false; store.hubInteracted = false }
         }
         .onChange(of: store.isNowPlayingCardOpen) { _, open in
@@ -928,6 +929,10 @@ struct NotchRootView: View {
         isHoveringMusic = hovering && !store.isHoverParked
     }
 
+    private func setKeySessionHover(_ hovering: Bool) {
+        isHoveringKeySession = hovering && !store.isHoverParked
+    }
+
     private func runHoverIntent() async {
         let key = hoverTaskKey
         if key != 1 || store.hoverAction != .peek {
@@ -938,7 +943,7 @@ struct NotchRootView: View {
             switch store.hoverAction {
             case .expand:
                 try? await Task.sleep(for: .seconds(HoverIntent.expandDelay))
-                guard !Task.isCancelled, canHoverExpand, !showsNowPlayingCard else { return }
+                guard !Task.isCancelled, canHoverExpand, !showsNowPlayingCard, !ShareShelfModel.shared.isOpen else { return }
                 hoverExpand()
             case .peek:
                 try? await Task.sleep(for: .milliseconds(350))
@@ -954,6 +959,16 @@ struct NotchRootView: View {
             ) else { return }
             store.nowPlayingOpenedByHover = true
             store.isNowPlayingCardOpen = true
+        case 3:
+            try? await Task.sleep(for: .seconds(HoverIntent.expandDelay))
+            guard !Task.isCancelled,
+                  store.hoverAction == .expand,
+                  store.displayMode == .collapsed && !store.isNotchHidden,
+                  !Self.isScreenLocked,
+                  NSEvent.pressedMouseButtons == 0,
+                  keyIndicator != nil,
+                  !ShareShelfModel.shared.isOpen else { return }
+            ShareShelfModel.shared.openKeySession(byHover: true)
         default:
             break
         }
@@ -1063,11 +1078,12 @@ struct NotchRootView: View {
                     }
                     .foregroundStyle(Color(hex: "#6EA8FF"))
                     .padding(.trailing, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     .contentShape(Rectangle())
-                    // Hover-to-expand waits, so the click can reach it.
-                    .onHover { isHoveringKeySession = $0 }
+                    // Entire right wing opens the LocalDrop Key card on hover; left/camera still opens the Hub.
+                    .onHover { setKeySessionHover($0) }
                     .onDisappear { isHoveringKeySession = false }
-                    .onTapGesture { ShareShelfModel.shared.openKeySession() }
+                    .onTapGesture { ShareShelfModel.shared.openKeySession(byHover: false) }
                     .velaA11y(label: "LocalDrop key session", hint: "Opens it", value: key.text, button: true, children: .ignore)
                 } else if store.isFocusTimerRunning {
                     HStack(spacing: 4) {
