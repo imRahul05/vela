@@ -7,6 +7,26 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.12] - 2026-12-31
+
+### Added
+- **Trackpad Control (`vela-trackpad`, opt-in plugin, `0%` CPU when off).** Hold a modifier key (`Right ⌥`, `Right ⌘`, `⌃⌥`, or `fn / Globe`) to turn your MacBook trackpad into a control pad with a live Liquid Glass HUD, then release (or press `Esc`) to return immediately to your normal trackpad:
+  - **Relative edge sliders:** Slide the left edge for **Display Brightness** and the right edge for **System Volume** — starts smoothly from the current level (no sudden jump to `0%`) with subtle trackpad haptics.
+  - **Top media bar & corner taps:** Tap the top edge for **Previous**, **Play/Pause**, and **Next**; tap bottom-left for **Mute** and bottom-right for **Toggle Vela Hub**.
+  - **Drawn shapes (`$1 Unistroke Recognizer`, 0 KB ML model):** Draw `O` for **Mission Control**, `V` for **Vela Hub**, `Z` for **Lock Screen**, `M` for **Mute**, or `>` for **Play/Pause** in the center of the trackpad.
+  - **Zero idle wakeups:** `MultitouchSupport` hardware streaming starts only while the trigger key is held and stops immediately on release.
+- **Auto-discovered Share Shelf connectors.** Automatically surfaces installed **WhatsApp**, **Telegram / Telegram Lite**, **Slack**, **Discord**, **Signal**, and **Microsoft Teams** with their native macOS app icons using a 3-tier handoff cascade (native Share Extension → direct `NSWorkspace.open` when the app's `CFBundleDocumentTypes` accepts the files → self-healing clipboard file handoff + app activation with a `⌘V` confirmation hint).
+
+### Changed
+- **Smart Mail / Gmail Share Shelf tile.** Resolves the Mac's real default `mailto:` handler via `NSWorkspace`: when Chrome (or another browser) is the default `mailto:` app, Vela shows **Gmail**, copies the dropped files to the clipboard, opens Gmail Compose, and shows `"Files copied — press ⌘V in Gmail to attach"`. Native clients (Apple Mail, Spark, Mimestream, Outlook, Thunderbird) continue to open natively.
+- **Scrollable Share Shelf connector strip.** When more than 6 share tiles are present, the top row scrolls horizontally so extra connectors never squash or clip.
+- **1-step Accessibility setup for Trackpad Control.** Turning on **Trackpad Control** in **Settings → Plugins** opens **Privacy & Security → Device Control and Data Access (Accessibility)** directly if permission isn't granted yet, and activates automatically once enabled.
+
+### Fixed
+- **LocalDrop pairing key hover in the collapsed notch.** Previously, hovering the right wing where the pairing key (`482-913`) or upload progress appears either did nothing or expanded the full Vela Hub. Hovering anywhere on the right wing now opens the **LocalDrop Key / QR / End Session** card directly (while hovering the left wing or camera still opens the Hub), stays open as you move down into the card, and auto-hides cleanly when you move away while keeping the pairing key active.
+- **Missing WhatsApp / Telegram tiles & silent Mail clicks.** Fixed Share Shelf tiles missing for apps that do not ship a macOS Share Extension (`WhatsApp.app`, `Telegram Lite.app`) and silent no-ops when clicking Mail while Chrome/Gmail is the default `mailto:` handler.
+- **Accessibility Settings deep-link.** Clicking **Allow…** or **Grant…** for Accessibility in Vela Settings now opens macOS `Privacy_Accessibility` directly instead of silently relying on a previously dismissed system prompt.
+
 ## [1.10.10] - Unreleased
 
 ### Added

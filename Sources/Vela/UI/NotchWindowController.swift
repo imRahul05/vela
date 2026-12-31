@@ -40,6 +40,7 @@ public final class NotchWindowController {
     private var hoverInteractionMonitor: Any?
     private var hoverCollapseTask: Task<Void, Never>?
     private var hoverCardCloseTask: Task<Void, Never>?
+    private var hoverKeyCardCloseTask: Task<Void, Never>?
     /// Drag-a-file-to-the-notch share shelf (opens on a file drag, idle otherwise).
     private var shareShelfController: ShareShelfController?
 
@@ -207,7 +208,7 @@ public final class NotchWindowController {
             let near = NSMouseInRect(NSEvent.mouseLocation, hotZone, false)
             defer { wasInHotZone = near }
             guard near || wasInHotZone || store.hubOpenedByHover || store.nowPlayingOpenedByHover
-                || ShareShelfModel.shared.isDragging else { return }
+                || ShareShelfModel.shared.isDragging || ShareShelfModel.shared.keyCardOpenedByHover else { return }
         }
         updateMouseTransparency()
         evaluateHoverAutoClose()
@@ -254,6 +255,26 @@ public final class NotchWindowController {
             }
         } else {
             hoverCardCloseTask?.cancel(); hoverCardCloseTask = nil
+        }
+
+        let shelf = ShareShelfModel.shared
+        let closeKeyCard = store.displayMode == .collapsed && shelf.isOpen && shelf.keyCardOpenedByHover && !inside && !held
+        if closeKeyCard {
+            if hoverKeyCardCloseTask == nil {
+                hoverKeyCardCloseTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(HoverIntent.collapseGrace))
+                    guard !Task.isCancelled, let self else { return }
+                    self.hoverKeyCardCloseTask = nil
+                    let shelf = ShareShelfModel.shared
+                    if shelf.isOpen, shelf.keyCardOpenedByHover,
+                       !self.isPointInteractive(NSEvent.mouseLocation),
+                       NSEvent.pressedMouseButtons == 0 {
+                        shelf.close()
+                    }
+                }
+            }
+        } else {
+            hoverKeyCardCloseTask?.cancel(); hoverKeyCardCloseTask = nil
         }
     }
 

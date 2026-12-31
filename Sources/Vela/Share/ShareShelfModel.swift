@@ -76,6 +76,8 @@ final class ShareShelfModel {
     // MARK: Visible state
 
     private(set) var screen: Screen = .closed
+    /// True when the Key / Sending card was opened by hovering the right notch wing (auto-hides when pointer leaves).
+    var keyCardOpenedByHover = false
     /// Files being dragged or dropped onto the shelf.
     private(set) var files: [URL] = []
     /// A file drag is in progress and the pointer reached the notch.
@@ -194,7 +196,9 @@ final class ShareShelfModel {
     private init() {
         localDrop = LocalDropEngine(server: ShareShelfLogic.resolvedServer(UserDefaults.standard.string(forKey: ShareShelfLogic.serverDefaultsKey)))
         localDrop.onEvent = { [weak self] event in self?.handle(event) }
-        sharing.onFinish = { [weak self] serviceName, ok in self?.systemShareFinished(serviceName: serviceName, ok: ok) }
+        sharing.onFinish = { [weak self] serviceName, ok, detail in
+            self?.systemShareFinished(serviceName: serviceName, ok: ok, detail: detail)
+        }
     }
 
     /// Called once at launch: honours "Always ready".
@@ -269,6 +273,7 @@ final class ShareShelfModel {
                 next = linkScreen
             }
         }
+        if next != .key && next != .sending { keyCardOpenedByHover = false }
         let wasOpen = screen != .closed
         if next != .closed, !wasOpen { prepareNotch?() }
         screen = next
@@ -304,12 +309,11 @@ final class ShareShelfModel {
         }
     }
 
-    private func systemShareFinished(serviceName: String, ok: Bool) {
-        // macOS reports when the share finished (AirDrop, Mail and Messages do; some apps never report).
-        showShelfResult(ShelfResult(ok: ok,
-                          title: ok ? "Shared with \(serviceName)" : "\(serviceName) didn't finish",
-                          detail: ok ? "" : "Nothing was sent."),
-                   autoClose: 3)
+    private func systemShareFinished(serviceName: String, ok: Bool, detail: String? = nil) {
+        // macOS reports when the share finished (AirDrop, Mail and Messages do; Tier 2/3 connectors supply a hint).
+        let title = ok ? (detail != nil ? "Opened \(serviceName)" : "Shared with \(serviceName)") : "\(serviceName) didn't finish"
+        let body = detail ?? (ok ? "" : "Nothing was sent.")
+        showShelfResult(ShelfResult(ok: ok, title: title, detail: body), autoClose: detail != nil ? 4 : 3)
     }
 
     // MARK: LocalDrop: sending
@@ -798,8 +802,10 @@ final class ShareShelfModel {
     }
 
     /// The key card with a session, or the progress of what is going out.
-    func openKeySession() {
+    func openKeySession(byHover: Bool = false) {
         guard hasKeySession, screen != .incoming else { return }
+        if byHover, isOpen { return }
+        keyCardOpenedByHover = byHover
         resultTask?.cancel()
         prepareNotch?()
         show(batch == nil ? .key : .sending)

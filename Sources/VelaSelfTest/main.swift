@@ -2253,6 +2253,72 @@ private func runShareShelfTests(check: (String, Bool) -> Void) {
           && ShareShelfLogic.keyIndicator(code: nil, progress: nil, reconnecting: false).text == "…")
     check("Share shelf: device initials",
           ShareShelfLogic.initials("Swift Falcon") == "SF" && ShareShelfLogic.initials("pixel") == "PI")
+    check("Share connectors: browser mailto handlers resolve to Gmail/Mail and native clients keep their name",
+          ShareShelfLogic.isBrowserBundleID("com.google.Chrome")
+          && ShareShelfLogic.isBrowserBundleID("com.apple.Safari")
+          && !ShareShelfLogic.isBrowserBundleID("com.apple.mail")
+          && ShareShelfLogic.mailTileTitle(defaultHandlerBundleID: "com.google.Chrome", appName: "Google Chrome") == "Gmail"
+          && ShareShelfLogic.mailTileTitle(defaultHandlerBundleID: "com.apple.mail", appName: "Mail") == "Mail"
+          && ShareShelfLogic.mailTileTitle(defaultHandlerBundleID: "com.readdle.SparkDesktop", appName: "Spark") == "Spark")
+    check("Share connectors: UTType matching accepts any file for public.data (Telegram Lite) and media-only for WhatsApp",
+          ShareShelfLogic.declaredContentTypesAccept(fileExtensions: ["zip", "pdf", "png"], declaredIdentifiers: ["public.data"])
+          && ShareShelfLogic.declaredContentTypesAccept(fileExtensions: ["png", "jpg"], declaredIdentifiers: ["public.image", "public.mp3"])
+          && !ShareShelfLogic.declaredContentTypesAccept(fileExtensions: ["zip"], declaredIdentifiers: ["public.image", "public.mp3"])
+          && !ShareShelfLogic.declaredContentTypesAccept(fileExtensions: [], declaredIdentifiers: ["public.data"])
+          && ShareShelfLogic.knownAppConnectors.contains { $0.id == "whatsapp" }
+          && ShareShelfLogic.knownAppConnectors.contains { $0.id == "telegram" })
+
+    // Trackpad Control plugin ($1 Unistroke Recognizer + physical trackpad zone classification)
+    let recognizer = UnistrokeRecognizer()
+    let circleStroke = (0...24).map { i -> UnistrokeRecognizer.Point in
+        let t = Double(i) / 24.0 * 2.0 * .pi
+        return UnistrokeRecognizer.Point(x: 0.5 + 0.3 * cos(t), y: 0.5 + 0.3 * sin(t))
+    }
+    let veeStroke = [
+        UnistrokeRecognizer.Point(x: 0.22, y: 0.80),
+        UnistrokeRecognizer.Point(x: 0.36, y: 0.48),
+        UnistrokeRecognizer.Point(x: 0.50, y: 0.18),
+        UnistrokeRecognizer.Point(x: 0.64, y: 0.48),
+        UnistrokeRecognizer.Point(x: 0.78, y: 0.80)
+    ] + [UnistrokeRecognizer.Point(x: 0.79, y: 0.81)]
+    let zeeStroke = [
+        UnistrokeRecognizer.Point(x: 0.2, y: 0.82),
+        UnistrokeRecognizer.Point(x: 0.5, y: 0.82),
+        UnistrokeRecognizer.Point(x: 0.8, y: 0.82),
+        UnistrokeRecognizer.Point(x: 0.5, y: 0.50),
+        UnistrokeRecognizer.Point(x: 0.2, y: 0.18),
+        UnistrokeRecognizer.Point(x: 0.8, y: 0.18)
+    ]
+    check("Trackpad unistroke: recognizes Circle, V, and Z shapes and rejects short taps",
+          recognizer.recognize(circleStroke)?.templateId == "circle"
+          && recognizer.recognize(veeStroke)?.templateId == "vee"
+          && recognizer.recognize(zeeStroke)?.templateId == "zee"
+          && recognizer.recognize([UnistrokeRecognizer.Point(x: 0.5, y: 0.5)]) == nil
+          && TrackpadControlLogic.action(forTemplateId: "circle") == .missionControl
+          && TrackpadControlLogic.action(forTemplateId: "vee") == .toggleVelaHub
+          && TrackpadControlLogic.action(forTemplateId: "zee") == .lockScreen)
+    check("Trackpad zones: classifies left brightness, right volume, top media buttons, bottom corners, and center draw",
+          {
+              if case .leftEdge(let b) = TrackpadControlLogic.classify(x: 0.05, y: 0.52), b > 0.4 && b < 0.6 { return true }
+              return false
+          }()
+          && {
+              if case .rightEdge(let v) = TrackpadControlLogic.classify(x: 0.94, y: 0.90), v > 0.95 { return true }
+              return false
+          }()
+          && TrackpadControlLogic.classify(x: 0.24, y: 0.90) == .topButton(.previous)
+          && TrackpadControlLogic.classify(x: 0.50, y: 0.90) == .topButton(.playPause)
+          && TrackpadControlLogic.classify(x: 0.76, y: 0.90) == .topButton(.next)
+          && TrackpadControlLogic.classify(x: 0.06, y: 0.05) == .bottomLeftCorner
+          && TrackpadControlLogic.classify(x: 0.94, y: 0.05) == .bottomRightCorner
+          && TrackpadControlLogic.classify(x: 0.50, y: 0.50) == .centerCanvas
+          && BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.trackpadPluginId })
+    check("Trackpad relative sliders: starting at 70% near bottom slides smoothly up/down without jumping to 0%",
+          abs(TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.20, currentY: 0.20) - 0.70) < 0.001
+          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.20, currentY: 0.35) > 0.85
+          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.80, currentY: 0.60) < 0.50
+          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.90, anchorY: 0.20, currentY: 0.80) == 1.0
+          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.10, anchorY: 0.80, currentY: 0.20) == 0.0)
 }
 
 // ===== Fixes from the 28 December review: one check per bug, each failed before its fix =====

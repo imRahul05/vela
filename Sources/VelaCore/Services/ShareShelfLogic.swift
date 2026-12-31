@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import UniformTypeIdentifiers
 
 /// Pure helpers for the notch share shelf and the on-demand LocalDrop engine.
 /// Kept free of AppKit/WebKit so `VelaSelfTest` can check them.
@@ -242,5 +243,108 @@ public enum ShareShelfLogic {
         let words = name.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" }).filter { !$0.isEmpty }
         if words.count >= 2 { return (String(words[0].prefix(1)) + String(words[1].prefix(1))).uppercased() }
         return String(name.prefix(2)).uppercased()
+    }
+
+    // MARK: Share Shelf App Connectors (WhatsApp, Telegram, Mail/Gmail, Slack, Discord, Signal, Teams)
+
+    public struct ShareConnectorDescriptor: Sendable, Equatable {
+        public let id: String
+        public let title: String
+        public let bundleIdentifiers: [String]
+        public let preferDirectOpen: Bool
+
+        public init(id: String, title: String, bundleIdentifiers: [String], preferDirectOpen: Bool) {
+            self.id = id
+            self.title = title
+            self.bundleIdentifiers = bundleIdentifiers
+            self.preferDirectOpen = preferDirectOpen
+        }
+    }
+
+    /// Ordered list of messaging connectors auto-discovered when installed on this Mac.
+    public static let knownAppConnectors: [ShareConnectorDescriptor] = [
+        ShareConnectorDescriptor(
+            id: "whatsapp",
+            title: "WhatsApp",
+            bundleIdentifiers: ["net.whatsapp.WhatsApp", "desktop.WhatsApp"],
+            preferDirectOpen: true
+        ),
+        ShareConnectorDescriptor(
+            id: "telegram",
+            title: "Telegram",
+            bundleIdentifiers: ["ru.keepcoder.Telegram", "org.telegram.desktop"],
+            preferDirectOpen: true
+        ),
+        ShareConnectorDescriptor(
+            id: "slack",
+            title: "Slack",
+            bundleIdentifiers: ["com.tinyspeck.slackmacgap"],
+            preferDirectOpen: false
+        ),
+        ShareConnectorDescriptor(
+            id: "discord",
+            title: "Discord",
+            bundleIdentifiers: ["com.hnc.Discord"],
+            preferDirectOpen: false
+        ),
+        ShareConnectorDescriptor(
+            id: "signal",
+            title: "Signal",
+            bundleIdentifiers: ["org.whispersystems.signal-desktop"],
+            preferDirectOpen: false
+        ),
+        ShareConnectorDescriptor(
+            id: "teams",
+            title: "Teams",
+            bundleIdentifiers: ["com.microsoft.teams2", "com.microsoft.teams"],
+            preferDirectOpen: false
+        )
+    ]
+
+    /// Bundle IDs of browsers that may be registered as the system `mailto:` handler (e.g. Gmail in Chrome).
+    public static let browserBundleIDs: Set<String> = [
+        "com.google.chrome",
+        "com.google.chrome.canary",
+        "com.apple.safari",
+        "company.thebrowser.browser",
+        "com.brave.browser",
+        "org.mozilla.firefox",
+        "com.microsoft.edgemac",
+        "com.operasoftware.opera",
+        "com.vivaldi.vivaldi",
+        "app.zen-browser.zen",
+        "com.kagi.kagimacos"
+    ]
+
+    public static let gmailComposeURL = URL(string: "https://mail.google.com/mail/?view=cm&fs=1")!
+
+    public static func isBrowserBundleID(_ bundleID: String?) -> Bool {
+        guard let normalized = bundleID?.lowercased(), !normalized.isEmpty else { return false }
+        return browserBundleIDs.contains(normalized)
+    }
+
+    /// Display label for the dynamic Mail tile based on the user's real default `mailto:` handler.
+    public static func mailTileTitle(defaultHandlerBundleID: String?, appName: String?) -> String {
+        guard let id = defaultHandlerBundleID?.lowercased(), !id.isEmpty else { return "Mail" }
+        if id == "com.apple.mail" { return "Mail" }
+        if isBrowserBundleID(id) {
+            return id.contains("chrome") ? "Gmail" : "Mail"
+        }
+        let trimmed = appName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "Mail" : trimmed
+    }
+
+    /// Checks whether every file extension conforms to at least one `LSItemContentTypes` UTI declared by an app.
+    public static func declaredContentTypesAccept(fileExtensions: [String], declaredIdentifiers: [String]) -> Bool {
+        guard !fileExtensions.isEmpty, !declaredIdentifiers.isEmpty else { return false }
+        let declaredTypes = declaredIdentifiers.compactMap { UTType($0) }
+        guard !declaredTypes.isEmpty else { return false }
+        if declaredTypes.contains(where: { $0 == .data || $0 == .item || $0 == .content }) {
+            return true
+        }
+        return fileExtensions.allSatisfy { ext in
+            guard !ext.isEmpty, let fileType = UTType(filenameExtension: ext) else { return false }
+            return declaredTypes.contains { fileType.conforms(to: $0) }
+        }
     }
 }

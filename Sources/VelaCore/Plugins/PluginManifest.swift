@@ -123,9 +123,10 @@ public enum BuiltInPluginTemplates {
     public static let statsPluginId = "vela-stats"
     public static let lensPluginId = "vela-lens"
     public static let eyeCarePluginId = "vela-eyecare"
+    public static let trackpadPluginId = "vela-trackpad"
 
     public static var allTemplates: [VelaPluginManifest] {
-        [lensManifest, dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, eyeCareManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest, statsManifest]
+        [lensManifest, trackpadManifest, dictationManifest, nowPlayingManifest, handoffManifest, focusManifest, eyeCareManifest, clipboardManifest, meetingsManifest, diarizationManifest, portsManifest, scratchpadManifest, gitManifest, cleanerManifest, phoneManifest, statsManifest]
     }
 
     public static func visibleTemplates(showExperimental: Bool, installedIds: Set<String> = []) -> [VelaPluginManifest] {
@@ -141,6 +142,17 @@ public enum BuiltInPluginTemplates {
         sourceURL: nil,
         cleanerRules: nil,
         summary: "Search screenshots, PDFs and projects in plain words"
+    )
+
+    public static let trackpadManifest = VelaPluginManifest(
+        id: trackpadPluginId,
+        name: "Trackpad Control",
+        version: "1.0.0",
+        description: "Hold a modifier key (default Right ⌥) to turn your MacBook trackpad into a control pad: slide edges for brightness & volume, tap top for media controls, corners for Mute/Vela, or draw shapes (O, V, Z, M, >). 0% CPU when off.",
+        sfSymbol: "rectangle.and.hand.point.up.left.filled",
+        sourceURL: nil,
+        cleanerRules: nil,
+        summary: "Hold a key to turn your trackpad into sliders and shapes"
     )
 
     public static let dictationManifest = VelaPluginManifest(
