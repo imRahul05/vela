@@ -295,6 +295,14 @@ struct SettingsCatalog {
                         state.revision += 1
                     }
                 ))
+                options.append(SettingsItem(
+                    "Already ticked in System Settings?",
+                    "Clears any stale permission from an older Vela build and opens Settings again",
+                    .button("Reset & ask again") {
+                        trackpadService.resetAndRequestAccessibility()
+                        state.revision += 1
+                    }
+                ))
             }
         }
         options.append(SettingsItem("Plugins folder", "", .button("Open folder…") { Task { open(folder: await store.pluginManager.directoryURL) } }))
@@ -310,12 +318,6 @@ struct SettingsCatalog {
                 await store.installPlugin(template)
                 if template.id == BuiltInPluginTemplates.diarizationPluginId, !store.isMeetingsPluginInstalled {
                     await store.installPlugin(BuiltInPluginTemplates.meetingsManifest)
-                }
-                if template.id == BuiltInPluginTemplates.trackpadPluginId {
-                    trackpadService.refreshAccessibility()
-                    if !trackpadService.accessibilityGranted {
-                        trackpadService.requestAccessibilityPermission()
-                    }
                 }
             }
         })))

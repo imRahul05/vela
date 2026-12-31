@@ -99,11 +99,18 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         self.trackpadService = trackpadService
         self.trackpadHUD = trackpadHUD
         trackpadService.onToggleVelaHub = { [weak store] in store?.toggleHub() }
-        trackpadService.onArmedChanged = { [weak trackpadHUD] armed in trackpadHUD?.syncVisibility(armed: armed) }
+        trackpadService.onArmedChanged = { [weak trackpadHUD] _ in trackpadHUD?.syncVisibility() }
+        trackpadService.onGuideVisibilityChanged = { [weak trackpadHUD] _ in trackpadHUD?.syncVisibility() }
+        var wasTrackpadInstalled = store.isTrackpadPluginInstalled
         let syncTrackpadPlugin: (Bool) -> Void = { [weak trackpadService] enabled in
             guard let trackpadService else { return }
+            let justEnabled = enabled && !wasTrackpadInstalled
+            wasTrackpadInstalled = enabled
             if enabled {
                 trackpadService.start()
+                if justEnabled && !trackpadService.accessibilityGranted {
+                    trackpadService.requestAccessibilityPermission()
+                }
             } else {
                 trackpadService.stop()
             }

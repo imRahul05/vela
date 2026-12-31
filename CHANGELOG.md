@@ -15,6 +15,7 @@ are built from the matching section of this file.
   - **Top media bar & corner taps:** Tap the top edge for **Previous**, **Play/Pause**, and **Next**; tap bottom-left for **Mute** and bottom-right for **Toggle Vela Hub**.
   - **Drawn shapes (`$1 Unistroke Recognizer`, 0 KB ML model):** Draw `O` for **Mission Control**, `V` for **Vela Hub**, `Z` for **Lock Screen**, `M` for **Mute**, or `>` for **Play/Pause** in the center of the trackpad.
   - **Zero idle wakeups:** `MultitouchSupport` hardware streaming starts only while the trigger key is held and stops immediately on release.
+  - **Guided Accessibility setup:** Turning on **Trackpad Control** from either **Settings → Plugins** or the **Notch `+` drawer** checks Accessibility, opens **Privacy & Security → Device Control and Data Access (Accessibility)** directly if missing, shows a 2-step Liquid Glass setup guide that auto-dismisses on grant, and includes a 1-click **Already ticked? Reset** option for stale older-build grants.
 - **Auto-discovered Share Shelf connectors.** Automatically surfaces installed **WhatsApp**, **Telegram / Telegram Lite**, **Slack**, **Discord**, **Signal**, and **Microsoft Teams** with their native macOS app icons using a 3-tier handoff cascade (native Share Extension → direct `NSWorkspace.open` when the app's `CFBundleDocumentTypes` accepts the files → self-healing clipboard file handoff + app activation with a `⌘V` confirmation hint).
 
 ### Changed
