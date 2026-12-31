@@ -110,6 +110,8 @@ final class TrackpadControlService {
     private(set) var isRunning = false
     private(set) var isArmed = false
     private(set) var accessibilityGranted = AXIsProcessTrusted()
+    private(set) var isShowingPermissionGuide = false
+    private(set) var permissionJustGranted = false
 
     // Live HUD state
     private(set) var brightnessLevel: Double = 0.7
@@ -137,6 +139,7 @@ final class TrackpadControlService {
 
     @ObservationIgnored var onToggleVelaHub: (() -> Void)?
     @ObservationIgnored var onArmedChanged: ((Bool) -> Void)?
+    @ObservationIgnored var onGuideVisibilityChanged: ((Bool) -> Void)?
 
     @ObservationIgnored private let recognizer = UnistrokeRecognizer()
     @ObservationIgnored private var eventTap: CFMachPort?
@@ -199,6 +202,7 @@ final class TrackpadControlService {
         desiredEnabled = false
         permissionPollTask?.cancel()
         permissionPollTask = nil
+        dismissPermissionGuide()
         disarm()
         unloadMultitouch()
         removeEventTap()
@@ -217,12 +221,43 @@ final class TrackpadControlService {
         let key = "AXTrustedCheckOptionPrompt" as CFString
         let opts = [key: kCFBooleanTrue!] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
+        refreshAccessibility()
+        if !accessibilityGranted {
+            permissionJustGranted = false
+            isShowingPermissionGuide = true
+            onGuideVisibilityChanged?(true)
+            openAccessibilitySettings()
+            if desiredEnabled {
+                beginWaitingForAccessibility()
+            }
+        }
+    }
+
+    func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
-        refreshAccessibility()
-        if !accessibilityGranted && desiredEnabled {
-            beginWaitingForAccessibility()
+    }
+
+    func dismissPermissionGuide() {
+        guard isShowingPermissionGuide || permissionJustGranted else { return }
+        isShowingPermissionGuide = false
+        permissionJustGranted = false
+        onGuideVisibilityChanged?(false)
+    }
+
+    /// Clears a stale older-build TCC Accessibility entry for Vela and re-opens System Settings.
+    func resetAndRequestAccessibility() {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.local.vela"
+        Task.detached {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            proc.arguments = ["reset", "Accessibility", bundleID]
+            try? proc.run()
+            proc.waitUntilExit()
+            await MainActor.run { [weak self] in
+                self?.requestAccessibilityPermission()
+            }
         }
     }
 
@@ -231,13 +266,18 @@ final class TrackpadControlService {
     private func beginWaitingForAccessibility() {
         guard permissionPollTask == nil else { return }
         permissionPollTask = Task { @MainActor [weak self] in
-            for _ in 0..<60 {
+            for _ in 0..<80 {
                 try? await Task.sleep(for: .seconds(1.5))
                 guard !Task.isCancelled, let self, self.desiredEnabled, !self.isRunning else { break }
                 if AXIsProcessTrusted() {
                     self.accessibilityGranted = true
                     self.permissionPollTask = nil
                     self.start()
+                    if self.isShowingPermissionGuide {
+                        self.permissionJustGranted = true
+                        try? await Task.sleep(for: .seconds(2.5))
+                        self.dismissPermissionGuide()
+                    }
                     return
                 }
             }

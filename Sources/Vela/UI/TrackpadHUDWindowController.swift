@@ -13,19 +13,22 @@ final class TrackpadHUDWindowController {
         self.service = service
     }
 
-    func syncVisibility(armed: Bool) {
-        guard service.hudEnabled else {
+    func syncVisibility() {
+        let showGuide = service.isShowingPermissionGuide
+        let showHUD = service.isArmed && service.hudEnabled
+        if showGuide || showHUD {
+            show(interactive: showGuide && !showHUD)
+        } else {
             hide()
-            return
         }
-        if armed { show() } else { hide() }
     }
 
-    private func show() {
+    private func show(interactive: Bool) {
         let p = ensurePanel()
+        p.ignoresMouseEvents = !interactive
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let vf = screen.visibleFrame
-            let size = NSSize(width: 344, height: 232)
+            let size = interactive ? NSSize(width: 392, height: 176) : NSSize(width: 344, height: 232)
             let origin = NSPoint(x: vf.midX - size.width / 2, y: vf.minY + 34)
             p.setFrame(NSRect(origin: origin, size: size), display: true)
         }
@@ -63,6 +66,14 @@ private struct TrackpadHUDView: View {
     let service: TrackpadControlService
 
     var body: some View {
+        if service.isShowingPermissionGuide && !service.isArmed {
+            TrackpadPermissionGuideView(service: service)
+        } else {
+            trackpadControlHUD
+        }
+    }
+
+    @ViewBuilder private var trackpadControlHUD: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         VStack(spacing: 8) {
             ZStack {
@@ -229,5 +240,83 @@ private struct TrackpadHUDView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .background(lit ? Color(hex: "#4AA8FF").opacity(0.34) : Color.white.opacity(0.05), in: Capsule())
+    }
+}
+
+private struct TrackpadPermissionGuideView: View {
+    let service: TrackpadControlService
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: service.permissionJustGranted ? "checkmark.circle.fill" : "hand.point.up.left.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(service.permissionJustGranted ? Color(hex: "#30D158") : Color(hex: "#4AA8FF"))
+                Text(service.permissionJustGranted ? "Trackpad Control Ready" : "Enable Trackpad Control")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    service.dismissPermissionGuide()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 22, height: 22)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if service.permissionJustGranted {
+                Text("Permission granted. Hold \(service.triggerKey.displayName) anywhere to slide Brightness/Volume, tap media controls, or draw shapes.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.84))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("1. In System Settings → Privacy & Security → Device Control and Data Access (Accessibility), turn on Vela.")
+                    Text("2. Return here — Vela activates automatically. Hold \(service.triggerKey.displayName) to use your trackpad.")
+                }
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.78))
+                .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    Button {
+                        service.openAccessibilitySettings()
+                    } label: {
+                        Text("Open Settings")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Color(hex: "#2D72FE"), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        service.resetAndRequestAccessibility()
+                    } label: {
+                        Text("Already ticked? Reset")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+                    ProgressView().controlSize(.mini)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 392, height: 176, alignment: .topLeading)
+        .glassEffect(.regular.tint(Color.black.opacity(0.68)), in: shape)
+        .clipShape(shape)
+        .environment(\.colorScheme, .dark)
     }
 }
