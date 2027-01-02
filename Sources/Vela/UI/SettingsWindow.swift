@@ -98,6 +98,7 @@ final class SettingsState {
     var scene: NotchScene?
     /// Bumped to re-read things that aren't observable (macOS permissions, the speaker model file).
     var revision = 0
+    var showingTrackpadGestures = false
 
     func open(_ page: SettingsPage) {
         self.page = page
@@ -275,15 +276,23 @@ struct SettingsCatalog {
             ))
             options.append(SettingsItem(
                 "Show Trackpad HUD",
-                "Displays live edge sliders, buttons and drawn strokes while the key is held",
+                "Displays live edge sliders, media tiles and drawn strokes while the key is held",
                 .toggle(tp.hudEnabled, default: true)
+            ))
+            let enabledCount = trackpadService.gestureBindings.filter(\.isEnabled).count
+            options.append(SettingsItem(
+                "Trackpad gestures",
+                "\(enabledCount) active · Rebind defaults or draw custom shapes for apps, URLs & shortcuts",
+                .button("Manage…") {
+                    state.showingTrackpadGestures = true
+                }
             ))
             trackpadService.refreshAccessibility()
             if trackpadService.accessibilityGranted {
                 if !trackpadService.isRunning { trackpadService.start() }
                 options.append(SettingsItem(
                     "Trackpad Accessibility",
-                    TrackpadControlLogic.builtInGestureSummary,
+                    "Hold \(trackpadService.triggerKey.displayName) anywhere to use your trackpad",
                     .status("Allowed", ok: true)
                 ))
             } else {
@@ -573,6 +582,9 @@ struct SettingsView: View {
         .ignoresSafeArea()
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+        .sheet(isPresented: $state.showingTrackpadGestures) {
+            TrackpadGesturesSheet(service: catalog.trackpadService)
+        }
     }
 
     private var sidebar: some View {

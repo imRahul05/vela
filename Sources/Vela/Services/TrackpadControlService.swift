@@ -118,11 +118,16 @@ final class TrackpadControlService {
     private(set) var volumeLevel: Double = 0.5
     private(set) var isMuted: Bool = false
     private(set) var highlightedTopButton: TrackpadControlLogic.TopButton?
-    private(set) var highlightedCorner: String?
     private(set) var activeSlider: String? // "brightness" | "volume"
+    private(set) var sliderOvershoot: Double = 0
     private(set) var strokePoints: [CGPoint] = []
     private(set) var liveFingerPoint: CGPoint?
     private(set) var feedbackMessage: String?
+    private(set) var feedbackSymbol: String?
+    private(set) var feedbackAppPath: String?
+    private(set) var missShakeCounter: Int = 0
+    private(set) var showGhostHints: Bool = false
+    private(set) var gestureBindings: [TrackpadControlLogic.GestureBinding] = []
 
     var triggerKey: TrackpadControlLogic.TriggerKey {
         didSet {
@@ -138,10 +143,11 @@ final class TrackpadControlService {
     }
 
     @ObservationIgnored var onToggleVelaHub: (() -> Void)?
+    @ObservationIgnored var onToggleDictation: (() -> Void)?
     @ObservationIgnored var onArmedChanged: ((Bool) -> Void)?
     @ObservationIgnored var onGuideVisibilityChanged: ((Bool) -> Void)?
 
-    @ObservationIgnored private let recognizer = UnistrokeRecognizer()
+    @ObservationIgnored private var recognizer = UnistrokeRecognizer()
     @ObservationIgnored private var eventTap: CFMachPort?
     @ObservationIgnored private var runLoopSource: CFRunLoopSource?
     @ObservationIgnored private var mtHandle: UnsafeMutableRawPointer?
@@ -155,6 +161,7 @@ final class TrackpadControlService {
     @ObservationIgnored private var lockedMode: TouchMode = .none
     @ObservationIgnored private var rawStroke: [UnistrokeRecognizer.Point] = []
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
+    @ObservationIgnored private var ghostHintTask: Task<Void, Never>?
     @ObservationIgnored private var lastSliderHapticStep: Int = -1
     @ObservationIgnored private var sliderAnchorY: Double = 0
     @ObservationIgnored private var sliderStartLevel: Double = 0
@@ -166,8 +173,6 @@ final class TrackpadControlService {
         case brightness
         case volume
         case topButton(TrackpadControlLogic.TopButton)
-        case bottomLeft
-        case bottomRight
         case draw
     }
 
@@ -177,8 +182,37 @@ final class TrackpadControlService {
         self.triggerKey = savedKey
         TrackpadTouchBridge.shared.setTriggerKey(savedKey)
         self.hudEnabled = UserDefaults.standard.object(forKey: TrackpadControlLogic.hudEnabledDefaultsKey) as? Bool ?? true
+        let loaded = TrackpadControlLogic.loadGestureBindings()
+        self.gestureBindings = loaded
+        self.recognizer = TrackpadControlLogic.buildRecognizer(for: loaded)
         loadDisplayServices()
         refreshSystemLevels()
+    }
+
+    // MARK: - Configurable Gesture Management
+
+    func updateGestureBinding(_ binding: TrackpadControlLogic.GestureBinding) {
+        if let idx = gestureBindings.firstIndex(where: { $0.id == binding.id }) {
+            gestureBindings[idx] = binding
+        } else {
+            gestureBindings.append(binding)
+        }
+        persistBindings()
+    }
+
+    func removeGestureBinding(id: String) {
+        gestureBindings.removeAll { $0.id == id && !$0.isBuiltIn }
+        persistBindings()
+    }
+
+    func resetDefaultGestureBindings() {
+        gestureBindings = TrackpadControlLogic.defaultGestureBindings
+        persistBindings()
+    }
+
+    private func persistBindings() {
+        TrackpadControlLogic.saveGestureBindings(gestureBindings)
+        recognizer = TrackpadControlLogic.buildRecognizer(for: gestureBindings)
     }
 
     // MARK: - Lifecycle (0% CPU when uninstalled)
@@ -292,6 +326,10 @@ final class TrackpadControlService {
         refreshSystemLevels()
         isArmed = true
         feedbackMessage = nil
+        feedbackSymbol = nil
+        feedbackAppPath = nil
+        sliderOvershoot = 0
+        showGhostHints = false
         strokePoints = []
         rawStroke = []
         liveFingerPoint = nil
@@ -299,23 +337,37 @@ final class TrackpadControlService {
         activeTouchID = nil
         TrackpadTouchBridge.shared.setArmed(true)
         startMultitouchStream()
+        scheduleGhostHints()
         onArmedChanged?(true)
     }
 
     private func disarm() {
         guard isArmed else { return }
+        ghostHintTask?.cancel()
+        ghostHintTask = nil
         isArmed = false
+        showGhostHints = false
         TrackpadTouchBridge.shared.setArmed(false)
         stopMultitouchStream()
         activeTouchID = nil
         lockedMode = .none
         highlightedTopButton = nil
-        highlightedCorner = nil
         activeSlider = nil
+        sliderOvershoot = 0
         liveFingerPoint = nil
         strokePoints = []
         rawStroke = []
         onArmedChanged?(false)
+    }
+
+    private func scheduleGhostHints() {
+        ghostHintTask?.cancel()
+        showGhostHints = false
+        ghostHintTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(950))
+            guard !Task.isCancelled, let self, self.isArmed, self.activeTouchID == nil else { return }
+            self.showGhostHints = true
+        }
     }
 
     // MARK: - CGEventTap (freezes cursor only while trigger key is held)
@@ -495,9 +547,12 @@ final class TrackpadControlService {
         let isLifting = state >= 5 || state == 0
 
         if activeTouchID == nil && !isLifting {
+            ghostHintTask?.cancel()
+            showGhostHints = false
             activeTouchID = id
             let zone = TrackpadControlLogic.classify(x: x, y: y)
             lastSliderHapticStep = -1
+            sliderOvershoot = 0
             switch zone {
             case .leftEdge:
                 lockedMode = .brightness
@@ -509,19 +564,11 @@ final class TrackpadControlService {
                 lockedMode = .volume
                 activeSlider = "volume"
                 sliderAnchorY = y
-                sliderStartLevel = volumeLevel
-                lastSliderHapticStep = Int((volumeLevel * 16).rounded())
+                sliderStartLevel = isMuted ? 0 : volumeLevel
+                lastSliderHapticStep = Int((sliderStartLevel * 16).rounded())
             case .topButton(let btn):
                 lockedMode = .topButton(btn)
                 highlightedTopButton = btn
-                VelaHaptics.tabSwitch()
-            case .bottomLeftCorner:
-                lockedMode = .bottomLeft
-                highlightedCorner = "mute"
-                VelaHaptics.tabSwitch()
-            case .bottomRightCorner:
-                lockedMode = .bottomRight
-                highlightedCorner = "hub"
                 VelaHaptics.tabSwitch()
             case .centerCanvas:
                 lockedMode = .draw
@@ -542,26 +589,28 @@ final class TrackpadControlService {
         liveFingerPoint = CGPoint(x: x, y: y)
         switch lockedMode {
         case .brightness:
-            let level = TrackpadControlLogic.relativeSliderLevel(
+            let s = TrackpadControlLogic.relativeSliderState(
                 startLevel: sliderStartLevel,
                 anchorY: sliderAnchorY,
                 currentY: y
             )
-            applyBrightness(level)
+            sliderOvershoot = s.overshoot
+            applyBrightness(s.clamped)
         case .volume:
-            let level = TrackpadControlLogic.relativeSliderLevel(
+            let s = TrackpadControlLogic.relativeSliderState(
                 startLevel: sliderStartLevel,
                 anchorY: sliderAnchorY,
                 currentY: y
             )
-            applyVolume(level)
+            sliderOvershoot = s.overshoot
+            applyVolume(s.clamped)
         case .draw:
             let pt = UnistrokeRecognizer.Point(x: x, y: y)
             if let last = rawStroke.last, hypot(pt.x - last.x, pt.y - last.y) >= 0.008 {
                 rawStroke.append(pt)
                 strokePoints.append(CGPoint(x: x, y: y))
             }
-        case .topButton, .bottomLeft, .bottomRight, .none:
+        case .topButton, .none:
             break
         }
     }
@@ -571,8 +620,8 @@ final class TrackpadControlService {
         activeTouchID = nil
         lockedMode = .none
         activeSlider = nil
+        sliderOvershoot = 0
         highlightedTopButton = nil
-        highlightedCorner = nil
         liveFingerPoint = nil
 
         switch mode {
@@ -582,33 +631,60 @@ final class TrackpadControlService {
             case .playPause: execute(.playPause)
             case .next: execute(.nextTrack)
             }
-        case .bottomLeft:
-            execute(.muteAudio)
-        case .bottomRight:
-            execute(.toggleVelaHub)
         case .draw:
             if let match = recognizer.recognize(rawStroke),
-               let action = TrackpadControlLogic.action(forTemplateId: match.templateId) {
-                execute(action, matchedShape: match.name)
+               let binding = gestureBindings.first(where: { $0.id == match.templateId && $0.isEnabled }) {
+                execute(target: binding.target, matchedName: binding.symbolLabel)
             } else if rawStroke.count >= 6 {
-                showFeedback("No match")
+                missShakeCounter &+= 1
+                showFeedback("No match", symbol: "xmark", appPath: nil)
             }
             rawStroke = []
             Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .milliseconds(260))
                 self?.strokePoints = []
             }
         case .brightness, .volume, .none:
             break
         }
+        if isArmed {
+            scheduleGhostHints()
+        }
     }
 
-    // MARK: - macOS System Actions
+    // MARK: - macOS System & Custom Gesture Actions
+
+    private func execute(target: TrackpadControlLogic.GestureTarget, matchedName: String? = nil) {
+        switch target {
+        case .system(let action):
+            execute(action, matchedShape: matchedName)
+        case .openApp(let path, let name):
+            VelaHaptics.expandCollapse()
+            showFeedback(name, symbol: nil, appPath: path)
+            let url = URL(fileURLWithPath: path)
+            disarm()
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        case .openURL(let raw):
+            guard let url = TrackpadControlLogic.normalizedURL(from: raw) else { return }
+            VelaHaptics.expandCollapse()
+            showFeedback(target.displayTitle, symbol: "globe", appPath: nil)
+            disarm()
+            NSWorkspace.shared.open(url)
+        case .keyCombo(let keyCode, let modifiers, let label):
+            VelaHaptics.expandCollapse()
+            showFeedback(label, symbol: "command", appPath: nil)
+            disarm()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(45))
+                Self.postKeyCombo(keyCode: keyCode, modifiers: modifiers)
+            }
+        }
+    }
 
     private func execute(_ action: TrackpadControlLogic.Action, matchedShape: String? = nil) {
         VelaHaptics.expandCollapse()
-        let label = matchedShape.map { "\($0) → \(action.title)" } ?? action.title
-        showFeedback(label)
+        let label = matchedShape.map { "\($0) · \(action.title)" } ?? action.title
+        showFeedback(label, symbol: action.sfSymbol, appPath: nil)
 
         switch action {
         case .playPause:
@@ -625,19 +701,41 @@ final class TrackpadControlService {
         case .toggleVelaHub:
             disarm()
             onToggleVelaHub?()
+        case .startDictation:
+            disarm()
+            onToggleDictation?()
         case .lockScreen:
             disarm()
             lockScreenImmediately()
         }
     }
 
-    private func showFeedback(_ text: String) {
+    private func showFeedback(_ text: String, symbol: String?, appPath: String?) {
         feedbackMessage = text
+        feedbackSymbol = symbol
+        feedbackAppPath = appPath
         feedbackClearTask?.cancel()
         feedbackClearTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1.2))
-            if !Task.isCancelled { self?.feedbackMessage = nil }
+            if !Task.isCancelled {
+                self?.feedbackMessage = nil
+                self?.feedbackSymbol = nil
+                self?.feedbackAppPath = nil
+            }
         }
+    }
+
+    private static func postKeyCombo(keyCode: UInt16, modifiers: UInt64) {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: false) else {
+            return
+        }
+        let flags = CGEventFlags(rawValue: modifiers)
+        down.flags = flags
+        up.flags = flags
+        down.post(tap: .cgAnnotatedSessionEventTap)
+        up.post(tap: .cgAnnotatedSessionEventTap)
     }
 
     // MARK: - Brightness (DisplayServices.framework)
@@ -653,11 +751,34 @@ final class TrackpadControlService {
         }
     }
 
+    private func brightnessTargetDisplayID() -> CGDirectDisplayID? {
+        guard let getB = getBrightnessFn else { return nil }
+        var probe: Float = 0
+        let main = CGMainDisplayID()
+        if getB(main, &probe) == 0 {
+            return main
+        }
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetOnlineDisplayList(16, &ids, &count) == .success else { return nil }
+        let online = ids.prefix(Int(count))
+        if let builtin = online.first(where: { CGDisplayIsBuiltin($0) != 0 && getB($0, &probe) == 0 }) {
+            return builtin
+        }
+        return online.first(where: { getB($0, &probe) == 0 })
+    }
+
     private func applyBrightness(_ level: Double) {
         let clamped = Float(min(1, max(0, level)))
         brightnessLevel = Double(clamped)
-        _ = setBrightnessFn?(CGMainDisplayID(), clamped)
         let step = Int((Double(clamped) * 16).rounded())
+        if let displayID = brightnessTargetDisplayID(), let setB = setBrightnessFn {
+            _ = setB(displayID, clamped)
+        } else if lastSliderHapticStep >= 0, step != lastSliderHapticStep {
+            // Fallback for external-only setups where DisplayServices isn't supported
+            let key = step > lastSliderHapticStep ? 2 : 3 // NX_KEYTYPE_BRIGHTNESS_UP / DOWN
+            postMediaKey(key)
+        }
         if step != lastSliderHapticStep {
             lastSliderHapticStep = step
             VelaHaptics.tabSwitch()
@@ -680,7 +801,7 @@ final class TrackpadControlService {
 
     private func refreshSystemLevels() {
         var b: Float = Float(brightnessLevel)
-        if let getB = getBrightnessFn, getB(CGMainDisplayID(), &b) == 0 {
+        if let displayID = brightnessTargetDisplayID(), let getB = getBrightnessFn, getB(displayID, &b) == 0 {
             brightnessLevel = Double(min(1, max(0, b)))
         }
         let dev = defaultOutputDevice()

@@ -2297,28 +2297,46 @@ private func runShareShelfTests(check: (String, Bool) -> Void) {
           && TrackpadControlLogic.action(forTemplateId: "circle") == .missionControl
           && TrackpadControlLogic.action(forTemplateId: "vee") == .toggleVelaHub
           && TrackpadControlLogic.action(forTemplateId: "zee") == .lockScreen)
-    check("Trackpad zones: classifies left brightness, right volume, top media buttons, bottom corners, and center draw",
-          {
-              if case .leftEdge(let b) = TrackpadControlLogic.classify(x: 0.05, y: 0.52), b > 0.4 && b < 0.6 { return true }
-              return false
-          }()
-          && {
-              if case .rightEdge(let v) = TrackpadControlLogic.classify(x: 0.94, y: 0.90), v > 0.95 { return true }
-              return false
-          }()
-          && TrackpadControlLogic.classify(x: 0.24, y: 0.90) == .topButton(.previous)
-          && TrackpadControlLogic.classify(x: 0.50, y: 0.90) == .topButton(.playPause)
-          && TrackpadControlLogic.classify(x: 0.76, y: 0.90) == .topButton(.next)
-          && TrackpadControlLogic.classify(x: 0.06, y: 0.05) == .bottomLeftCorner
-          && TrackpadControlLogic.classify(x: 0.94, y: 0.05) == .bottomRightCorner
-          && TrackpadControlLogic.classify(x: 0.50, y: 0.50) == .centerCanvas
-          && BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.trackpadPluginId })
-    check("Trackpad relative sliders: starting at 70% near bottom slides smoothly up/down without jumping to 0%",
-          abs(TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.20, currentY: 0.20) - 0.70) < 0.001
-          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.20, currentY: 0.35) > 0.85
-          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.80, currentY: 0.60) < 0.50
-          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.90, anchorY: 0.20, currentY: 0.80) == 1.0
-          && TrackpadControlLogic.relativeSliderLevel(startLevel: 0.10, anchorY: 0.80, currentY: 0.20) == 0.0)
+    let leftMidOK: Bool = if case .leftEdge(let b) = TrackpadControlLogic.classify(x: 0.05, y: 0.39) { b > 0.45 && b < 0.55 } else { false }
+    let rightTopOK: Bool = if case .rightEdge(let v) = TrackpadControlLogic.classify(x: 0.94, y: 0.74) { v > 0.90 } else { false }
+    let leftBotOK: Bool = if case .leftEdge(let b) = TrackpadControlLogic.classify(x: 0.06, y: 0.05) { b < 0.1 } else { false }
+    let rightBotOK: Bool = if case .rightEdge(let v) = TrackpadControlLogic.classify(x: 0.94, y: 0.05) { v < 0.1 } else { false }
+    let topBtnsOK = TrackpadControlLogic.classify(x: 0.10, y: 0.90) == .topButton(.previous)
+        && TrackpadControlLogic.classify(x: 0.50, y: 0.90) == .topButton(.playPause)
+        && TrackpadControlLogic.classify(x: 0.90, y: 0.90) == .topButton(.next)
+    let centerAndTemplateOK = TrackpadControlLogic.classify(x: 0.50, y: 0.50) == .centerCanvas
+        && BuiltInPluginTemplates.allTemplates.contains { $0.id == BuiltInPluginTemplates.trackpadPluginId }
+    check("Trackpad zones: classifies full-height left brightness, right volume, top media tiles, and center draw",
+          leftMidOK && rightTopOK && leftBotOK && rightBotOK && topBtnsOK && centerAndTemplateOK)
+
+    let sliderStillOK = abs(TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.20, currentY: 0.20) - 0.70) < 0.001
+    let sliderUpOK = TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.20, currentY: 0.35) > 0.85
+    let sliderDownOK = TrackpadControlLogic.relativeSliderLevel(startLevel: 0.70, anchorY: 0.80, currentY: 0.60) < 0.50
+    let overHigh = TrackpadControlLogic.relativeSliderState(startLevel: 0.90, anchorY: 0.20, currentY: 0.80)
+    let overLow = TrackpadControlLogic.relativeSliderState(startLevel: 0.10, anchorY: 0.80, currentY: 0.20)
+    check("Trackpad relative sliders: smooth delta + rubber-band overshoot bounds",
+          sliderStillOK && sliderUpOK && sliderDownOK
+          && overHigh.clamped == 1.0 && overHigh.overshoot > 0
+          && overLow.clamped == 0.0 && overLow.overshoot < 0)
+
+    let customLStroke: [UnistrokeRecognizer.Point] = [
+        .init(x: 0.25, y: 0.85), .init(x: 0.25, y: 0.60), .init(x: 0.25, y: 0.35),
+        .init(x: 0.25, y: 0.15), .init(x: 0.55, y: 0.15), .init(x: 0.80, y: 0.15)
+    ]
+    let customBinding = TrackpadControlLogic.GestureBinding(
+        id: "custom-l",
+        symbolLabel: "L",
+        name: "GitHub",
+        target: .openURL("github.com"),
+        isEnabled: true,
+        isBuiltIn: false,
+        customPoints: customLStroke
+    )
+    let customRecognizer = TrackpadControlLogic.buildRecognizer(for: TrackpadControlLogic.defaultGestureBindings + [customBinding])
+    check("Trackpad custom gestures: recognizer matches user-recorded shapes and normalizes URLs",
+          customRecognizer.recognize(customLStroke)?.templateId == "custom-l"
+          && TrackpadControlLogic.normalizedURL(from: "github.com")?.absoluteString == "https://github.com"
+          && customBinding.previewPoints.count == customLStroke.count)
 }
 
 // ===== Fixes from the 28 December review: one check per bug, each failed before its fix =====

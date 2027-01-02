@@ -80,6 +80,21 @@ struct DictationTopBar: View {
                     }
                     .buttonStyle(.plain)
                     .help("Cancel dictation")
+                } else if case .inserted(_, true) = store.dictationPhase, !store.lastDictatedText.isEmpty {
+                    Button {
+                        store.copyLastDictatedText()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("Copy")
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(.white.opacity(0.85))
+                        .capsuleChip(Color.white.opacity(0.12), h: 7.5, v: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy dictated text to clipboard")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
