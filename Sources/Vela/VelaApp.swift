@@ -95,10 +95,11 @@ final class VelaAppDelegate: NSObject, NSApplicationDelegate {
         syncLensHotKeys(store.isLensPluginInstalled)
 
         let trackpadService = TrackpadControlService()
-        let trackpadHUD = TrackpadHUDWindowController(service: trackpadService)
+        let trackpadHUD = TrackpadHUDWindowController(service: trackpadService, store: store)
         self.trackpadService = trackpadService
         self.trackpadHUD = trackpadHUD
         trackpadService.onToggleVelaHub = { [weak store] in store?.toggleHub() }
+        trackpadService.onToggleDictation = { [weak store] in store?.toggleUniversalDictation() }
         trackpadService.onArmedChanged = { [weak trackpadHUD] _ in trackpadHUD?.syncVisibility() }
         trackpadService.onGuideVisibilityChanged = { [weak trackpadHUD] _ in trackpadHUD?.syncVisibility() }
         var wasTrackpadInstalled = store.isTrackpadPluginInstalled

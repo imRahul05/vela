@@ -7,6 +7,22 @@ All notable changes to Vela are documented here. The format follows
 Every release's notes on the [Releases page](https://github.com/imRahul05/vela/releases)
 are built from the matching section of this file.
 
+## [1.10.13] - 2027-01-02
+
+### Added
+- **Configurable & custom Trackpad gestures.** Open **Settings → Plugins → Trackpad gestures → Manage…** to toggle or rebind the 5 default shapes (`O`, `V`, `Z`, `M`, `>`), or click **+ Add Gesture** to draw your own single-stroke shape and map it to **Open App**, **System Action** (including **Voice Dictation**), **Open URL**, or a **Keyboard Shortcut**. Includes mini vector thumbnails and zero ML model overhead (`$1 Unistroke Recognizer`).
+- **Dictation quick-copy safety button.** The `"Typed"` notch confirmation pill now includes a **Copy** button backed by `lastDictatedText` so dictated text can always be re-copied on demand.
+
+### Changed
+- **Redesigned bento Trackpad Control HUD.** Replaced the compact overlay with a clean 1:1 physical trackpad bento layout in native Liquid Glass:
+  - **Concentric bento grid:** Full-width top media row (`Previous`, live `Play`/`Pause` synced with `NowPlaying`, `Next`), full-height Control Center–style left **Brightness** and right **Volume** slider bars, and an uncluttered center gesture canvas.
+  - **Fluid animations & slider physics:** Smooth spring entrance/exit, dynamic sun rotation and 4-stage speaker symbol morphing, inline `%` readout shown only while actively sliding, and Control Center rubber-band stretch at `0%` / `100%`.
+  - **Pause-to-peek gesture hints & rich feedback:** Center canvas stays blank while active, gently fades in mapped gesture chips after a brief idle pause, renders a tapered glowing comet trail with a dual-ring finger puck, shows actual App icons in the confirmation pill, and micro-shakes on unrecognized strokes.
+
+### Fixed
+- **Dictation (`⌥D`) no longer loses text when no input box is focused.** Previously, Vela restored the previous clipboard 280 ms after firing `⌘V`, erasing dictated text whenever the cursor wasn't inside an input field. Vela now keeps the dictated text on the clipboard while still auto-pasting via `⌘V` wherever a cursor is focused — so if no field was active, you can click any input and press `⌘V`.
+- **Trackpad Brightness slider on multi-display setups.** Fixed brightness sliding having no effect when an external monitor is set as `CGMainDisplayID()`. Vela now automatically targets the built-in display (or any online display supporting `DisplayServices`), with a brightness media-key fallback for external-only setups.
+
 ## [1.10.12] - 2026-12-31
 
 ### Added

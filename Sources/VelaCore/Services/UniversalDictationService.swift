@@ -150,34 +150,24 @@ public final class UniversalDictationService {
         onAudioLevelUpdate?(0)
     }
 
-    /// Inserts `text` into whichever macOS app currently has focus (Notes, WhatsApp, Antigravity, Claude Code, etc.).
-    /// Returns `true` if auto-pasted via Accessibility `⌘V`, or `false` if copied to clipboard as graceful fallback.
+    /// Inserts `text` into whichever macOS app currently has focus via Accessibility `⌘V` AND keeps
+    /// the dictated text on the clipboard.
+    /// - If a text field is focused (native, Electron, browser, terminal), it auto-pastes immediately.
+    /// - If no text field is focused, the text remains on the clipboard so the user can click any input
+    ///   and press `⌘V` without losing what they dictated.
+    /// Returns `true` if `⌘V` was synthesized via Accessibility, or `false` if copied to clipboard only.
     @discardableResult
     public func insertIntoFocusedApp(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
         let pasteboard = NSPasteboard.general
-        guard Self.hasAccessibilityPermission else {
-            pasteboard.clearContents()
-            pasteboard.setString(trimmed, forType: .string)
-            return false
-        }
-
-        // Keep everything that was copied (an image or a file as well as text) and put it back afterwards.
-        // Both writes are marked transient, so clipboard managers, Vela's own included, skip them.
-        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
-        let previous: [NSPasteboardItem] = (pasteboard.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for type in item.types {
-                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
-            }
-            return copy
-        }
         pasteboard.clearContents()
         pasteboard.setString(trimmed, forType: .string)
-        pasteboard.setData(Data(), forType: transient)
-        let ownChange = pasteboard.changeCount
+
+        guard Self.hasAccessibilityPermission else {
+            return false
+        }
 
         // Synthesize native ⌘V into the focused app without stealing focus
         guard let source = CGEventSource(stateID: .hidSystemState),
@@ -189,17 +179,6 @@ public final class UniversalDictationService {
         vUp.flags = .maskCommand
         vDown.post(tap: .cgAnnotatedSessionEventTap)
         vUp.post(tap: .cgAnnotatedSessionEventTap)
-
-        // Restore the user's previous clipboard contents cleanly after the target app reads pasteboard
-        if !previous.isEmpty {
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(280))
-                guard pasteboard.changeCount == ownChange else { return } // something else was copied meanwhile
-                pasteboard.clearContents()
-                previous.first?.setData(Data(), forType: transient)
-                pasteboard.writeObjects(previous)
-            }
-        }
         return true
     }
 

@@ -104,6 +104,7 @@ public final class VelaStore {
     }
     public private(set) var dictationPhase: DictationPhase = .idle
     public private(set) var dictationLiveText: String = ""
+    public private(set) var lastDictatedText: String = ""
     public private(set) var dictationAudioLevel: Double = 0
     public var onDictationPluginStateChanged: ((Bool) -> Void)?
     public var onLensPluginStateChanged: ((Bool) -> Void)?
@@ -864,6 +865,17 @@ public final class VelaStore {
         UniversalDictationService.requestAccessibilityPermissionPrompt()
     }
 
+    public func copyLastDictatedText() {
+        let trimmed = lastDictatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(trimmed, forType: .string)
+        let preview = trimmed.count > 44 ? String(trimmed.prefix(44)) + "…" : trimmed
+        dictationPhase = .inserted(preview: preview, autoPasted: false)
+        scheduleDictationReset(afterSeconds: 2.4)
+    }
+
     private func finishUniversalDictation() async {
         let rawText = await dictationService.stopAndFinalize()
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -884,10 +896,11 @@ public final class VelaStore {
         }
 
         dictationLiveText = finalText
+        lastDictatedText = finalText
         let autoPasted = dictationService.insertIntoFocusedApp(finalText)
         let preview = finalText.count > 44 ? String(finalText.prefix(44)) + "…" : finalText
         dictationPhase = .inserted(preview: preview, autoPasted: autoPasted)
-        scheduleDictationReset(afterSeconds: autoPasted ? 1.8 : 2.8)
+        scheduleDictationReset(afterSeconds: autoPasted ? 2.4 : 3.0)
     }
 
     private func scheduleDictationReset(afterSeconds seconds: Double) {
